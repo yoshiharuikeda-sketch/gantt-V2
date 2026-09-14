@@ -64,7 +64,6 @@ function toFormState(task: Task): FormState {
 }
 
 export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
-  const phases = useTaskStore((s) => s.phases)
   const members = useProjectStore((s) => s.members)
   const permissions = useProjectStore((s) => s.permissions)
   const updateTask = useTaskStore((s) => s.updateTask)
@@ -108,7 +107,6 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
       start_date: form.start_date || null,
       end_date: form.end_date || null,
       progress: form.progress,
-      phase_id: form.phase_id || null,
       assignee_id: form.assignee_id || null,
       vendor_id: form.vendor_id || null,
     }
@@ -235,25 +233,6 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
               onChange={(e) => setField('progress', Math.min(100, Math.max(0, parseInt(e.target.value, 10) || 0)))}
               disabled={isDisabled('progress') || loading}
             />
-          </div>
-
-          <div className="grid gap-1.5">
-            <Label>フェーズ</Label>
-            <Select
-              value={form.phase_id}
-              onValueChange={(v) => setField('phase_id', v ?? '')}
-              disabled={isDisabled('phase_id') || loading}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="フェーズなし" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">フェーズなし</SelectItem>
-                {phases.map((p) => (
-                  <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
           </div>
 
           <div className="grid gap-1.5">

@@ -255,6 +255,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      apply_task_hierarchy: {
+        Args: { p_project_id: string; p_positions: Json; p_versions: Json }
+        Returns: Task[]
+      }
       is_project_member: {
         Args: { p_project_id: string; p_user_id: string; p_roles?: string[] }
         Returns: boolean

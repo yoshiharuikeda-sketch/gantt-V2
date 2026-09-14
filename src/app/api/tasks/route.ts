@@ -110,6 +110,9 @@ export async function PATCH(req: NextRequest) {
     } & Database['public']['Tables']['tasks']['Update']
 
     const { id, version, ...updates } = body
+    if ('parent_task_id' in updates) {
+      return NextResponse.json({ error: '階層は階層変更操作から更新してください。' }, { status: 400 })
+    }
 
     if (!id) {
       return NextResponse.json({ error: 'id is required' }, { status: 400 })

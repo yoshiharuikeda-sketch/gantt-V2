@@ -3,12 +3,12 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
-import { Undo2, Redo2 } from 'lucide-react'
+import { Undo2, Redo2, IndentIncrease, IndentDecrease } from 'lucide-react'
 import { useUiStore } from '@/store/uiStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useTaskStore } from '@/store/taskStore'
 import { DAY_WIDTH_MAP, getBarX, getTimelineRange } from '@/lib/ganttUtils'
-import { differenceInDays, addDays } from '@/lib/utils/dateUtils'
+import { differenceInDays } from '@/lib/utils/dateUtils'
 import { eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, isToday } from 'date-fns'
 import { useGanttDrag } from './hooks/useGanttDrag'
 import { useBaselineOverlay } from './hooks/useBaselineOverlay'
@@ -18,7 +18,9 @@ import { GanttLeftPanel } from './GanttLeftPanel'
 import { BaselineToggle } from './BaselineToggle'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
-import type { ZoomLevel, TaskWithBaseline } from '@/types'
+import { orderHierarchy, planHierarchy, type HierarchyDirection } from '@/lib/utils/taskHierarchy'
+import { saveHierarchy } from '@/lib/taskHierarchyClient'
+import type { ZoomLevel } from '@/types'
 
 const ROW_HEIGHT = 40
 // Default width accommodates all columns (WBS col 36 + sum of default column widths)
@@ -27,73 +29,26 @@ const MIN_LEFT_PANEL_WIDTH = 200
 const MAX_LEFT_PANEL_WIDTH = 900
 const MIN_ROWS = 30
 
-/**
- * Build a map from taskId → visual row index, accounting for phase header rows.
- * This must mirror the row-building logic in GanttLeftPanel so bar positions align.
- *
- * The logic replicates the `rows` useMemo in GanttLeftPanel exactly:
- * - Tasks are walked in display_order.
- * - A phase header row is emitted the FIRST TIME a task belonging to that phase is
- *   encountered (interleaved ordering), NOT by iterating phases sorted by display_order.
- * - Unassigned tasks (phase_id === null) are emitted INLINE with no phase header row.
- * - Empty phases (no tasks) are appended at the end sorted by display_order.
- * - Collapsed phases contribute only their header row; their task rows are omitted.
- */
-function buildTaskRowMap(
-  tasks: TaskWithBaseline[],
-  phases: { id: string; display_order: number }[],
-  collapsedPhaseIds: Set<string>,
-): Map<string, number> {
-  const rowMap = new Map<string, number>()
-  let row = 0
-
-  const sortedTasks = [...tasks].sort((a, b) => a.display_order - b.display_order)
-  const emittedPhaseIds = new Set<string>()
-
-  for (const task of sortedTasks) {
-    if (task.phase_id !== null) {
-      if (!emittedPhaseIds.has(task.phase_id)) {
-        emittedPhaseIds.add(task.phase_id)
-        row++ // phase header row
-      }
-      if (!collapsedPhaseIds.has(task.phase_id)) {
-        rowMap.set(task.id, row)
-        row++
-      }
-    } else {
-      // Unassigned tasks: no phase header, emitted inline
-      rowMap.set(task.id, row)
-      row++
-    }
-  }
-
-  // Empty phases (no tasks) are appended at the end, sorted by display_order.
-  // Each contributes one header row (no task rows follow).
-  const emptyPhaseCount = phases.filter((p) => !emittedPhaseIds.has(p.id)).length
-  row += emptyPhaseCount
-
-  return rowMap
-}
-
 export function GanttChart() {
   const filteredTasks = useVendorFilter()
   const zoomLevel = useUiStore((s) => s.zoomLevel)
   const ganttColumns = useUiStore((s) => s.ganttColumns)
   const setZoomLevel = useUiStore((s) => s.setZoomLevel)
-  const collapsedPhaseIds = useUiStore((s) => s.collapsedPhaseIds)
   const permissions = useProjectStore((s) => s.permissions)
   const currentProject = useProjectStore((s) => s.currentProject)
   const members = useProjectStore((s) => s.members)
-  const phases = useTaskStore((s) => s.phases)
-  const upsertPhase = useTaskStore((s) => s.upsertPhase)
-  const upsertTask = useTaskStore((s) => s.upsertTask)
-  const removeTask = useTaskStore((s) => s.removeTask)
   const storeTasks = useTaskStore((s) => s.tasks)
 
   // activeCellRef is set by GanttLeftPanel; we hold a ref here so the useUndoRedo
   // isEditing check can read it without stale closures.
+  const hierarchyBusyRef = useRef(false)
+  const [cellEditing, setCellEditing] = useState(false)
   const activeCellRef = useRef(false)
-  const { pushCommand, undo, redo, canUndo, canRedo } = useUndoRedo(() => activeCellRef.current)
+  const onEditingChange = useCallback((editing: boolean) => {
+    activeCellRef.current = editing
+    setCellEditing(editing)
+  }, [])
+  const { pushCommand, undo, redo, canUndo, canRedo, error: undoError } = useUndoRedo(() => activeCellRef.current || hierarchyBusyRef.current)
 
   const tasksWithBaseline = useBaselineOverlay()
 
@@ -142,78 +97,34 @@ export function GanttChart() {
   const dragStartX = useRef(0)
   const dragStartWidth = useRef(0)
 
-  const [selectedTaskIdForConversion, setSelectedTaskIdForConversion] = useState<string | null>(null)
-
-  const convertTaskToPhase = useCallback(async (taskId: string) => {
-    const task = storeTasks.find((t) => t.id === taskId)
-    if (!task || !currentProject) return
-
-    const originalPhase = task.phase_id ? phases.find((p) => p.id === task.phase_id) : null
-    const origOrder = originalPhase?.display_order ?? -1
-    const newPhaseOrder = origOrder + 1
-
-    const tasksToMove = storeTasks
-      .filter((t) => t.phase_id === task.phase_id && t.id !== taskId && t.display_order > task.display_order)
-
-    const phasesToShift = phases.filter((p) => p.display_order >= newPhaseOrder)
-
-    removeTask(taskId)
-    setSelectedTaskIdForConversion(null)
-    for (const p of phasesToShift) {
-      upsertPhase({ ...p, display_order: p.display_order + 1 })
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([])
+  const [hierarchyBusy, setHierarchyBusy] = useState(false)
+  const [hierarchyError, setHierarchyError] = useState<string | null>(null)
+  const hierarchyPlans = useMemo(() => {
+    const result: Partial<Record<HierarchyDirection, ReturnType<typeof planHierarchy>>> = {}
+    for (const direction of ['indent', 'outdent'] as const) {
+      try { result[direction] = planHierarchy(storeTasks, selectedTaskIds, direction) } catch { /* unavailable operation */ }
     }
-
-    await Promise.all(
-      phasesToShift.map((p) =>
-        fetch('/api/phases', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: p.id, display_order: p.display_order + 1 }),
-        })
-      )
-    )
-
-    const phaseRes = await fetch('/api/phases', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: currentProject.id,
-        name: task.name,
-        display_order: newPhaseOrder,
-        color: '#6366F1',
-        start_date: null,
-        end_date: null,
-      }),
-    })
-    if (!phaseRes.ok) {
-      upsertTask(task)
-      for (const p of phasesToShift) upsertPhase(p)
-      return
+    return result
+  }, [storeTasks, selectedTaskIds])
+  const changeHierarchy = async (direction: HierarchyDirection) => {
+    if (!currentProject || activeCellRef.current || hierarchyBusyRef.current) return
+    const positions = hierarchyPlans[direction]
+    if (!positions) return
+    hierarchyBusyRef.current = true
+    setHierarchyBusy(true)
+    setHierarchyError(null)
+    try {
+      const before = storeTasks.map(({ id, parent_task_id, display_order }) => ({ id, parent_task_id, display_order }))
+      await saveHierarchy(currentProject.id, positions, before)
+      pushCommand({ type: 'hierarchy', projectId: currentProject.id, before, after: positions })
+    } catch (error) {
+      setHierarchyError(error instanceof Error ? error.message : '階層を変更できませんでした。')
+    } finally {
+      hierarchyBusyRef.current = false
+      setHierarchyBusy(false)
     }
-    const { data: newPhase } = await phaseRes.json() as { data: import('@/types').Phase }
-
-    const taskResults = await Promise.all(
-      tasksToMove.map(async (t) => {
-        const res = await fetch('/api/tasks', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: t.id, version: t.version, phase_id: newPhase.id }),
-        })
-        if (res.ok) {
-          return (await res.json() as { data: import('@/types').Task }).data
-        }
-        return { ...t, phase_id: newPhase.id }
-      })
-    )
-
-    // バッチ更新: upsertPhase と upsertTask を同一レンダリングサイクルで適用
-    upsertPhase(newPhase)
-    for (const updatedTask of taskResults) {
-      upsertTask(updatedTask)
-    }
-
-    await fetch(`/api/tasks?id=${taskId}`, { method: 'DELETE' })
-  }, [storeTasks, currentProject, phases, upsertPhase, upsertTask, removeTask])
+  }
 
   const onPanelDividerMouseDown = useCallback((e: React.MouseEvent) => {
     isDraggingPanel.current = true
@@ -326,35 +237,8 @@ export function GanttChart() {
     return { tasks: visibleTasks, emptyCount: padCount }
   }, [tasksWithBaseline, filteredTasks])
 
-  // Build a phase-aware row map so bar positions match the left panel layout.
-  // Each phase header occupies one row, so task rows are offset accordingly.
-  // collapsedPhaseIds mirrors the left panel's collapse state so bars are positioned correctly.
-  const taskRowMap = useMemo(
-    () => buildTaskRowMap(displayRows.tasks, phases, collapsedPhaseIds),
-    [displayRows.tasks, phases, collapsedPhaseIds],
-  )
-
-  // Total visual rows = phase headers + visible task rows + empty padding rows
-  // Collapsed phases contribute only their header row (tasks are hidden).
-  // Phase header count mirrors buildTaskRowMap / GanttLeftPanel rows useMemo:
-  // - one header per phase (all phases show a header, either interleaved or appended)
-  // - NO separate header for unassigned tasks (phase_id === null); they are emitted inline
-  const { phaseHeaderCount, visibleTaskCount } = useMemo(() => {
-    const headerCount = phases.length
-
-    // Count tasks that belong to non-collapsed phases.
-    // Unassigned tasks use '__unassigned__' as a virtual phase key (can be collapsed).
-    let visibleCount = 0
-    for (const task of displayRows.tasks) {
-      const phaseId = task.phase_id ?? '__unassigned__'
-      if (!collapsedPhaseIds.has(phaseId)) visibleCount++
-    }
-    return { phaseHeaderCount: headerCount, visibleTaskCount: visibleCount }
-  }, [phases, displayRows.tasks, collapsedPhaseIds])
-
-  // emptyCount is recalculated based on visible task rows (collapsed tasks are hidden).
-  const adjustedEmptyCount = Math.max(0, MIN_ROWS - visibleTaskCount)
-  const totalRows = visibleTaskCount + adjustedEmptyCount + phaseHeaderCount
+  const taskRowMap = useMemo(() => new Map(orderHierarchy(displayRows.tasks).map((t, i) => [t.id, i])), [displayRows.tasks])
+  const totalRows = Math.max(MIN_ROWS, displayRows.tasks.length)
   const totalHeight = totalRows * ROW_HEIGHT
 
   const ZOOM_LEVELS: ZoomLevel[] = ['day', 'week', 'month']
@@ -366,18 +250,16 @@ export function GanttChart() {
       <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
         <div className="flex items-center gap-2">
           <BaselineToggle />
-          {permissions?.canEdit && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="flex items-center gap-1"
-              disabled={!selectedTaskIdForConversion}
-              onClick={() => { if (selectedTaskIdForConversion) void convertTaskToPhase(selectedTaskIdForConversion) }}
-              title="選択したタスクをフェーズに変換"
-            >
-              フェーズ化
+          {permissions?.canEdit && !permissions.isVendor && <>
+            <Button variant="outline" size="sm" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
+              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('outdent')} title="選択タスクの階層を1つ上げる">
+              <IndentDecrease className="h-4 w-4" />階層を上げる
             </Button>
-          )}
+            <Button variant="outline" size="sm" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.indent}
+              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('indent')} title="直前の同階層タスクの子にする">
+              <IndentIncrease className="h-4 w-4" />階層を下げる
+            </Button>
+          </>}
           <Button
             variant="outline"
             size="xs"
@@ -411,8 +293,9 @@ export function GanttChart() {
         </div>
       </div>
 
+      {(hierarchyError || undoError) && <p role="alert" className="px-3 py-2 text-sm text-red-700 bg-red-50">{hierarchyError || undoError}</p>}
       {/* Main area */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 overflow-hidden" style={{ pointerEvents: hierarchyBusy ? 'none' : undefined }} aria-busy={hierarchyBusy}>
         {/* Left panel */}
         <div
           ref={(node) => {
@@ -429,8 +312,8 @@ export function GanttChart() {
             columns={ganttColumns}
             permissions={permissions}
             pushCommand={pushCommand}
-            onEditingChange={(editing) => { activeCellRef.current = editing }}
-            onSelectedRowChange={(id) => setSelectedTaskIdForConversion(id)}
+            onEditingChange={onEditingChange}
+            onSelectedRowsChange={setSelectedTaskIds}
             containerWidth={measuredLeftWidth}
             members={members}
             outerScrollRef={leftGridRef}

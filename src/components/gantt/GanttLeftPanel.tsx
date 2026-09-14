@@ -1,7 +1,6 @@
 'use client'
 
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react'
-import { ChevronRight, ChevronDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import { useTaskStore } from '@/store/taskStore'
@@ -10,9 +9,10 @@ import { useUiStore } from '@/store/uiStore'
 import { canVendorEditTask } from '@/types/rbac'
 import { TaskDetailModal } from '@/components/task/TaskDetailModal'
 import type { UndoCommand } from '@/hooks/useUndoRedo'
+import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { buildWbsNumberMap } from '@/lib/utils/taskTree'
 import type { TaskWithBaseline, GanttColKey, UserPermissions, MemberWithProfile } from '@/types'
-import type { Task, Phase } from '@/types'
+import type { Task } from '@/types'
 
 const DEFAULT_COL_WIDTHS: Record<GanttColKey, number> = {
   name:       180,
@@ -117,180 +117,13 @@ interface GanttLeftPanelProps {
   /** Called with true when a cell enters edit mode, false when it exits */
   onEditingChange: (isEditing: boolean) => void
   /** Called whenever the primary selected row changes (null = deselected) */
-  onSelectedRowChange?: (taskId: string | null) => void
+  onSelectedRowsChange?: (taskIds: string[]) => void
   /** Width of the left panel container (from the drag divider). Used to compute dynamic name column width. */
   containerWidth: number
   /** Project members — used to compute vendor-locked phases (phases assigned to a vendor via vendor_phase_ids) */
   members?: MemberWithProfile[]
   /** Parent ref to also attach to the inner scroll grid so the parent can sync scrollTop */
   outerScrollRef?: React.RefObject<HTMLDivElement | null>
-}
-
-// ─── PhaseRow ─────────────────────────────────────────────────────────────────
-
-interface PhaseRowProps {
-  phase: Phase
-  rowHeight: number
-  columns: GanttColKey[]
-  colWidths: Record<GanttColKey, number>
-  wbsNumber: string
-  aggStart: string | null
-  aggEnd: string | null
-  aggProgress: number
-  isSelected: boolean
-  isEditing: boolean
-  editValue: string
-  onEditValueChange: (v: string) => void
-  onCommitEdit: () => void
-  onCancelEdit: () => void
-  onNameDoubleClick: () => void
-  onRowSelect: (e: React.MouseEvent) => void
-  onContextMenu: (e: React.MouseEvent) => void
-  onWbsClick?: (e: React.MouseEvent) => void
-  onWbsMouseDown?: (e: React.MouseEvent) => void
-  onWbsMouseEnter?: () => void
-  // セル選択
-  selectedCol: GanttColKey | null
-  onCellClick: (col: GanttColKey, e: React.MouseEvent) => void
-  onCellMouseDown: (col: GanttColKey, e: React.MouseEvent) => void
-  // 折りたたみ
-  isCollapsed: boolean
-  onToggleCollapse: () => void
-}
-
-function PhaseRow({
-  phase,
-  rowHeight,
-  columns,
-  colWidths,
-  wbsNumber,
-  aggStart,
-  aggEnd,
-  aggProgress,
-  isSelected,
-  isEditing,
-  editValue,
-  onEditValueChange,
-  onCommitEdit,
-  onCancelEdit,
-  onNameDoubleClick,
-  onRowSelect,
-  onContextMenu,
-  onWbsClick,
-  onWbsMouseDown,
-  onWbsMouseEnter,
-  selectedCol,
-  onCellClick,
-  onCellMouseDown,
-  isCollapsed,
-  onToggleCollapse,
-}: PhaseRowProps) {
-  const baseRowBg = isSelected ? 'bg-indigo-100' : 'bg-slate-100'
-
-  return (
-    <div
-      className={`flex items-center border-b border-slate-200 select-none ${baseRowBg}`}
-      style={{ height: rowHeight }}
-      onClick={onRowSelect}
-      onContextMenu={onContextMenu}
-    >
-      {/* Phase color bar — 4px left border */}
-      <div
-        className="flex-shrink-0"
-        style={{ width: 4, height: '100%', backgroundColor: phase.color }}
-      />
-      {/* WBS number cell — 32px wide; combined with the 4px color bar = 36px total, matching TaskRow */}
-      <div
-        className={`flex-shrink-0 flex items-center justify-center border-r border-slate-200 px-1 ${onWbsClick ? 'cursor-pointer hover:bg-indigo-100' : ''}`}
-        style={{ width: 32, height: '100%' }}
-        onClick={(e) => {
-          e.stopPropagation()
-          onWbsClick?.(e)
-        }}
-        onMouseDown={(e) => {
-          e.stopPropagation()
-          onWbsMouseDown?.(e)
-        }}
-        onMouseEnter={onWbsMouseEnter}
-      >
-        <span className="text-xs font-bold text-slate-400 select-none truncate">{wbsNumber}</span>
-      </div>
-      {/* Column cells */}
-      {columns.map((col) => {
-        let content: React.ReactNode = null
-        if (col === 'name') {
-          // Collapse toggle button lives inside the name cell to keep the WBS zone at 36px (4+32),
-          // matching TaskRow's 36px WBS cell and preserving column alignment.
-          const toggleBtn = (
-            <button
-              onClick={(e) => { e.stopPropagation(); onToggleCollapse() }}
-              className="flex-shrink-0 flex items-center justify-center w-4 h-full text-slate-400 hover:text-slate-600 mr-1"
-              title={isCollapsed ? '展開' : '折りたたむ'}
-            >
-              {isCollapsed ? <ChevronRight className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-            </button>
-          )
-          content = isEditing ? (
-            <>
-              {toggleBtn}
-              <input
-                autoFocus
-                type="text"
-                value={editValue}
-                onChange={(e) => onEditValueChange(e.target.value)}
-                onBlur={onCommitEdit}
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') { e.preventDefault(); onCancelEdit(); return }
-                  if (e.key === 'Enter') { e.preventDefault(); onCommitEdit(); return }
-                }}
-                className="w-full text-xs font-bold bg-transparent border-none outline-none text-slate-700"
-                onClick={(e) => e.stopPropagation()}
-              />
-            </>
-          ) : (
-            <>
-              {toggleBtn}
-              <span className="text-xs font-bold text-slate-700 truncate">{phase.name}</span>
-            </>
-          )
-        } else if (col === 'start_date') {
-          content = <span className="text-xs text-slate-500 truncate">{fmtDate(aggStart)}</span>
-        } else if (col === 'end_date') {
-          content = <span className="text-xs text-slate-500 truncate">{fmtDate(aggEnd)}</span>
-        } else if (col === 'progress') {
-          content = <span className="text-xs text-slate-500 truncate">{aggProgress}%</span>
-        } else {
-          content = null
-        }
-
-        // vendor / updated_at: no cell selection (empty cells, row-select only)
-        const isCellSelectable = col === 'name' || col === 'start_date' || col === 'end_date' || col === 'progress'
-        const isCellSelected = selectedCol === col
-
-        return (
-          <div
-            key={col}
-            className={[
-              'flex-shrink-0 flex items-center border-r border-slate-200 overflow-hidden',
-              isCellSelectable && isCellSelected ? 'ring-2 ring-inset ring-indigo-400 bg-indigo-50' : '',
-              col === 'name' && !isEditing ? 'cursor-pointer' : isCellSelectable ? 'cursor-default' : '',
-            ].filter(Boolean).join(' ')}
-            style={{ width: colWidths[col], height: '100%', paddingLeft: col === 'name' ? 4 : 8, paddingRight: 8 }}
-            onDoubleClick={col === 'name' ? (e) => { e.stopPropagation(); onNameDoubleClick() } : undefined}
-            onClick={(e) => {
-              e.stopPropagation()
-              if (isCellSelectable) onCellClick(col, e)
-            }}
-            onMouseDown={(e) => {
-              if (isCellSelectable) onCellMouseDown(col, e)
-            }}
-          >
-            {content}
-          </div>
-        )
-      })}
-    </div>
-  )
 }
 
 // ─── DatePickerButton ─────────────────────────────────────────────────────────
@@ -433,9 +266,10 @@ function TaskRow({
   onHiddenInputBlur,
   onDatePickerCommit,
 }: TaskRowProps) {
+  const isPhase = task.children.length > 0
   const baseRowBg = isSelected
     ? 'bg-indigo-100'
-    : rowIndex % 2 === 0
+    : isPhase ? 'bg-indigo-50 font-semibold' : rowIndex % 2 === 0
       ? 'bg-white'
       : 'bg-slate-50'
 
@@ -578,6 +412,7 @@ function TaskRow({
               />
             ) : (
               <>
+                {col === 'name' && isPhase && <span className="mr-1 text-[10px] text-indigo-600 shrink-0">フェーズ</span>}
                 {/* 表示span（isSelected時は合成テキストを重ねて表示） */}
                 <span
                   className={`text-xs w-full ${wrapText ? 'whitespace-normal break-words' : 'truncate'}`}
@@ -943,48 +778,6 @@ function ContextMenu({
   )
 }
 
-// ─── PhaseContextMenu ─────────────────────────────────────────────────────────
-
-function PhaseContextMenu({ x, y, canEdit, isUnassigned, onRename, onDelete, onConvertToTask }: {
-  x: number; y: number; canEdit: boolean; isUnassigned: boolean
-  onRename: () => void; onDelete: () => void; onConvertToTask: () => void
-}) {
-  // Clamp to viewport so the menu doesn't overflow off-screen
-  const [pos, setPos] = useState({ left: x, top: y })
-  const menuRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    if (!menuRef.current) return
-    const { offsetWidth, offsetHeight } = menuRef.current
-    const left = Math.min(x, window.innerWidth - offsetWidth - 8)
-    const top = Math.min(y, window.innerHeight - offsetHeight - 8)
-    setPos({ left, top })
-  }, [x, y])
-
-  const items = [
-    { label: 'フェーズ名を変更', onClick: onRename, disabled: !canEdit || isUnassigned },
-    { label: 'タスクに戻す', onClick: onConvertToTask, disabled: !canEdit || isUnassigned },
-    { label: 'フェーズを削除', onClick: onDelete, disabled: !canEdit },
-  ]
-  return (
-    <div
-      ref={menuRef}
-      className="fixed z-50 bg-white border border-slate-200 rounded shadow-lg py-1 min-w-[180px]"
-      style={{ left: pos.left, top: pos.top }}
-      onClick={(e) => e.stopPropagation()}
-    >
-      {items.map((item, i) => (
-        <button key={i} disabled={item.disabled} onClick={item.onClick}
-          className={['w-full flex items-center px-3 py-1.5 text-xs text-left',
-            item.disabled ? 'text-slate-300 cursor-not-allowed' : 'text-slate-700 hover:bg-indigo-50 cursor-pointer'].join(' ')}
-        >
-          {item.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 // ─── EmptyRowContextMenu ─────────────────────────────────────────────────────
 
 function EmptyRowContextMenu({ x, y, rowIndex, onAddTask, onPaste }: {
@@ -1032,7 +825,6 @@ function EmptyRowContextMenu({ x, y, rowIndex, onAddTask, onPaste }: {
 
 // Flat list entry used for rendering: a phase header or a task row
 type RowEntry =
-  | { kind: 'phase'; phase: Phase; wbsNumber: string; aggStart: string | null; aggEnd: string | null; aggProgress: number }
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
 // Default cell value to use when clearing a cell during cut
@@ -1045,18 +837,14 @@ function getDefaultRawValue(col: GanttColKey): string {
   }
 }
 
-export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowChange, containerWidth, members, outerScrollRef }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef }: GanttLeftPanelProps) {
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const upsertTask = useTaskStore((s) => s.upsertTask)
   const removeTask = useTaskStore((s) => s.removeTask)
   const storeTasks = useTaskStore((s) => s.tasks)
   const phases = useTaskStore((s) => s.phases)
-  const collapsedPhaseIds = useUiStore((s) => s.collapsedPhaseIds)
-  const togglePhaseCollapse = useUiStore((s) => s.togglePhaseCollapse)
   const reorderTasks = useTaskStore((s) => s.reorderTasks)
-  const upsertPhase = useTaskStore((s) => s.upsertPhase)
-  const removePhase = useTaskStore((s) => s.removePhase)
 
   // Column widths — loaded from localStorage so they survive page reloads
   const [colWidths, setColWidths] = useState<Record<GanttColKey, number>>(loadColWidths)
@@ -1108,14 +896,9 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
   const [emptyRowContextMenu, setEmptyRowContextMenu] = useState<{ x: number; y: number; rowIndex: number } | null>(null)
 
   // Phase 行選択
-  const [selectedPhaseId, setSelectedPhaseId] = useState<string | null>(null)
   // フェーズセル選択
-  const [selectedPhaseCell, setSelectedPhaseCell] = useState<{ phaseId: string; col: GanttColKey } | null>(null)
   // Phase インライン編集
-  const [activePhaseName, setActivePhaseName] = useState<{ phaseId: string } | null>(null)
-  const [phaseEditValue, setPhaseEditValue] = useState('')
   // Phase コンテキストメニュー
-  const [phaseContextMenu, setPhaseContextMenu] = useState<{ x: number; y: number; phaseId: string } | null>(null)
 
   // Index of the empty row currently in edit mode (null = none)
   const [editingEmptyRowIndex, setEditingEmptyRowIndex] = useState<number | null>(null)
@@ -1146,9 +929,7 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
   }, [activeCell, onEditingChange])
 
   // Notify parent whenever the primary selected row changes
-  useEffect(() => {
-    onSelectedRowChange?.(selectedRowId)
-  }, [selectedRowId, onSelectedRowChange])
+
 
   // selectedCellが名前列になったら隠しinputにフォーカスを当てる（IME対応）
   useEffect(() => {
@@ -1204,78 +985,12 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
   // Tasks with no phase go into an "未分類" group at the end.
   // Each entry carries a WBS number reflecting the phase/task hierarchy.
   const rows: RowEntry[] = useMemo(() => {
-    const result: RowEntry[] = []
-    let visualIndex = 0
-    // topCounter mirrors the same counting logic as buildWbsNumberMap so that
-    // phase header WBS numbers stay in sync with task WBS numbers.
-    let topCounter = 0
-
-    // Pre-compute WBS numbers for all real tasks using the shared utility.
-    const wbsNumberMap = buildWbsNumberMap(tasks, phases)
-
-    const computeAgg = (phaseTasks: TaskWithBaseline[]) => {
-      if (phaseTasks.length === 0) return { aggStart: null, aggEnd: null, aggProgress: 0 }
-      const starts = phaseTasks.map((t) => t.start_date).filter((d): d is string => !!d)
-      const ends = phaseTasks.map((t) => t.end_date).filter((d): d is string => !!d)
-      const aggStart = starts.length > 0 ? starts.reduce((a, b) => (a < b ? a : b)) : null
-      const aggEnd = ends.length > 0 ? ends.reduce((a, b) => (a > b ? a : b)) : null
-      const aggProgress = Math.round(phaseTasks.reduce((sum, t) => sum + t.progress, 0) / phaseTasks.length)
-      return { aggStart, aggEnd, aggProgress }
-    }
-
-    // Interleaved ordering: walk tasks sorted by display_order, emit phase
-    // header the first time a task belonging to that phase is encountered,
-    // then emit the task itself. Unassigned tasks are emitted inline.
-    const sortedTasks = [...tasks].sort((a, b) => a.display_order - b.display_order)
-    const emittedPhaseIds = new Set<string>()
-    const phaseMap = new Map(phases.map((p) => [p.id, p]))
-
-    for (const task of sortedTasks) {
-      if (task.phase_id !== null) {
-        if (!emittedPhaseIds.has(task.phase_id)) {
-          emittedPhaseIds.add(task.phase_id)
-          topCounter++
-          const phase = phaseMap.get(task.phase_id)
-          if (phase) {
-            const phaseTasks = tasks.filter((t) => t.phase_id === phase.id)
-            const phaseWbs = String(topCounter)
-            const { aggStart, aggEnd, aggProgress } = computeAgg(phaseTasks)
-            result.push({ kind: 'phase', phase, wbsNumber: phaseWbs, aggStart, aggEnd, aggProgress })
-            visualIndex++
-          }
-        }
-      } else {
-        // Unassigned task: gets its own top-level WBS number
-        topCounter++
-      }
-      result.push({ kind: 'task', task, visualIndex, wbsNumber: wbsNumberMap.get(task.id) ?? '' })
-      visualIndex++
-    }
-
-    // Emit phases that have no tasks, sorted by display_order
-    const emptyPhases = [...phases]
-      .filter((p) => !emittedPhaseIds.has(p.id))
-      .sort((a, b) => a.display_order - b.display_order)
-    for (const phase of emptyPhases) {
-      topCounter++
-      const { aggStart, aggEnd, aggProgress } = computeAgg([])
-      result.push({ kind: 'phase', phase, wbsNumber: String(topCounter), aggStart, aggEnd, aggProgress })
-      visualIndex++
-    }
-
-    return result
-  }, [tasks, phases])
-
-  // 折りたたまれたフェーズのタスク行を除外した表示用リスト
-  const visibleRows = useMemo(() =>
-    rows.filter((row) => {
-      if (row.kind === 'task') {
-        const phaseId = row.task.phase_id ?? '__unassigned__'
-        return !collapsedPhaseIds.has(phaseId)
-      }
-      return true // phase行は常に表示
-    }),
-  [rows, collapsedPhaseIds])
+    const wbs = buildWbsNumberMap(tasks, [])
+    return orderHierarchy(tasks).map((task, visualIndex) => ({
+      kind: 'task' as const, task, visualIndex, wbsNumber: wbs.get(task.id) ?? '',
+    }))
+  }, [tasks])
+  const visibleRows = rows
 
   const detailTask = detailTaskId != null
     ? storeTasks.find((t) => t.id === detailTaskId) ?? null
@@ -1789,8 +1504,6 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
     const isMod = e.ctrlKey || e.metaKey
 
     // Clicking any task row clears phase cell selection and the empty-row highlight
-    setSelectedPhaseCell(null)
-    setSelectedPhaseId(null)
     setSelectedEmptyRow(null)
 
     if (e.shiftKey && selectedRowId) {
@@ -1850,8 +1563,6 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
     const lastCol = editableCols_[editableCols_.length - 1]
     const isMod = e.ctrlKey || e.metaKey
 
-    setSelectedPhaseCell(null)
-    setSelectedPhaseId(null)
     setSelectedEmptyRow(null)
     setActiveCell(null)
 
@@ -1902,231 +1613,6 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
   }, [columns, selectedRowId, displayedTaskIds])
 
   // Click on a phase's WBS number cell → select all tasks in that phase.
-  const handlePhaseWbsClick = useCallback((phaseId: string, e: React.MouseEvent) => {
-    const editableCols_ = columns.filter((c) => !NON_EDITABLE_COLS.has(c))
-    if (editableCols_.length === 0) return
-
-    const firstCol = editableCols_[0]
-    const lastCol = editableCols_[editableCols_.length - 1]
-
-    setSelectedEmptyRow(null)
-    setActiveCell(null)
-
-    // Collect task IDs belonging to this phase in display order
-    const phaseTaskIds = displayedTaskIds.filter((id) => {
-      const task = tasks.find((t) => t.id === id)
-      return task?.phase_id === phaseId
-    })
-    if (phaseTaskIds.length === 0) return
-
-    const firstTaskId = phaseTaskIds[0]
-    const lastTaskId = phaseTaskIds[phaseTaskIds.length - 1]
-
-    setSelectedRowId(firstTaskId)
-    setSelectedRowIds(new Set(phaseTaskIds))
-    setSelectionAnchor({ taskId: firstTaskId, col: firstCol })
-    setSelectionHead({ taskId: lastTaskId, col: lastCol })
-    setSelectedCell(null)
-    gridRef.current?.focus()
-  }, [columns, displayedTaskIds, tasks])
-
-  // ─── Phase row handlers ──────────────────────────────────────────────────────
-
-  const handlePhaseRowSelect = useCallback((phaseId: string, e: React.MouseEvent) => {
-    e.stopPropagation()
-    setSelectedPhaseId(phaseId)
-    setSelectedPhaseCell(null)
-    setSelectedRowId(null)
-    setSelectedRowIds(new Set())
-    setSelectionAnchor(null)
-    setSelectionHead(null)
-    setSelectedCell(null)
-    setSelectedEmptyRow(null)
-    gridRef.current?.focus()
-  }, [])
-
-  const handlePhaseCellClick = useCallback((phaseId: string, col: GanttColKey, e: React.MouseEvent) => {
-    e.stopPropagation()
-    // タスク側の選択をクリア
-    setSelectedRowId(null)
-    setSelectedRowIds(new Set())
-    setSelectionAnchor(null)
-    setSelectionHead(null)
-    setSelectedCell(null)
-    setSelectedEmptyRow(null)
-    // フェーズ行・セルを選択
-    setSelectedPhaseId(phaseId)
-    setSelectedPhaseCell({ phaseId, col })
-    gridRef.current?.focus()
-  }, [])
-
-  const handlePhaseCellMouseDown = useCallback((phaseId: string, col: GanttColKey, e: React.MouseEvent) => {
-    // 左ボタンのみ、テキスト選択を防ぐ
-    if (e.button !== 0) return
-    // name 列はダブルクリック編集があるので preventDefault しない
-    // ただし drag でのテキスト選択は防ぐ
-    e.preventDefault()
-    handlePhaseCellClick(phaseId, col, e)
-  }, [handlePhaseCellClick])
-
-  const handlePhaseNameDoubleClick = useCallback((phase: Phase) => {
-    setActivePhaseName({ phaseId: phase.id })
-    setPhaseEditValue(phase.name)
-  }, [])
-
-  const commitPhaseName = useCallback(async () => {
-    if (!activePhaseName) return
-    const { phaseId } = activePhaseName
-    const newName = phaseEditValue.trim()
-    setActivePhaseName(null)
-    if (!newName) return
-    const phase = phases.find((p) => p.id === phaseId)
-    if (!phase || newName === phase.name) return
-    upsertPhase({ ...phase, name: newName })  // optimistic
-    const res = await fetch('/api/phases', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: phaseId, name: newName }),
-    })
-    if (!res.ok) upsertPhase(phase)  // revert
-  }, [activePhaseName, phaseEditValue, phases, upsertPhase])
-
-  const handlePhaseContextMenu = useCallback((e: React.MouseEvent, phaseId: string) => {
-    e.preventDefault()
-    setSelectedPhaseId(phaseId)
-    setPhaseContextMenu({ x: e.clientX, y: e.clientY, phaseId })
-  }, [])
-
-  const deletePhaseById = useCallback(async (phaseId: string) => {
-    if (phaseId === '__unassigned__') {
-      // 未分類セクションの削除: phase_id が null のタスクをすべて削除
-      const unassigned = tasks.filter((t) => t.phase_id === null)
-      for (const t of unassigned) removeTask(t.id)
-      await Promise.all(unassigned.map((t) =>
-        fetch(`/api/tasks?id=${t.id}`, { method: 'DELETE' })
-      ))
-      return
-    }
-    const phase = phases.find((p) => p.id === phaseId)
-    if (!phase) return
-    const phaseTasks = storeTasks.filter((t) => t.phase_id === phaseId)
-    // optimistic: フェーズと子タスクを即時削除
-    removePhase(phaseId)
-    for (const t of phaseTasks) removeTask(t.id)
-    const res = await fetch(`/api/phases?id=${phaseId}`, { method: 'DELETE' })
-    if (!res.ok) {
-      upsertPhase(phase)
-      for (const t of phaseTasks) upsertTask(t)
-      return
-    }
-    // 子タスクをDBから削除
-    await Promise.all(phaseTasks.map((t) =>
-      fetch(`/api/tasks?id=${t.id}`, { method: 'DELETE' })
-    ))
-  }, [phases, tasks, storeTasks, removeTask, removePhase, upsertPhase, upsertTask])
-
-  const closePhaseContextMenu = useCallback(() => setPhaseContextMenu(null), [])
-
-  const convertPhaseToTask = useCallback(async (phaseId: string) => {
-    console.log('[convertPhaseToTask] called with phaseId:', phaseId, 'phaseTasks will be computed from storeTasks')
-    const phase = phases.find((p) => p.id === phaseId)
-    if (!phase || !currentProject) return
-
-    // Compute all arrays BEFORE any async operations using storeTasks at call time
-    const phaseTasks = storeTasks
-      .filter((t) => t.phase_id === phaseId)
-      .sort((a, b) => a.display_order - b.display_order)
-
-    const firstPhaseTaskDo = phaseTasks.length > 0
-      ? Math.min(...phaseTasks.map((t) => t.display_order))
-      : Infinity
-
-    const tasksBefore = storeTasks
-      .filter((t) => t.phase_id !== phaseId && t.display_order < firstPhaseTaskDo)
-      .sort((a, b) => a.display_order - b.display_order)
-
-    const tasksAfter = storeTasks
-      .filter((t) => t.phase_id !== phaseId && t.display_order >= firstPhaseTaskDo)
-      .sort((a, b) => a.display_order - b.display_order)
-
-    // 楽観的更新: フェーズを削除、子タスクを未分類 (phase_id = null) に移動
-    removePhase(phaseId)
-    for (const t of phaseTasks) upsertTask({ ...t, phase_id: null })
-
-    // PATCH: tasks の phase_id を null に変更（レスポンスから最新 version をストアに反映）
-    const patchResults = await Promise.all(phaseTasks.map((t) =>
-      fetch('/api/tasks', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: t.id, version: t.version, phase_id: null }),
-      })
-    ))
-
-    if (patchResults.some((r) => !r.ok)) {
-      const failed = patchResults.find(r => !r.ok)
-      console.error('[convertPhaseToTask] PATCH tasks failed, status:', failed?.status)
-      upsertPhase(phase)
-      for (const t of phaseTasks) upsertTask(t)
-      return
-    }
-
-    // PATCHレスポンスから最新バージョンをストアに反映
-    await Promise.all(patchResults.map(async (r) => {
-      const { data: updatedTask } = await r.json() as { data: Task }
-      if (updatedTask) upsertTask(updatedTask)
-    }))
-
-    // DELETE: フェーズ削除
-    const deleteRes = await fetch(`/api/phases?id=${phaseId}`, { method: 'DELETE' })
-    if (!deleteRes.ok) {
-      console.error('[convertPhaseToTask] DELETE phase failed', await deleteRes.text())
-      upsertPhase(phase)
-      for (const t of phaseTasks) upsertTask(t)
-      return
-    }
-
-    // フェーズ名でタスクを新規作成
-    const taskRes = await fetch('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        project_id: currentProject.id,
-        phase_id: null,
-        name: phase.name,
-        status: 'not_started',
-        progress: 0,
-        display_order: storeTasks.length,
-      }),
-    })
-    if (taskRes.ok) {
-      const { data: newTask } = await taskRes.json() as { data: Task }
-      upsertTask(newTask)
-
-      // 新タスクをフェーズヘッダーのあった位置に挿入し、元子タスクをその後ろに並べる
-      const allIds = [
-        ...tasksBefore.map((t) => t.id),
-        newTask.id,
-        ...phaseTasks.map((t) => t.id),
-        ...tasksAfter.map((t) => t.id),
-      ]
-      // バッチ更新: upsertTask と reorderTasks を同一レンダリングサイクルで適用
-      reorderTasks(allIds)
-      const items = allIds.map((id, index) => ({ id, display_order: index }))
-      try {
-        await fetch('/api/tasks/reorder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId: currentProject.id, items }),
-        })
-      } catch (err) {
-        console.error('[convertPhaseToTask] reorder failed:', err)
-      }
-    } else {
-      const body = await taskRes.text()
-      console.error('[convertPhaseToTask] POST task failed:', taskRes.status, body)
-    }
-  }, [phases, tasks, storeTasks, currentProject, upsertTask, removePhase, upsertPhase, reorderTasks])
-
   // ─── WBS drag-selection ──────────────────────────────────────────────────────
 
   const handleWbsMouseDown = useCallback((taskId: string, e: React.MouseEvent) => {
@@ -2260,12 +1746,16 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
     return selectedRowIds
   }, [selectedRowIds, selectionAnchor, selectionHead, displayedTaskIds])
 
+  useEffect(() => {
+    const ids = effectiveSelectedIds.size ? [...effectiveSelectedIds]
+      : selectedCell ? [selectedCell.taskId] : selectedRowId ? [selectedRowId] : []
+    onSelectedRowsChange?.(ids)
+  }, [effectiveSelectedIds, selectedCell, selectedRowId, onSelectedRowsChange])
+
   const handleCellMouseDown = useCallback((task: TaskWithBaseline, col: GanttColKey, e: React.MouseEvent) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey) return
 
     // Clicking a task cell clears phase cell selection
-    setSelectedPhaseCell(null)
-    setSelectedPhaseId(null)
 
     // Shift+Click: expand the selection range without moving selectedCell
     if (e.shiftKey) {
@@ -3117,12 +2607,6 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
     return () => document.removeEventListener('click', handler)
   }, [emptyRowContextMenu, closeEmptyRowContextMenu])
 
-  useEffect(() => {
-    if (!phaseContextMenu) return
-    const handler = () => closePhaseContextMenu()
-    document.addEventListener('click', handler)
-    return () => document.removeEventListener('click', handler)
-  }, [phaseContextMenu, closePhaseContextMenu])
 
   // Reset committingRef whenever activeCell becomes null externally
   useEffect(() => {
@@ -3710,45 +3194,6 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
           }}
         >
           {visibleRows.map((row) => {
-            if (row.kind === 'phase') {
-              const phaseId = row.phase.id
-              const isEditingPhaseName = activePhaseName?.phaseId === phaseId
-              return (
-                <PhaseRow
-                  key={`phase-${phaseId}`}
-                  phase={row.phase}
-                  rowHeight={rowHeight}
-                  columns={columns}
-                  colWidths={effectiveColWidths}
-                  wbsNumber={row.wbsNumber}
-                  aggStart={row.aggStart}
-                  aggEnd={row.aggEnd}
-                  aggProgress={row.aggProgress}
-                  isSelected={selectedPhaseId === phaseId}
-                  isEditing={isEditingPhaseName}
-                  editValue={phaseEditValue}
-                  onEditValueChange={setPhaseEditValue}
-                  onCommitEdit={() => { void commitPhaseName() }}
-                  onCancelEdit={() => setActivePhaseName(null)}
-                  onNameDoubleClick={() => handlePhaseNameDoubleClick(row.phase)}
-                  onRowSelect={(e) => handlePhaseRowSelect(phaseId, e)}
-                  onContextMenu={(e) => handlePhaseContextMenu(e, phaseId)}
-                  onWbsClick={phaseId !== '__unassigned__' ? (e) => handlePhaseWbsClick(phaseId, e) : undefined}
-                  onWbsMouseDown={phaseId !== '__unassigned__' ? (e) => {
-                    if (e.button !== 0) return
-                    e.preventDefault()
-                    handlePhaseWbsClick(phaseId, e)
-                    isWbsDraggingRef.current = true
-                  } : undefined}
-                  isCollapsed={collapsedPhaseIds.has(phaseId)}
-                  onToggleCollapse={() => togglePhaseCollapse(phaseId)}
-                  selectedCol={selectedPhaseCell?.phaseId === phaseId ? selectedPhaseCell.col : null}
-                  onCellClick={(col, e) => handlePhaseCellClick(phaseId, col, e)}
-                  onCellMouseDown={(col, e) => handlePhaseCellMouseDown(phaseId, col, e)}
-                />
-              )
-            }
-
             const { task, visualIndex, wbsNumber } = row
 
             const cutCols = cellCutRect && cellCutRect.rowIds.includes(task.id)
@@ -3983,28 +3428,6 @@ export function GanttLeftPanel({ tasks, rowHeight, columns, permissions, pushCom
             } else {
               void deleteRowWithReorder(taskId)
             }
-          }}
-        />
-      )}
-
-      {phaseContextMenu != null && (
-        <PhaseContextMenu
-          x={phaseContextMenu.x}
-          y={phaseContextMenu.y}
-          canEdit={!!permissions?.canEdit}
-          isUnassigned={phaseContextMenu.phaseId === '__unassigned__'}
-          onRename={() => {
-            closePhaseContextMenu()
-            const phase = phases.find((p) => p.id === phaseContextMenu.phaseId)
-            if (phase) handlePhaseNameDoubleClick(phase)
-          }}
-          onDelete={() => {
-            closePhaseContextMenu()
-            void deletePhaseById(phaseContextMenu.phaseId)
-          }}
-          onConvertToTask={() => {
-            closePhaseContextMenu()
-            void convertPhaseToTask(phaseContextMenu.phaseId)
           }}
         />
       )}

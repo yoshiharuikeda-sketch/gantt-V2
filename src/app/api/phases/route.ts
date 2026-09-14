@@ -2,7 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import {
   getPhases,
-  createPhase,
   updatePhase,
   deletePhase,
 } from '@/lib/repositories/taskRepository'
@@ -39,37 +38,8 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function POST(req: NextRequest) {
-  const supabase = await createClient()
-  const { data: { user }, error: authError } = await supabase.auth.getUser()
-
-  if (authError || !user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-
-  try {
-    const body = await req.json() as Database['public']['Tables']['phases']['Insert']
-
-    if (!body.project_id) {
-      return NextResponse.json({ error: 'project_id is required' }, { status: 400 })
-    }
-
-    // editor 以上のみ作成可
-    const { data: isMember } = await supabase.rpc('is_project_member', {
-      p_project_id: body.project_id,
-      p_user_id: user.id,
-      p_roles: ['owner', 'editor'],
-    })
-    if (!isMember) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
-
-    const phase = await createPhase(supabase, body)
-    return NextResponse.json({ data: phase }, { status: 201 })
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unknown error'
-    return NextResponse.json({ error: message }, { status: 500 })
-  }
+export async function POST() {
+  return NextResponse.json({ error: 'フェーズはタスクの階層変更で作成してください。' }, { status: 405 })
 }
 
 export async function PATCH(req: NextRequest) {

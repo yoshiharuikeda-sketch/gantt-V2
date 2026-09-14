@@ -39,10 +39,11 @@ export function GanttBar({
   onDragStart,
 }: GanttBarProps) {
   const currentUserId = useProjectStore((s) => s.currentUserId)
-  const canEdit = permissions !== null && currentUserId !== null
+  const isPhase = task.children.length > 0
+  const canEdit = !isPhase && (permissions !== null && currentUserId !== null
     ? canVendorEditTask(permissions, task.vendor_id ?? null, currentUserId)
-    : (permissions?.canEdit ?? false)
-  const barColor = STATUS_COLORS[task.status] ?? '#94a3b8'
+    : (permissions?.canEdit ?? false))
+  const barColor = isPhase ? '#4338ca' : STATUS_COLORS[task.status] ?? '#94a3b8'
 
   const x = getBarX(displayStart, timelineStart, dayWidth)
   const width = Math.max(getBarWidth(displayStart, displayEnd, dayWidth), dayWidth)
@@ -60,6 +61,12 @@ export function GanttBar({
   const baselineWidth = hasBaseline
     ? getBarWidth(task.baseline!.start_date!, task.baseline!.end_date!, dayWidth)
     : 0
+
+  if (isPhase) {
+    return <div className="absolute bg-indigo-700" title={`${task.name}（フェーズ） ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`}
+      style={{ left: x, top: rowHeight * 0.35, width, height: rowHeight * 0.3,
+        clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)' }} />
+  }
 
   if (isMilestone) {
     const diamondSize = 14

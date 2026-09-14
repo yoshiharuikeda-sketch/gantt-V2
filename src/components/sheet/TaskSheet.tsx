@@ -17,6 +17,7 @@ import { usePermissions } from '@/hooks/usePermissions'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
 import { canVendorEditTask } from '@/types/rbac'
+import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { buildWbsNumberMap } from '@/lib/utils/taskTree'
 import {
   Table,
@@ -441,7 +442,8 @@ export function TaskSheet() {
   const permissions = usePermissions()
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
-  const tasks = useVendorFilter()
+  const filteredTasks = useVendorFilter()
+  const tasks = useMemo(() => orderHierarchy(filteredTasks), [filteredTasks])
   const [sorting, setSorting] = useState<SortingState>([])
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
   const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null)
@@ -501,7 +503,7 @@ export function TaskSheet() {
   // Context menu state (right-click on task row)
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; rowId: string } | null>(null)
 
-  const phaseMap = useMemo(() => new Map(phases.map((p) => [p.id, p.name])), [phases])
+  const phaseMap = useMemo(() => new Map(storeTasks.map((p) => [p.id, p.name])), [storeTasks])
 
   const canEditTask = useCallback(
     (task: Task): boolean => {
@@ -1356,7 +1358,8 @@ export function TaskSheet() {
     columnHelper.accessor('name', {
       header: 'タスク名',
       cell: (info) => (
-        <span className={info.row.original.parent_task_id ? 'pl-6 block' : 'block'}>
+        <span className="block" style={{ paddingLeft: (tasks.find(t => t.id === info.row.id)?.depth ?? 0) * 16 }}>
+          {tasks.some(t => t.parent_task_id === info.row.id) && <span className="text-xs text-indigo-600 font-semibold">フェーズ</span>}
           <EditableTextCell info={info} />
         </span>
       ),
@@ -1365,7 +1368,7 @@ export function TaskSheet() {
       header: 'フェーズ',
       enableSorting: false,
       cell: (info) => {
-        const id = info.getValue()
+        const id = info.row.original.parent_task_id
         return (
           <span className="block px-2 py-1 text-sm text-slate-600">
             {id ? (phaseMap.get(id) ?? '—') : '—'}
@@ -1398,7 +1401,7 @@ export function TaskSheet() {
       ),
     }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [phaseMap])
+  ], [phaseMap, tasks])
 
   const table = useReactTable({
     data: tasks,

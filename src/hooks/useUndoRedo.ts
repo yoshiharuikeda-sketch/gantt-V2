@@ -2,9 +2,12 @@
 
 import { useRef, useEffect, useCallback, useState } from 'react'
 import { useTaskStore } from '@/store/taskStore'
+import { saveHierarchy } from '@/lib/taskHierarchyClient'
+import type { HierarchyPosition } from '@/lib/utils/taskHierarchy'
 import type { Task, TaskStatus } from '@/types'
 
 export type UndoCommand =
+  | { type: 'hierarchy'; projectId: string; before: HierarchyPosition[]; after: HierarchyPosition[] }
   | {
       type?: never
       taskId: string
@@ -139,88 +142,58 @@ export function useUndoRedo(isEditing: () => boolean) {
     setRedoCount(0)
   }, [])
 
-  /** Undo the last command programmatically (also called by Cmd+Z handler). */
-  const undo = useCallback(() => {
-    if (isEditing()) return
-    const cmd = undoStack.current[undoStack.current.length - 1]
+  const busyRef = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const moveHistory = useCallback(async (direction: 'undo' | 'redo') => {
+    if (isEditing() || busyRef.current) return
+    const source = direction === 'undo' ? undoStack : redoStack
+    const destination = direction === 'undo' ? redoStack : undoStack
+    const cmd = source.current.at(-1)
     if (!cmd) return
-    undoStack.current = undoStack.current.slice(0, -1)
-    redoStack.current = [...redoStack.current.slice(-19), cmd]
-    setUndoCount(undoStack.current.length)
-    setRedoCount(redoStack.current.length)
-    if ('type' in cmd && cmd.type === 'delete_task') {
-      void applyDeleteTask(cmd.task, 'undo')
-    } else {
-      void applyPatch(cmd.taskId, cmd.field, cmd.before)
+    busyRef.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      if (cmd.type === 'hierarchy') {
+        await saveHierarchy(cmd.projectId, direction === 'undo' ? cmd.before : cmd.after,
+          direction === 'undo' ? cmd.after : cmd.before)
+      } else if (cmd.type === 'delete_task') {
+        await applyDeleteTask(cmd.task, direction)
+      } else {
+        await applyPatch(cmd.taskId, cmd.field, direction === 'undo' ? cmd.before : cmd.after)
+      }
+      source.current = source.current.filter(entry => entry !== cmd)
+      destination.current = [...destination.current.slice(-19), cmd]
+      setUndoCount(undoStack.current.length)
+      setRedoCount(redoStack.current.length)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '変更を戻せませんでした。')
+    } finally {
+      busyRef.current = false
+      setBusy(false)
     }
   }, [applyPatch, applyDeleteTask, isEditing])
-
-  /** Redo the last undone command programmatically (also called by Cmd+Shift+Z handler). */
-  const redo = useCallback(() => {
-    if (isEditing()) return
-    const cmd = redoStack.current[redoStack.current.length - 1]
-    if (!cmd) return
-    redoStack.current = redoStack.current.slice(0, -1)
-    undoStack.current = [...undoStack.current.slice(-19), cmd]
-    setUndoCount(undoStack.current.length)
-    setRedoCount(redoStack.current.length)
-    if ('type' in cmd && cmd.type === 'delete_task') {
-      void applyDeleteTask(cmd.task, 'redo')
-    } else {
-      void applyPatch(cmd.taskId, cmd.field, cmd.after)
-    }
-  }, [applyPatch, applyDeleteTask, isEditing])
+  const undo = useCallback(() => { void moveHistory('undo') }, [moveHistory])
+  const redo = useCallback(() => { void moveHistory('redo') }, [moveHistory])
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Delegate to browser when actively editing a cell
-      if (isEditing()) return
-
-      const isMod = e.metaKey || e.ctrlKey
-      if (!isMod || e.key !== 'z') return
-
-      if (e.shiftKey) {
-        // Cmd+Shift+Z → Redo
-        const cmd = redoStack.current[redoStack.current.length - 1]
-        if (!cmd) return
-        e.preventDefault()
-        redoStack.current = redoStack.current.slice(0, -1)
-        undoStack.current = [...undoStack.current.slice(-19), cmd]
-        setUndoCount(undoStack.current.length)
-        setRedoCount(redoStack.current.length)
-        if ('type' in cmd && cmd.type === 'delete_task') {
-          void applyDeleteTask(cmd.task, 'redo')
-        } else {
-          void applyPatch(cmd.taskId, cmd.field, cmd.after)
-        }
-      } else {
-        // Cmd+Z → Undo
-        const cmd = undoStack.current[undoStack.current.length - 1]
-        if (!cmd) return
-        e.preventDefault()
-        undoStack.current = undoStack.current.slice(0, -1)
-        redoStack.current = [...redoStack.current.slice(-19), cmd]
-        setUndoCount(undoStack.current.length)
-        setRedoCount(redoStack.current.length)
-        if ('type' in cmd && cmd.type === 'delete_task') {
-          void applyDeleteTask(cmd.task, 'undo')
-        } else {
-          void applyPatch(cmd.taskId, cmd.field, cmd.before)
-        }
-      }
+      if (isEditing() || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return
+      e.preventDefault()
+      if (e.shiftKey) redo()
+      else undo()
     }
-
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-    // isEditing is a stable ref-based getter so it needn't be in the dep array
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [applyPatch, applyDeleteTask])
+  }, [isEditing, undo, redo])
 
   return {
     pushCommand,
     undo,
     redo,
-    canUndo: undoCount > 0,
-    canRedo: redoCount > 0,
+    canUndo: !busy && undoCount > 0,
+    canRedo: !busy && redoCount > 0,
+    error,
   }
 }
