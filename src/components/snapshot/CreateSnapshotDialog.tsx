@@ -17,10 +17,11 @@ import type { Snapshot } from '@/types'
 
 interface CreateSnapshotDialogProps {
   projectId: string
+  triggerClassName?: string
   onCreated: (snapshot: Snapshot) => void
 }
 
-export function CreateSnapshotDialog({ projectId, onCreated }: CreateSnapshotDialogProps) {
+export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }: CreateSnapshotDialogProps) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -49,7 +50,7 @@ export function CreateSnapshotDialog({ projectId, onCreated }: CreateSnapshotDia
 
       if (!res.ok) {
         const body = await res.json() as { error?: string }
-        throw new Error(body.error ?? 'スナップショットの作成に失敗しました')
+        throw new Error(body.error ?? '保存に失敗しました')
       }
 
       const body = await res.json() as { data: string }
@@ -58,7 +59,7 @@ export function CreateSnapshotDialog({ projectId, onCreated }: CreateSnapshotDia
       // 作成されたスナップショットを取得
       const snapshotRes = await fetch(`/api/snapshots?projectId=${projectId}`)
       if (!snapshotRes.ok) {
-        throw new Error('スナップショットの取得に失敗しました')
+        throw new Error('保存内容の取得に失敗しました')
       }
       const snapshotBody = await snapshotRes.json() as { data: Snapshot[] }
       const created = snapshotBody.data.find((s) => s.id === snapshotId)
@@ -80,29 +81,30 @@ export function CreateSnapshotDialog({ projectId, onCreated }: CreateSnapshotDia
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="default" size="sm">版を作成</Button>} />
+      <DialogTrigger render={<Button variant="default" size="sm" className={triggerClassName}>報告時点を保存</Button>} />
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>版を作成</DialogTitle>
+          <DialogTitle>報告時点を保存</DialogTitle>
+          <p className="text-xs text-slate-500">現在の工程表を保存します。比較で選択した過去の工程表は変更しません。</p>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="snapshot-name">版名 *</Label>
+            <Label htmlFor="snapshot-name">報告名 *</Label>
             <Input
               id="snapshot-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例: v1.0 初期計画"
+              placeholder="例: 9月末 定例報告"
               required
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="snapshot-description">説明（任意）</Label>
+            <Label htmlFor="snapshot-description">メモ（任意）</Label>
             <textarea
               id="snapshot-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="この版の説明を入力..."
+              placeholder="保存内容の説明を入力..."
               rows={3}
               className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 resize-none"
             />
@@ -120,7 +122,7 @@ export function CreateSnapshotDialog({ projectId, onCreated }: CreateSnapshotDia
               キャンセル
             </Button>
             <Button type="submit" disabled={loading || !name.trim()}>
-              {loading ? '作成中...' : '作成'}
+              {loading ? '保存中...' : '保存'}
             </Button>
           </DialogFooter>
         </form>

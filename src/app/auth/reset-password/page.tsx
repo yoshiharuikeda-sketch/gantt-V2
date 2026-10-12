@@ -20,6 +20,7 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [sessionReady, setSessionReady] = useState(false)
+  const [linkError, setLinkError] = useState(false)
 
   useEffect(() => {
     // PASSWORD_RECOVERY イベントでセッションが確立されたことを検知してからフォームを表示する
@@ -28,11 +29,13 @@ export default function ResetPasswordPage() {
         setSessionReady(true)
       }
     })
-    return () => subscription.unsubscribe()
+    const timer = setTimeout(() => setLinkError(true), 10000)
+    return () => { clearTimeout(timer); subscription.unsubscribe() }
   }, [supabase])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
+    if (loading || success) return
     setError(null)
 
     if (password !== confirmPassword) {
@@ -47,21 +50,23 @@ export default function ResetPasswordPage() {
 
     setLoading(true)
 
-    const { error: updateError } = await supabase.auth.updateUser({ password })
+    try {
+      const { error: updateError } = await supabase.auth.updateUser({ password })
+      if (updateError) {
+        setError(updateError.message)
+        setLoading(false)
+        return
+      }
 
-    if (updateError) {
-      setError(updateError.message)
+      setSuccess(true)
+      setPassword('')
+      setConfirmPassword('')
+      // 認証更新後の画面を再読み込みし、戻る操作で再設定フォームへ戻らないようにする。
+      window.location.replace('/login?passwordReset=success')
+    } catch {
+      setError('更新処理を確認できませんでした。通信状態を確認してください。')
       setLoading(false)
-      return
     }
-
-    setSuccess(true)
-    setLoading(false)
-
-    // 3秒後にログインページへリダイレクト
-    setTimeout(() => {
-      router.push('/login')
-    }, 3000)
   }
 
   return (
@@ -74,20 +79,14 @@ export default function ResetPasswordPage() {
         <h1 className="text-xl font-semibold text-slate-900 mb-2">パスワードの再設定</h1>
         <p className="text-sm text-slate-500 mb-6">新しいパスワードを入力してください。</p>
 
-        {!sessionReady ? (
-          <p className="text-sm text-slate-500 text-center py-4">リセットリンクを確認中...</p>
-        ) : success ? (
+        {success ? (
+          <p role="status" className="text-sm text-green-700">更新しました。ログイン画面へ移動しています…</p>
+        ) : !sessionReady ? (
           <div className="space-y-4">
-            <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-md px-3 py-2">
-              パスワードを更新しました。3秒後にログインページへ移動します。
+            <p role="status" className="text-sm text-slate-500 text-center py-4">
+              {linkError ? 'リンクを確認できませんでした。メールを依頼したブラウザで開くか、再設定メールをもう一度依頼してください。' : 'リセットリンクを確認中...'}
             </p>
-            <Button
-              type="button"
-              className="w-full"
-              onClick={() => router.push('/login')}
-            >
-              ログインページへ
-            </Button>
+            {linkError && <Button variant="outline" onClick={() => router.replace('/login')}>ログイン画面へ</Button>}
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">

@@ -3,6 +3,7 @@
 import { useEffect } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useTaskStore } from '@/store/taskStore'
+import { useProjectStore } from '@/store/projectStore'
 import type { Task, Phase } from '@/types'
 
 export function useRealtimeProject(projectId: string): void {
@@ -10,6 +11,32 @@ export function useRealtimeProject(projectId: string): void {
   const removeTask = useTaskStore((s) => s.removeTask)
   const upsertPhase = useTaskStore((s) => s.upsertPhase)
   const removePhase = useTaskStore((s) => s.removePhase)
+  const setTasks = useTaskStore(s => s.setTasks)
+  const role = useProjectStore(s => s.currentUserRole)
+
+  // RLS does not send an UPDATE to a member who just lost visibility. Refresh
+  // scoped lists on focus and periodically to include grants and remove revocations.
+  useEffect(() => {
+    if (role !== 'vendor' && role !== 'limited_viewer') return
+    let cancelled = false
+    let pending = false
+    const refresh = async () => {
+      if (pending) return
+      pending = true
+      try {
+        const res = await fetch(`/api/tasks?projectId=${encodeURIComponent(projectId)}`)
+        if (res.ok) {
+          const json = await res.json() as { data: Task[] }
+          if (!cancelled) setTasks(json.data)
+        }
+      } finally { pending = false }
+    }
+    const run = () => { void refresh().catch(() => {}) }
+    const interval = window.setInterval(run, 30000)
+    window.addEventListener('focus', run)
+    run()
+    return () => { cancelled = true; window.clearInterval(interval); window.removeEventListener('focus', run) }
+  }, [projectId, role, setTasks])
 
   useEffect(() => {
     const supabase = createClient()
@@ -19,12 +46,20 @@ export function useRealtimeProject(projectId: string): void {
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'tasks', filter: `project_id=eq.${projectId}` },
-        (payload) => { upsertTask(payload.new as Task) },
+        (payload) => {
+          // Custom scopes need server-derived edit access even when ancestors are hidden.
+          if (role === 'vendor') { window.dispatchEvent(new Event('focus')); return }
+          upsertTask(payload.new as Task)
+        },
       )
       .on(
         'postgres_changes',
         { event: 'UPDATE', schema: 'public', table: 'tasks', filter: `project_id=eq.${projectId}` },
-        (payload) => { upsertTask(payload.new as Task) },
+        (payload) => {
+          // Custom scopes need server-derived edit access even when ancestors are hidden.
+          if (role === 'vendor') { window.dispatchEvent(new Event('focus')); return }
+          upsertTask(payload.new as Task)
+        },
       )
       .on(
         'postgres_changes',
@@ -59,5 +94,5 @@ export function useRealtimeProject(projectId: string): void {
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [projectId, upsertTask, removeTask, upsertPhase, removePhase])
+  }, [projectId, role, upsertTask, removeTask, upsertPhase, removePhase])
 }

@@ -1,8 +1,9 @@
 import type { Task, TaskWithDetails, Phase } from '@/types'
+import { aggregateTaskDates } from './taskDates.ts'
 import { orderHierarchy } from './taskHierarchy.ts'
 
 export function buildTaskTree(tasks: Task[]): TaskWithDetails[] {
-  const ordered = orderHierarchy(tasks)
+  const ordered = orderHierarchy(aggregateTaskDates(tasks))
   const map = new Map<string, TaskWithDetails>(ordered.map(task => [task.id, {
     ...task, assignee: null, vendor: null, phase: null, children: [],
   }]))

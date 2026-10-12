@@ -4,20 +4,16 @@ import { useEffect } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { useSnapshotStore } from '@/store/snapshotStore'
 import { usePermissions } from '@/hooks/usePermissions'
-import { CreateSnapshotDialog } from './CreateSnapshotDialog'
 import { SnapshotCard } from './SnapshotCard'
 import type { Snapshot } from '@/types'
 
 interface SnapshotListProps {
-  projectId: string
   initialSnapshots: Snapshot[]
 }
 
-export function SnapshotList({ projectId, initialSnapshots }: SnapshotListProps) {
+export function SnapshotList({ initialSnapshots }: SnapshotListProps) {
   const setSnapshots = useSnapshotStore((s) => s.setSnapshots)
   const snapshots = useSnapshotStore((s) => s.snapshots)
-  const activeBaselineId = useSnapshotStore((s) => s.activeBaselineId)
-  const setActiveBaseline = useSnapshotStore((s) => s.setActiveBaseline)
   const removeSnapshot = useSnapshotStore((s) => s.removeSnapshot)
   const permissions = usePermissions()
 
@@ -31,21 +27,12 @@ export function SnapshotList({ projectId, initialSnapshots }: SnapshotListProps)
 
   return (
     <div className="space-y-4">
-      {permissions.canCreateSnapshot && (
-        <div className="flex justify-end">
-          <CreateSnapshotDialog
-            projectId={projectId}
-            onCreated={() => {}}
-          />
-        </div>
-      )}
-
       {snapshots.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
-          <p className="text-sm text-muted-foreground">版がまだ作成されていません</p>
+          <p className="text-sm text-muted-foreground">報告履歴はありません</p>
           {permissions.canCreateSnapshot && (
             <p className="text-xs text-muted-foreground mt-1">
-              「版を作成」ボタンから現在の計画を保存できます
+              現在の工程表の「報告時点を保存」ボタンから保存できます
             </p>
           )}
         </div>
@@ -56,12 +43,6 @@ export function SnapshotList({ projectId, initialSnapshots }: SnapshotListProps)
               <SnapshotCard
                 key={snapshot.id}
                 snapshot={snapshot}
-                isActive={activeBaselineId === snapshot.id}
-                onActivate={() =>
-                  setActiveBaseline(
-                    activeBaselineId === snapshot.id ? null : snapshot.id
-                  )
-                }
                 onDelete={() => handleDelete(snapshot.id)}
                 canDelete={permissions.canDelete}
               />

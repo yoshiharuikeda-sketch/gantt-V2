@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { formatDateTime } from '@/lib/utils/dateUtils'
@@ -7,16 +8,12 @@ import type { Snapshot } from '@/types'
 
 interface SnapshotCardProps {
   snapshot: Snapshot
-  isActive: boolean
-  onActivate: () => void
   onDelete: () => void
   canDelete: boolean
 }
 
 export function SnapshotCard({
   snapshot,
-  isActive,
-  onActivate,
   onDelete,
   canDelete,
 }: SnapshotCardProps) {
@@ -56,15 +53,9 @@ export function SnapshotCard({
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        <Button
-          variant={isActive ? 'outline' : 'default'}
-          size="sm"
-          onClick={onActivate}
-          className={isActive ? 'border-indigo-500 text-indigo-600' : ''}
-        >
-          {isActive ? '比較中' : '比較する'}
-        </Button>
-        {canDelete && !isActive && (
+        <Link className="rounded-md border px-3 py-2 text-sm hover:bg-slate-50" href={`/projects/${snapshot.project_id}?compare=${snapshot.id}`}>この時点と比較</Link>
+        <Link className="rounded-md bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-700" href={`/projects/${snapshot.project_id}/snapshots/${snapshot.id}`}>開く</Link>
+        {canDelete && (
           <Button
             variant="destructive"
             size="sm"

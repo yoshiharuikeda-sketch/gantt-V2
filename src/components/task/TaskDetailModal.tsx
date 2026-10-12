@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import {
   Dialog,
   DialogContent,
@@ -64,6 +65,8 @@ function toFormState(task: Task): FormState {
 }
 
 export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
+  const allTasks = useTaskStore(s => s.tasks)
+  const currentUserId = useProjectStore(s => s.currentUserId)
   const members = useProjectStore((s) => s.members)
   const permissions = useProjectStore((s) => s.permissions)
   const updateTask = useTaskStore((s) => s.updateTask)
@@ -77,16 +80,15 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     setError(null)
   }, [task])
 
-  const canEdit = permissions?.canEdit ?? false
-  const isVendor = permissions?.isVendor ?? false
+  const admin = permissions?.role === 'owner' || permissions?.role === 'editor'
+  const canEdit = !!permissions && canEditAssignedTask(permissions.role, currentUserId, task, allTasks)
 
-  const vendorRestrictsFields = isVendor && !canEdit
 
   function isDisabled(field: 'name' | 'description' | 'status' | 'dates' | 'progress' | 'phase_id' | 'assignee_id' | 'vendor_id'): boolean {
-    if (!canEdit && !isVendor) return true
-    if (vendorRestrictsFields) {
-      return field === 'name' || field === 'description' || field === 'phase_id' || field === 'assignee_id' || field === 'vendor_id'
-    }
+    if (field === 'dates' && allTasks.some(t => t.parent_task_id === task.id)) return true
+    if (field === 'assignee_id') return !admin
+    if (field === 'vendor_id' || field === 'phase_id') return !admin
+    if (!canEdit) return true
     return false
   }
 
@@ -147,7 +149,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     }
   }
 
-  const readOnly = !canEdit && !isVendor
+  const readOnly = !canEdit
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose() }}>

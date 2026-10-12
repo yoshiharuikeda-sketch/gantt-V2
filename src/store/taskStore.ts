@@ -33,14 +33,26 @@ export const useTaskStore = create<TaskStore>((set) => ({
     set((state) => ({ tasks: [...state.tasks, task] })),
 
   removeTask: (id) =>
-    set((state) => ({ tasks: state.tasks.filter((t) => t.id !== id) })),
+    set((state) => {
+      const removed = new Set([id])
+      let changed = true
+      while (changed) {
+        changed = false
+        for (const task of state.tasks) {
+          if (task.parent_task_id && removed.has(task.parent_task_id) && !removed.has(task.id)) {
+            removed.add(task.id); changed = true
+          }
+        }
+      }
+      return { tasks: state.tasks.filter(t => !removed.has(t.id)) }
+    }),
 
   upsertTask: (task) =>
     set((state) => {
       const exists = state.tasks.some((t) => t.id === task.id)
       return {
         tasks: exists
-          ? state.tasks.map((t) => (t.id === task.id ? task : t))
+          ? state.tasks.map((t) => (t.id === task.id ? { ...task, access: task.access ?? t.access } : t))
           : [...state.tasks, task],
       }
     }),

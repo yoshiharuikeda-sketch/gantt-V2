@@ -60,7 +60,7 @@ export type UserPermissions = {
 
 export type ViewMode = 'gantt' | 'sheet'
 export type ZoomLevel = 'day' | 'week' | 'month'
-export type GanttColKey = 'name' | 'start_date' | 'end_date' | 'progress' | 'vendor' | 'updated_at'
+export type GanttColKey = 'name' | 'start_date' | 'end_date' | 'assignee' | 'progress' | 'vendor' | 'updated_at'
 
 // ─── 通知データ ───────────────────────────────────────────────────────────────
 

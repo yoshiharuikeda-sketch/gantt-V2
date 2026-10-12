@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { classifyInviteResult } from '@/lib/utils/memberInvite'
 import { createClient } from '@/lib/supabase/server'
 
 export async function GET(request: NextRequest) {
@@ -48,32 +49,27 @@ export async function GET(request: NextRequest) {
         const { data: pendingInvites, error: fetchError } = await supabase
           .from('pending_invites')
           .select('*')
-          .eq('email', data.user.email)
+          .eq('email', data.user.email.toLowerCase())
 
         if (fetchError) {
           console.error('[auth/callback] failed to fetch pending invites:', fetchError)
         } else if (pendingInvites && pendingInvites.length > 0) {
           for (const invite of pendingInvites) {
-            const { error: rpcError } = await supabase.rpc('invite_member', {
+            const { data: result, error: rpcError } = await supabase.rpc('invite_member', {
               p_project_id: invite.project_id,
               p_email: data.user.email,
               p_role: invite.role,
             })
-            if (rpcError) {
+            const outcome = classifyInviteResult(result, rpcError)
+            if (outcome === 'success' || outcome === 'duplicate') {
+              const { error: deleteError } = await supabase.from('pending_invites').delete().eq('id', invite.id)
+              if (deleteError) console.error('[auth/callback] failed to delete pending invite:', deleteError)
+            } else {
               console.error(
                 `[auth/callback] invite_member RPC failed for project ${invite.project_id}:`,
                 rpcError
               )
             }
-          }
-
-          const { error: deleteError } = await supabase
-            .from('pending_invites')
-            .delete()
-            .eq('email', data.user.email)
-
-          if (deleteError) {
-            console.error('[auth/callback] failed to delete pending invites:', deleteError)
           }
         }
       } catch (err) {

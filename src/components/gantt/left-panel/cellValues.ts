@@ -1,0 +1,53 @@
+import { format, parseISO } from '@/lib/utils/dateUtils'
+import type { TaskWithBaseline, GanttColKey } from '@/types'
+
+export function fmtDate(val: string | null | undefined): string {
+  if (!val) return '-'
+  try { return format(parseISO(val), 'yy/MM/dd') } catch { return '-' }
+}
+
+// Normalize various date input formats to yyyy-MM-dd (ISO date string).
+// Accepts: yyyymmdd, yyyy/mm/dd, yyyy-mm-dd, and full-width digit variants.
+export function normalizeDateInput(raw: string): string {
+  // Convert full-width digits (０-９) to half-width (0-9)
+  const s = raw.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).trim()
+  // yyyymmdd → yyyy-mm-dd
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`
+  // yyyy/mm/dd → yyyy-mm-dd
+  if (/^\d{4}\/\d{2}\/\d{2}$/.test(s)) return s.replace(/\//g, '-')
+  return s
+}
+
+// Returns the raw editable value for a task cell
+export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
+  switch (col) {
+    case 'name':       return task.name
+    case 'start_date': return task.start_date ?? ''
+    case 'end_date':   return task.end_date ?? ''
+    case 'progress':   return String(task.progress)
+    default:           return ''
+  }
+}
+
+export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey): string {
+  switch (col) {
+    case 'name':       return task.name
+    case 'start_date': return fmtDate(task.start_date)
+    case 'end_date':   return fmtDate(task.end_date)
+    case 'progress':   return `${task.progress}%`
+    case 'vendor':     return task.vendor?.display_name ?? ''
+    case 'updated_at': return fmtDate(task.updated_at)
+    default:           return ''
+  }
+}
+
+// Default cell value to use when clearing a cell during cut
+export function getDefaultRawValue(col: GanttColKey): string {
+  switch (col) {
+    case 'progress':   return '0'
+    case 'start_date': return ''
+    case 'end_date':   return ''
+    default:           return ''
+  }
+}
+

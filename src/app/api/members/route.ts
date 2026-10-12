@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { classifyInviteResult, normalizeInviteEmail } from '@/lib/utils/memberInvite'
 import type { UserRole } from '@/types/database'
 
 export async function GET(req: NextRequest) {
@@ -27,11 +28,14 @@ export async function GET(req: NextRequest) {
   try {
     const { data, error } = await supabase
       .from('project_members')
-      .select('*, profiles(*)')
+      .select('*, profiles!project_members_user_id_fkey!left(*)')
       .eq('project_id', projectId)
 
     if (error) throw new Error(error.message)
-    return NextResponse.json({ data: data ?? [] })
+    const { data: pending, error: pendingError } = await supabase.from('pending_invites')
+      .select('id, email, role').eq('project_id', projectId)
+    if (pendingError) throw new Error(pendingError.message)
+    return NextResponse.json({ data: data ?? [], pending: pending ?? [] })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error'
     return NextResponse.json({ error: message }, { status: 500 })
@@ -49,7 +53,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json() as { project_id: string; email: string; role: string }
 
-    if (!body.project_id || !body.email || !body.role) {
+    if (typeof body.project_id !== 'string' || !normalizeInviteEmail(body.email) || !['owner', 'editor', 'viewer', 'limited_viewer', 'vendor'].includes(body.role)) {
       return NextResponse.json(
         { error: 'project_id, email, and role are required' },
         { status: 400 }
@@ -68,30 +72,26 @@ export async function POST(req: NextRequest) {
 
     const { data, error } = await supabase.rpc('invite_member', {
       p_project_id: body.project_id,
-      p_email: body.email,
+      p_email: normalizeInviteEmail(body.email)!,
       p_role: body.role,
     })
 
-    if (error) {
-      // If the user doesn't exist yet, store a pending invite instead
-      if (error.message === 'User not found') {
-        const { error: pendingError } = await supabase
-          .from('pending_invites')
-          .insert({
-            project_id: body.project_id,
-            email: body.email,
-            role: body.role,
-            invited_by: user.id,
-          })
-        if (pendingError) {
-          return NextResponse.json(
-            { error: `Failed to store pending invite: ${pendingError.message}` },
-            { status: 500 }
-          )
-        }
-        return NextResponse.json({ pending: true }, { status: 201 })
-      }
-      throw new Error(error.message)
+    const outcome = classifyInviteResult(data, error)
+    if (outcome === 'pending') {
+      const email = normalizeInviteEmail(body.email)!
+      const { data: existing, error: lookupError } = await supabase.from('pending_invites')
+        .select('id').eq('project_id', body.project_id).eq('email', email)
+      if (lookupError) throw new Error(lookupError.message)
+      if (existing?.length) return NextResponse.json({ error: 'このメールアドレスは登録待ちです。' }, { status: 409 })
+      const { error: pendingError } = await supabase.from('pending_invites').insert({
+        project_id: body.project_id, email, role: body.role, invited_by: user.id,
+      })
+      if (pendingError) throw new Error(pendingError.message)
+      return NextResponse.json({ pending: true }, { status: 201 })
+    }
+    if (outcome !== 'success') {
+      return NextResponse.json({ error: outcome === 'duplicate' ? 'すでに参加しているメンバーです。' : '招待できませんでした。権限と入力内容を確認してください。' },
+        { status: outcome === 'duplicate' ? 409 : 400 })
     }
 
     return NextResponse.json({ data }, { status: 201 })
@@ -114,6 +114,7 @@ export async function PATCH(req: NextRequest) {
       id: string
       role?: UserRole
       vendor_phase_ids?: string[] | null
+      vendor_view_task_ids?: string[] | null
     }
 
     if (!body.id) {
@@ -141,7 +142,18 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
     }
 
-    const updatePayload: { role: UserRole; vendor_phase_ids: string[] | null } = {
+    if (currentMember.data.role === 'vendor' && body.role !== undefined && body.role !== 'vendor') {
+      return NextResponse.json({ error: 'ベンダーのロールは変更できません。' }, { status: 400 })
+    }
+
+    if (body.vendor_view_task_ids !== undefined) {
+      if (currentMember.data.role !== 'vendor' || (body.vendor_view_task_ids !== null &&
+        (!Array.isArray(body.vendor_view_task_ids) || body.vendor_view_task_ids.some(id => typeof id !== 'string')))) {
+        return NextResponse.json({ error: '閲覧範囲の指定が不正です。' }, { status: 400 })
+      }
+    }
+    const updatePayload: { role: UserRole; vendor_phase_ids: string[] | null; vendor_view_task_ids?: string[] | null } = {
+      ...(body.vendor_view_task_ids !== undefined ? { vendor_view_task_ids: body.vendor_view_task_ids } : {}),
       role: body.role !== undefined ? body.role : currentMember.data.role,
       vendor_phase_ids:
         body.vendor_phase_ids !== undefined
@@ -207,12 +219,15 @@ export async function DELETE(req: NextRequest) {
       )
     }
 
-    const { error } = await supabase
+    const { data: deleted, error } = await supabase
       .from('project_members')
       .delete()
       .eq('id', memberId)
+      .select('id')
+      .maybeSingle()
 
     if (error) throw new Error(error.message)
+    if (!deleted) return NextResponse.json({ error: 'メンバーを削除できませんでした。権限を確認してください。' }, { status: 403 })
     return NextResponse.json({ data: null })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error'

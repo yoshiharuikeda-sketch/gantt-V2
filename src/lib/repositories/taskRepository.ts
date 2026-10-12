@@ -15,7 +15,22 @@ export async function getTasks(
     .order('display_order', { ascending: true })
 
   if (error) throw new Error(error.message)
-  return (data ?? []) as Task[]
+  const tasks = (data ?? []) as Task[]
+  const { data: { user } } = await supabase.auth.getUser()
+  if (user) {
+    const { data: member, error: memberError } = await supabase.from('project_members').select('*')
+      .eq('project_id', projectId).eq('user_id', user.id).maybeSingle()
+    if (memberError) throw new Error(memberError.message)
+    if (member?.role === 'vendor' && member.vendor_view_task_ids != null) {
+      const { data: access, error: accessError } = await supabase.rpc('vendor_task_access', { p_project_id: projectId })
+      if (accessError) throw new Error(accessError.message)
+      const byId = new Map((access ?? []).map(item => [item.id, item]))
+      return tasks.filter(task => byId.has(task.id)).map(task => ({ ...task,
+        access: { user_id: user.id, edit: byId.get(task.id)!.edit, create: byId.get(task.id)!.create },
+      }))
+    }
+  }
+  return tasks
 }
 
 export async function getPhases(
@@ -70,12 +85,14 @@ export async function deleteTask(
   supabase: TypedSupabaseClient,
   id: string
 ): Promise<void> {
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('tasks')
     .delete()
     .eq('id', id)
+    .select('id')
 
   if (error) throw new Error(error.message)
+  if (!data?.length) throw new Error('削除する権限がないか、タスクが存在しません。')
 }
 
 export async function reorderTasks(

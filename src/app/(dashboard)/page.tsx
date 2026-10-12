@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { ProjectList } from '@/components/dashboard/ProjectList'
 import { CreateProjectDialog } from '@/components/dashboard/CreateProjectDialog'
+import { ORGANIZATION_KEY, readOrganization } from '@/lib/utils/dashboardOrganization'
 import type { Project } from '@/types/database'
 
 export const dynamic = 'force-dynamic'
@@ -15,7 +16,7 @@ export default async function DashboardPage() {
   let projects: Project[] = []
 
   if (user) {
-    const { data: memberRows, error: memberError } = await supabase
+    const { data: memberRows } = await supabase
       .from('project_members')
       .select('project_id')
       .eq('user_id', user.id)
@@ -39,14 +40,11 @@ export default async function DashboardPage() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">プロジェクト一覧</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            参加しているプロジェクトが表示されます
-          </p>
         </div>
         <CreateProjectDialog />
       </div>
 
-      <ProjectList projects={projects} />
+      <ProjectList currentUserId={user?.id ?? null} key={user?.id} projects={projects} initialOrganization={readOrganization(user?.user_metadata[ORGANIZATION_KEY])} />
     </div>
   )
 }

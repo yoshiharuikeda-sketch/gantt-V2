@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, Suspense } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
@@ -9,7 +9,6 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
 function LoginForm() {
-  const router = useRouter()
   const searchParams = useSearchParams()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -50,23 +49,34 @@ function LoginForm() {
     setResetMessage(null)
     setResetLoading(true)
 
-    const supabase = createClient()
-    const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail, {
-      redirectTo: `${window.location.origin}/auth/reset-password`,
-    })
-
-    if (resetErr) {
-      setResetError(resetErr.message)
-    } else {
-      setResetMessage('パスワードリセット用のメールを送信しました。メールをご確認ください。')
+    try {
+      const supabase = createClient()
+      const { error: resetErr } = await supabase.auth.resetPasswordForEmail(resetEmail.trim().toLowerCase(), {
+        redirectTo: `${window.location.origin}/auth/reset-password`,
+      })
+      if (resetErr) {
+        setResetError(resetErr.status === 429
+          ? '送信回数の上限に達しました。時間をおいて再度お試しください。'
+          : `再設定メールを送信できませんでした: ${resetErr.message}`)
+      } else {
+        setResetMessage('再設定を受け付けました。登録済みのアドレスの場合はメールが届きます。迷惑メールフォルダもご確認ください。リンクはこのブラウザで開いてください。')
+      }
+    } catch {
+      setResetError('通信に失敗しました。接続を確認して、再度お試しください。')
+    } finally {
+      setResetLoading(false)
     }
-    setResetLoading(false)
   }
 
   return (
     <div className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8">
       <h1 className="text-xl font-semibold text-slate-900 mb-6">ログイン</h1>
 
+      {searchParams.get('passwordReset') === 'success' && (
+        <p role="status" className="mb-4 text-sm text-green-700">
+          パスワードを更新しました。新しいパスワードでログインしてください。
+        </p>
+      )}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <Label htmlFor="email">メールアドレス</Label>
@@ -97,6 +107,7 @@ function LoginForm() {
               type="button"
               onClick={() => {
                 setShowReset(!showReset)
+                setResetEmail(email.trim())
                 setResetError(null)
                 setResetMessage(null)
               }}
@@ -107,6 +118,18 @@ function LoginForm() {
           </div>
         </div>
 
+
+        {error && (
+          <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+            {error}
+          </p>
+        )}
+
+        <Button type="submit" className="w-full" disabled={loading}>
+          {loading ? 'ログイン中...' : 'ログイン'}
+        </Button>
+      </form>
+
         {/* パスワードリセット インライン入力 */}
         {showReset && (
           <div className="border border-slate-200 rounded-lg p-4 bg-slate-50 space-y-3">
@@ -115,6 +138,7 @@ function LoginForm() {
             </p>
             <form onSubmit={handleResetPassword} className="space-y-2">
               <Input
+                aria-label="再設定用メールアドレス"
                 type="email"
                 autoComplete="email"
                 required
@@ -144,16 +168,6 @@ function LoginForm() {
           </div>
         )}
 
-        {error && (
-          <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
-            {error}
-          </p>
-        )}
-
-        <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? 'ログイン中...' : 'ログイン'}
-        </Button>
-      </form>
 
       <p className="mt-6 text-center text-sm text-slate-500">
         アカウントをお持ちでない方は{' '}

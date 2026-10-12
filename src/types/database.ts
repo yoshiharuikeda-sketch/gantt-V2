@@ -49,6 +49,7 @@ export type ProjectMember = {
   user_id: string
   role: UserRole
   vendor_phase_ids: string[] | null
+  vendor_view_task_ids?: string[] | null
   invited_by: string | null
   joined_at: string
 }
@@ -64,6 +65,7 @@ export type Phase = {
 }
 
 export type Task = {
+  access?: { user_id: string; edit: boolean; create: boolean }
   id: string
   project_id: string
   phase_id: string | null
@@ -199,7 +201,7 @@ export type Database = {
       project_members: {
         Row: ProjectMember
         Insert: Omit<ProjectMember, 'id' | 'joined_at'>
-        Update: Pick<ProjectMember, 'role' | 'vendor_phase_ids'>
+        Update: Pick<ProjectMember, 'role' | 'vendor_phase_ids' | 'vendor_view_task_ids'>
         Relationships: []
       }
       phases: {
@@ -255,6 +257,14 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      vendor_task_access: {
+        Args: { p_project_id: string }
+        Returns: { id: string; edit: boolean; create: boolean }[]
+      }
+      delete_owned_project: {
+        Args: { p_project_id: string }
+        Returns: string
+      }
       apply_task_hierarchy: {
         Args: { p_project_id: string; p_positions: Json; p_versions: Json }
         Returns: Task[]

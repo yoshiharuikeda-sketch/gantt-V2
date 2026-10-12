@@ -1,6 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import type { Project } from '@/types/database'
+
+export async function DELETE(
+  _req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const supabase = await createClient()
+  const { data: { user }, error: authError } = await supabase.auth.getUser()
+  if (authError || !user) return NextResponse.json({ error: 'ログインしてください。' }, { status: 401 })
+  const { id } = await params
+  const { data, error } = await supabase.rpc('delete_owned_project', { p_project_id: id })
+  if (error) {
+    return NextResponse.json({ error: error.code === '42501'
+      ? '削除する権限がないか、プロジェクトが見つかりません。'
+      : 'プロジェクトを削除できませんでした。時間をおいて再度お試しください。' },
+    { status: error.code === '42501' ? 403 : 500 })
+  }
+  if (data !== id) return NextResponse.json({ error: 'プロジェクトを削除できませんでした。' }, { status: 500 })
+  return NextResponse.json({ data: { id } })
+}
 
 export async function PATCH(
   req: NextRequest,
@@ -40,14 +58,17 @@ export async function PATCH(
       return NextResponse.json({ error: 'name is required' }, { status: 400 })
     }
 
+    const allowed = ['name', 'description', 'color', 'client_name', 'project_number', 'start_date', 'end_date']
+    const updates = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key))) as typeof body
     const { data, error } = await supabase
       .from('projects')
-      .update(body)
+      .update(updates)
       .eq('id', id)
       .select()
-      .single()
+      .maybeSingle()
 
     if (error) throw new Error(error.message)
+    if (!data) return NextResponse.json({ error: '保存する権限がないか、プロジェクトが見つかりません。' }, { status: 403 })
 
     return NextResponse.json({ data })
   } catch (err) {

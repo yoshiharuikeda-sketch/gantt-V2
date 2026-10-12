@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { getProjectWithMembers } from '@/lib/repositories/projectRepository'
@@ -46,14 +47,12 @@ export default async function SnapshotsPage({
 
   return (
     <div className="flex flex-col h-full">
-      <div className="border-b border-border px-6 py-4">
-        <h1 className="text-lg font-semibold">{projectWithMembers.name} — 版管理</h1>
-        <p className="text-sm text-muted-foreground mt-0.5">
-          プロジェクトの計画スナップショットを管理します
-        </p>
+      <div className="flex items-center justify-between gap-4 border-b border-border px-6 py-4">
+        <h1 className="text-lg font-semibold">{projectWithMembers.name} — 報告履歴</h1>
+        <Link href={`/projects/${projectId}`} className="shrink-0 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">戻る</Link>
       </div>
       <div className="flex-1 overflow-hidden px-6 py-4">
-        <SnapshotList projectId={projectId} initialSnapshots={snapshots} />
+        <SnapshotList initialSnapshots={snapshots} />
       </div>
     </div>
   )

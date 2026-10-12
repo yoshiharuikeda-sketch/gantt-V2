@@ -62,7 +62,7 @@ export function VendorTaskAssignment({
         <TableHeader>
           <TableRow>
             <TableHead>タスク名</TableHead>
-            <TableHead>担当ベンダー</TableHead>
+            <TableHead>担当者</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -72,12 +72,12 @@ export function VendorTaskAssignment({
               <TableCell>
                 <div className="space-y-1">
                   <Select
-                    value={task.vendor_id ?? '__none__'}
+                    value={task.assignee_id ?? '__none__'}
                     onValueChange={(value) => handleAssign(task.id, value as string | null)}
                     disabled={loadingTaskIds.has(task.id)}
                   >
                     <SelectTrigger size="sm" className="w-48">
-                      <SelectValue />
+                      <SelectValue>{vendorMembers.find(m => m.user_id === task.assignee_id)?.profiles?.display_name ?? (task.assignee_id ? '担当者' : '未割当')}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__">未割当</SelectItem>

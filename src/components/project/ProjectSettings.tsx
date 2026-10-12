@@ -7,7 +7,6 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ScrollArea } from '@/components/ui/scroll-area'
 import {
   Select,
   SelectContent,
@@ -15,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { VendorMemberTaskScope } from '@/components/vendor/VendorMemberTaskScope'
+import { VendorViewScope } from '@/components/vendor/VendorViewScope'
 import { VendorTaskAssignment } from '@/components/vendor/VendorTaskAssignment'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -32,6 +31,7 @@ interface ProjectSettingsProps {
   project: Project
   members: MemberWithProfile[]
   tasks: Task[]
+  pendingInvites: { id: string; email: string; role: string }[]
   phases: Phase[]
   currentUserId: string
   permissions: UserPermissions
@@ -52,8 +52,8 @@ const ROLE_LABELS: Record<UserRole, string> = {
 export function ProjectSettings({
   project,
   members: initialMembers,
-  tasks,
-  phases,
+  pendingInvites: initialPending,
+  tasks: initialTasks,
   currentUserId,
   permissions,
 }: ProjectSettingsProps) {
@@ -70,8 +70,10 @@ export function ProjectSettings({
   const [infoError, setInfoError] = useState<string | null>(null)
   const [infoSuccess, setInfoSuccess] = useState<string | null>(null)
 
+  const [tasks, setTasks] = useState(initialTasks)
   const [activeTab, setActiveTab] = useState('members')
 
+  const [pendingInvites, setPendingInvites] = useState(initialPending)
   const [members, setMembers] = useState<MemberWithProfile[]>(initialMembers)
   const [roleChangingIds, setRoleChangingIds] = useState<Set<string>>(new Set())
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set())
@@ -93,15 +95,12 @@ export function ProjectSettings({
 
   // ベンダー招待フォーム
   const [vendorEmail, setVendorEmail] = useState('')
-  const [vendorPhaseIds, setVendorPhaseIds] = useState<Set<string>>(new Set())
   const [vendorInviting, setVendorInviting] = useState(false)
   const [vendorError, setVendorError] = useState<string | null>(null)
   const [vendorSuccess, setVendorSuccess] = useState<string | null>(null)
 
   const updateTask = useTaskStore((s) => s.updateTask)
   const setStoreMembers = useProjectStore((s) => s.setMembers)
-
-  const vendorMembers = members.filter((m) => m.role === 'vendor')
 
   async function handleInternalInvite() {
     // Build the list of targets: chips take priority; fall back to typed text
@@ -149,19 +148,17 @@ export function ProjectSettings({
     setInternalResults(results)
     setInternalEmails([])
     setInternalEmail('')
+    try { await refreshMembers() } catch (err) { setInternalError(err instanceof Error ? err.message : '一覧を更新できませんでした') }
     setInternalInviting(false)
   }
 
-  function handleVendorPhaseToggle(phaseId: string) {
-    setVendorPhaseIds((prev) => {
-      const next = new Set(prev)
-      if (next.has(phaseId)) {
-        next.delete(phaseId)
-      } else {
-        next.add(phaseId)
-      }
-      return next
-    })
+  async function refreshMembers() {
+    const res = await fetch(`/api/members?projectId=${project.id}`)
+    const json = await res.json()
+    if (!res.ok) throw new Error('メンバー一覧を更新できませんでした。画面を再読み込みしてください。')
+    setPendingInvites(json.pending ?? [])
+    setMembers(json.data)
+    setStoreMembers(json.data)
   }
 
   async function handleVendorInvite() {
@@ -170,7 +167,7 @@ export function ProjectSettings({
     setVendorError(null)
     setVendorSuccess(null)
     try {
-      // まずベンダーとして招待（RPC が vendor_phase_ids を '{}' で初期化する）
+      // 登録済みユーザーは参加、未登録ユーザーは登録待ちにする。
       const postRes = await fetch('/api/members', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -180,36 +177,16 @@ export function ProjectSettings({
           role: 'vendor',
         }),
       })
-      const postJson = await postRes.json() as { error?: string; data?: unknown }
+      const postJson = await postRes.json() as { error?: string; pending?: boolean }
       if (!postRes.ok) throw new Error(
         (postJson.error) ?? '招待に失敗しました'
       )
 
-      // 選択済みのフェーズIDがあれば担当スコープを設定する
-      const selectedIds = Array.from(vendorPhaseIds)
-      const memberId =
-        postJson.data !== null &&
-        typeof postJson.data === 'object' &&
-        'member_id' in postJson.data &&
-        typeof (postJson.data as Record<string, unknown>).member_id === 'string'
-          ? (postJson.data as Record<string, unknown>).member_id as string
-          : null
-      if (selectedIds.length > 0 && memberId) {
-        const patchRes = await fetch('/api/members', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            id: memberId,
-            vendor_phase_ids: selectedIds,
-          }),
-        })
-        const patchJson = await patchRes.json() as { error?: string }
-        if (!patchRes.ok) throw new Error(patchJson.error ?? 'フェーズスコープの設定に失敗しました')
-      }
-
       setVendorEmail('')
-      setVendorPhaseIds(new Set())
-      setVendorSuccess('ベンダーを招待しました')
+      setVendorSuccess(postJson.pending
+        ? '登録待ちとして保存しました。同じメールアドレスでアカウント登録すると参加できます。'
+        : 'ベンダーを追加しました。「ベンダー管理」で担当タスクを設定できます。')
+      await refreshMembers()
     } catch (err) {
       console.error('Vendor invite failed:', err)
       setVendorError(err instanceof Error ? err.message : '招待に失敗しました')
@@ -222,7 +199,7 @@ export function ProjectSettings({
     // Capture the current role before optimistic update so we can revert accurately
     // even in long-lived sessions where initialMembers may be stale
     const previousRole = members.find((m) => m.id === memberId)?.role
-    if (!previousRole) return
+    if (!previousRole || previousRole === 'vendor') return
 
     setRoleChangingIds((prev) => new Set(prev).add(memberId))
     setGlobalError(null)
@@ -242,6 +219,10 @@ export function ProjectSettings({
         setMembers((prev) =>
           prev.map((m) => (m.id === memberId ? { ...m, ...json.data } : m))
         )
+        // Read the latest list so concurrent member changes are preserved.
+        setStoreMembers(useProjectStore.getState().members.map((m) =>
+          m.id === memberId ? { ...m, ...json.data } : m
+        ))
       }
     } catch (err) {
       console.error('Role change failed:', err)
@@ -260,22 +241,24 @@ export function ProjectSettings({
   }
 
   async function handleDelete(memberId: string) {
-    if (!window.confirm('このメンバーを削除してもよいですか？')) return
+    const member = members.find(m => m.id === memberId)
+    if (!member) return
+    const name = member.profiles?.display_name ?? member.profiles?.email ?? 'このメンバー'
+    if (!window.confirm(`${name}さんをこのプロジェクトから削除しますか？\n共有が解除され、このプロジェクトにアクセスできなくなります。`)) return
     setDeletingIds((prev) => new Set(prev).add(memberId))
     setGlobalError(null)
-    // Optimistic
-    const prevMembers = members
-    setMembers((prev) => prev.filter((m) => m.id !== memberId))
     try {
       const res = await fetch(`/api/members?memberId=${memberId}`, {
         method: 'DELETE',
       })
       const json = await res.json() as { error?: string }
       if (!res.ok) throw new Error(json.error ?? 'メンバー削除に失敗しました')
+      // DELETE confirms the removal; a second request must not turn it into a failure.
+      setMembers((prev) => prev.filter((m) => m.id !== memberId))
+      setStoreMembers(useProjectStore.getState().members.filter((m) => m.id !== memberId))
     } catch (err) {
       console.error('Delete failed:', err)
       setGlobalError(err instanceof Error ? err.message : 'メンバー削除に失敗しました')
-      setMembers(prevMembers)
     } finally {
       setDeletingIds((prev) => {
         const next = new Set(prev)
@@ -283,24 +266,6 @@ export function ProjectSettings({
         return next
       })
     }
-  }
-
-  async function handleScopeChange(memberId: string, phaseIds: string[]) {
-    const res = await fetch('/api/members', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: memberId, vendor_phase_ids: phaseIds }),
-    })
-    const json = await res.json() as { error?: string; data?: MemberWithProfile }
-    if (!res.ok) throw new Error(json.error ?? 'スコープ更新に失敗しました')
-    // API 成功後は常にローカルステートとストアを同期する
-    const updated = members.map((m) =>
-      m.id === memberId
-        ? { ...m, ...(json.data ?? {}), vendor_phase_ids: phaseIds }
-        : m
-    )
-    setMembers(updated)
-    setStoreMembers(updated)
   }
 
   async function handleInfoSave() {
@@ -349,20 +314,22 @@ export function ProjectSettings({
     const task = tasks.find((t) => t.id === taskId)
     if (!task) return
     // Optimistic update to store
-    updateTask(taskId, { vendor_id: vendorId })
+    updateTask(taskId, { assignee_id: vendorId })
     const res = await fetch('/api/tasks', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: taskId, vendor_id: vendorId, version: task.version }),
+      body: JSON.stringify({ id: taskId, assignee_id: vendorId, version: task.version }),
     })
     const json = await res.json() as { error?: string; data?: Task }
     if (!res.ok) {
       // Revert
-      updateTask(taskId, { vendor_id: task.vendor_id })
+      updateTask(taskId, { assignee_id: task.assignee_id })
       throw new Error(json.error ?? 'ベンダー割当に失敗しました')
     }
     if (json.data) {
-      updateTask(taskId, json.data)
+      const saved = json.data
+      setTasks(prev => prev.map(t => t.id === taskId ? saved : t))
+      updateTask(taskId, saved)
     }
   }
 
@@ -482,6 +449,9 @@ export function ProjectSettings({
         {/* メンバー管理タブ */}
         <TabsContent value="members">
           <div className="space-y-6 mt-4">
+            {!permissions.canManageMembers && (
+              <p className="text-sm text-muted-foreground">メンバーの共有解除は、オーナーのアカウントで行ってください。</p>
+            )}
             {/* メンバー一覧 */}
             <div className="border rounded-lg overflow-hidden">
               <table className="w-full text-sm">
@@ -491,9 +461,7 @@ export function ProjectSettings({
                     <th className="text-left p-3 font-medium">メール</th>
                     <th className="text-left p-3 font-medium">ロール</th>
                     <th className="text-left p-3 font-medium">参加日</th>
-                    {permissions.canManageMembers && (
-                      <th className="text-left p-3 font-medium">操作</th>
-                    )}
+                    <th className="text-left p-3 font-medium">操作</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -506,7 +474,7 @@ export function ProjectSettings({
                         {member.profiles?.email ?? '—'}
                       </td>
                       <td className="p-3">
-                        {permissions.canManageMembers && member.user_id !== currentUserId ? (
+                        {permissions.canManageMembers && member.user_id !== currentUserId && member.role !== 'vendor' ? (
                           <Select
                             value={member.role}
                             onValueChange={(v) => handleRoleChange(member.id, v as UserRole)}
@@ -526,30 +494,30 @@ export function ProjectSettings({
                         ) : (
                           <Badge variant="outline">{ROLE_LABELS[member.role]}</Badge>
                         )}
-                        {/* ベンダー行に担当フェーズ数を表示する */}
+                        {/* ベンダー行に担当タスク数を表示する */}
                         {member.role === 'vendor' && (
                           <p className="text-xs text-muted-foreground mt-1">
-                            担当フェーズ数: {member.vendor_phase_ids?.length ?? 0}件
+                            担当タスク数: {tasks.filter(t => t.assignee_id === member.user_id).length}件
                           </p>
                         )}
                       </td>
                       <td className="p-3 text-muted-foreground">
                         {new Date(member.joined_at).toLocaleDateString('ja-JP')}
                       </td>
-                      {permissions.canManageMembers && (
                         <td className="p-3">
                           {member.user_id !== currentUserId && (
                             <Button
                               variant="destructive"
                               size="sm"
                               onClick={() => handleDelete(member.id)}
-                              disabled={deletingIds.has(member.id)}
+                              disabled={!permissions.canManageMembers || deletingIds.has(member.id)}
+                              title={permissions.canManageMembers ? 'このプロジェクトからメンバーを削除' : '共有の解除はオーナーのみ行えます'}
                             >
-                              削除
+                              {deletingIds.has(member.id) ? '削除中...' : '共有を解除'}
                             </Button>
                           )}
+                          {member.user_id === currentUserId && <span className="text-xs text-muted-foreground">自分</span>}
                         </td>
-                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -716,56 +684,28 @@ export function ProjectSettings({
                 {/* ベンダー招待 */}
                 <div className="border rounded-lg p-4 space-y-3">
                   <h3 className="font-medium text-sm">ベンダー招待</h3>
-                  {phases.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">
-                      先にフェーズを追加してください
-                    </p>
-                  ) : (
-                    <>
-                      <div className="flex gap-2 items-start">
-                        <div className="flex-1">
-                          <Input
-                            type="email"
-                            placeholder="メールアドレス"
-                            value={vendorEmail}
-                            onChange={(e) => setVendorEmail(e.target.value)}
-                          />
-                        </div>
-                        <Button
-                          onClick={handleVendorInvite}
-                          disabled={vendorInviting || !vendorEmail.trim()}
-                        >
-                          {vendorInviting ? '送信中...' : '招待'}
-                        </Button>
-                      </div>
-                      <div className="space-y-1.5">
-                        <p className="text-xs text-muted-foreground font-medium">
-                          担当フェーズを選択（後から変更可能）
-                        </p>
-                        <ScrollArea className="max-h-48 border rounded-md p-2">
-                          <div className="space-y-2 p-1">
-                            {phases.map((phase) => (
-                              <div key={phase.id} className="flex items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  id={`vendor-invite-phase-${phase.id}`}
-                                  checked={vendorPhaseIds.has(phase.id)}
-                                  onChange={() => handleVendorPhaseToggle(phase.id)}
-                                  className="h-4 w-4 rounded border-gray-300"
-                                />
-                                <Label
-                                  htmlFor={`vendor-invite-phase-${phase.id}`}
-                                  className="font-normal cursor-pointer"
-                                >
-                                  {phase.name}
-                                </Label>
-                              </div>
-                            ))}
-                          </div>
-                        </ScrollArea>
-                      </div>
-                    </>
-                  )}
+                  <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void handleVendorInvite() }}>
+                    <Input type="email" required aria-label="ベンダーのメールアドレス"
+                      placeholder="メールアドレス" value={vendorEmail}
+                      onChange={event => setVendorEmail(event.target.value)} />
+                    <Button type="submit" disabled={vendorInviting || !vendorEmail.trim()}>
+                      {vendorInviting ? '処理中...' : '招待'}
+                    </Button>
+                  </form>
+                  <p className="text-xs text-muted-foreground">
+                    登録済みの方はすぐに参加します。未登録の方は登録待ちになります。メールは自動送信されません。
+                  </p>
+                  <Button variant="outline" size="sm" onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(`${window.location.origin}/register`)
+                      setVendorSuccess('登録用URLをコピーしました。相手に共有してください。')
+                    } catch { setVendorError('URLをコピーできませんでした。') }
+                  }}>登録用URLをコピー</Button>
+                  {pendingInvites.filter(i => i.role === 'vendor').map(invite => (
+                    <div key={invite.id} className="flex items-center justify-between gap-2 text-sm">
+                      <span className="truncate">{invite.email}</span><Badge variant="secondary">登録待ち</Badge>
+                    </div>
+                  ))}
                   {vendorError && (
                     <p className="text-sm text-destructive">{vendorError}</p>
                   )}
@@ -776,21 +716,6 @@ export function ProjectSettings({
               </div>
             )}
 
-            {/* ベンダーメンバーの担当フェーズ変更（オーナーのみ） */}
-            {permissions.canManageMembers && vendorMembers.length > 0 && (
-              <div className="border rounded-lg p-4 space-y-4">
-                <h3 className="font-medium text-sm">ベンダーの担当フェーズ変更</h3>
-                {vendorMembers.map((member) => (
-                  <div key={member.id} className="border-t pt-4 first:border-t-0 first:pt-0">
-                    <VendorMemberTaskScope
-                      member={member}
-                      phases={phases}
-                      onScopeChange={handleScopeChange}
-                    />
-                  </div>
-                ))}
-              </div>
-            )}
           </div>
         </TabsContent>
 
@@ -798,35 +723,28 @@ export function ProjectSettings({
         {permissions.canInviteMembers && (
           <TabsContent value="vendors">
             <div className="space-y-8 mt-4">
+              {permissions.canManageMembers && <section className="space-y-3">
+                <h3 className="font-medium">ベンダーの閲覧範囲</h3>
+                <p className="text-sm text-muted-foreground">担当タスクとその配下は常に閲覧できます。ここでは担当外の工程への閲覧権限だけを追加・解除します。</p>
+                {members.filter(member => member.role === 'vendor').map(member => <VendorViewScope
+                  key={member.id} member={member} tasks={tasks}
+                  onSaved={updated => {
+                    setMembers(prev => prev.map(item => item.id === updated.id ? updated : item))
+                    setStoreMembers(useProjectStore.getState().members.map(item => item.id === updated.id ? { ...item, ...updated } : item))
+                  }} />)}
+                {!members.some(member => member.role === 'vendor') && <p className="text-sm text-muted-foreground">ベンダーを追加すると閲覧範囲を設定できます。</p>}
+              </section>}
               {/* タスクへのベンダー割当 */}
               <div className="border rounded-lg p-4 space-y-3">
-                <h3 className="font-medium">タスクへのベンダー割当</h3>
+                <h3 className="font-medium">担当タスク</h3>
+                <p className="text-sm text-muted-foreground">ベンダーは担当タスクより下の階層を編集できます。担当タスク自体と、担当者が設定されたタスクは編集できません。</p>
                 <VendorTaskAssignment
                   tasks={tasks}
-                  vendorMembers={vendorMembers}
+                  vendorMembers={members}
                   onAssign={handleVendorAssign}
                 />
               </div>
 
-              {/* ベンダーメンバーの閲覧スコープ設定 */}
-              <div className="border rounded-lg p-4 space-y-6">
-                <h3 className="font-medium">ベンダーメンバーの閲覧スコープ</h3>
-                {vendorMembers.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
-                    ベンダーメンバーがいません
-                  </p>
-                ) : (
-                  vendorMembers.map((member) => (
-                    <div key={member.id} className="border-t pt-4 first:border-t-0 first:pt-0">
-                      <VendorMemberTaskScope
-                        member={member}
-                        phases={phases}
-                        onScopeChange={handleScopeChange}
-                      />
-                    </div>
-                  ))
-                )}
-              </div>
             </div>
           </TabsContent>
         )}

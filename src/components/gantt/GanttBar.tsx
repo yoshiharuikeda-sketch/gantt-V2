@@ -4,7 +4,8 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip
 import { getBarX, getBarWidth } from '@/lib/ganttUtils'
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import { useProjectStore } from '@/store/projectStore'
-import { canVendorEditTask } from '@/types/rbac'
+import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
+import { useTaskStore } from '@/store/taskStore'
 import type { TaskWithBaseline, UserPermissions } from '@/types'
 import type { Task } from '@/types'
 
@@ -39,9 +40,10 @@ export function GanttBar({
   onDragStart,
 }: GanttBarProps) {
   const currentUserId = useProjectStore((s) => s.currentUserId)
+  const tasks = useTaskStore(s => s.tasks)
   const isPhase = task.children.length > 0
   const canEdit = !isPhase && (permissions !== null && currentUserId !== null
-    ? canVendorEditTask(permissions, task.vendor_id ?? null, currentUserId)
+    ? canEditAssignedTask(permissions.role, currentUserId, task, tasks)
     : (permissions?.canEdit ?? false))
   const barColor = isPhase ? '#4338ca' : STATUS_COLORS[task.status] ?? '#94a3b8'
 

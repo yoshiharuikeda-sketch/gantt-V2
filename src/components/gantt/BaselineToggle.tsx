@@ -1,59 +1,28 @@
 'use client'
 
-import { useState } from 'react'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import { useSnapshotStore } from '@/store/snapshotStore'
+import Link from 'next/link'
+import { ChevronDown, History } from 'lucide-react'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useProjectStore } from '@/store/projectStore'
 import { CreateSnapshotDialog } from '@/components/snapshot/CreateSnapshotDialog'
-import type { Snapshot } from '@/types'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 
 export function BaselineToggle() {
-  const snapshots = useSnapshotStore((s) => s.snapshots)
-  const activeBaselineId = useSnapshotStore((s) => s.activeBaselineId)
-  const setActiveBaseline = useSnapshotStore((s) => s.setActiveBaseline)
   const permissions = usePermissions()
   const currentProject = useProjectStore((s) => s.currentProject)
-
-  const canCreateSnapshot = permissions.canCreateSnapshot
-
-  function handleCreated(_snapshot: Snapshot) {
-    // snapshotStore への addSnapshot は CreateSnapshotDialog 内で実施済み
-  }
-
-  if (!currentProject) return null
-
-  return (
-    <div className="flex items-center gap-2">
-      <Select
-        value={activeBaselineId ?? ''}
-        onValueChange={(v) => setActiveBaseline(v === '' ? null : v)}
-      >
-        <SelectTrigger size="sm" className="w-44 text-xs">
-          <SelectValue placeholder="比較しない" />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="">比較しない</SelectItem>
-          {snapshots.map((s) => (
-            <SelectItem key={s.id} value={s.id}>
-              {s.name}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-
-      {canCreateSnapshot && (
-        <CreateSnapshotDialog
-          projectId={currentProject.id}
-          onCreated={handleCreated}
-        />
-      )}
-    </div>
-  )
+  if (!currentProject || !permissions.canCreateSnapshot) return null
+  return <div className="inline-flex" role="group" aria-label="工程表の保存">
+    <CreateSnapshotDialog projectId={currentProject.id} onCreated={() => {}} triggerClassName="rounded-r-none" />
+    <DropdownMenu>
+      <DropdownMenuTrigger aria-label="保存メニューを開く" render={<Button size="sm" className="rounded-l-none border-l border-white/25 px-2" />}>
+        <ChevronDown className="h-4 w-4" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-36">
+        <DropdownMenuItem render={<Link href={`/projects/${currentProject.id}/snapshots`} />}>
+          <History className="h-4 w-4" />報告履歴
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  </div>
 }

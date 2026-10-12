@@ -1,5 +1,7 @@
 'use client'
 
+import { aggregateTaskDates } from '@/lib/utils/taskDates'
+
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
 import {
   useReactTable,
@@ -16,7 +18,7 @@ import { useProjectStore } from '@/store/projectStore'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
-import { canVendorEditTask } from '@/types/rbac'
+import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { buildWbsNumberMap } from '@/lib/utils/taskTree'
 import {
@@ -443,7 +445,7 @@ export function TaskSheet() {
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const filteredTasks = useVendorFilter()
-  const tasks = useMemo(() => orderHierarchy(filteredTasks), [filteredTasks])
+  const tasks = useMemo(() => orderHierarchy(aggregateTaskDates(filteredTasks)), [filteredTasks])
   const [sorting, setSorting] = useState<SortingState>([])
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
   const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null)
@@ -507,10 +509,9 @@ export function TaskSheet() {
 
   const canEditTask = useCallback(
     (task: Task): boolean => {
-      if (!currentUserId) return permissions.canEdit
-      return canVendorEditTask(permissions, task.vendor_id ?? null, currentUserId)
+      return canEditAssignedTask(permissions.role, currentUserId, task, storeTasks)
     },
-    [permissions, currentUserId],
+    [permissions, currentUserId, storeTasks],
   )
 
   const selectCell = useCallback(
@@ -555,6 +556,7 @@ export function TaskSheet() {
     (rowId: string, columnId: string, char?: string) => {
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task) || !EDITABLE_COLUMNS.has(columnId as typeof COLUMN_ORDER[number])) return
+      if ((columnId === 'start_date' || columnId === 'end_date') && tasks.some(t => t.parent_task_id === rowId)) return
       setSelectedCell({ rowId, columnId })
       setEditingCell({ rowId, columnId })
       setInitialChar(char ?? null)
@@ -669,6 +671,7 @@ export function TaskSheet() {
         progress?: number
       }
 
+      if ((columnId === 'start_date' || columnId === 'end_date') && tasks.some(t => t.parent_task_id === rowId)) return
       const patch: EditablePayload = { id: task.id, version: task.version }
       // Capture before value for undo
       let beforeValue: string | number | null = null

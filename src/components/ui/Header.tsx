@@ -1,9 +1,9 @@
 'use client'
 
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { User, LogOut } from 'lucide-react'
 import { useSignOut } from '@/hooks/useSignOut'
-import { useProjectStore } from '@/store/projectStore'
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -18,15 +18,14 @@ import { NotificationBell } from '@/components/ui/NotificationBell'
 export function Header() {
   const router = useRouter()
   const handleSignOut = useSignOut()
-  const currentProject = useProjectStore((s) => s.currentProject)
 
   return (
     <header
       className="flex items-center justify-between px-6 h-[52px] shrink-0 bg-white border-b border-slate-200"
     >
-      <div className="text-sm font-semibold text-slate-800">
-        {currentProject ? currentProject.name : 'プロジェクトを選択'}
-      </div>
+      <Link href="/" className="text-sm font-semibold text-slate-800 hover:text-indigo-600 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600" aria-label="GanttV2 — ダッシュボードへ戻る">
+        GanttV2
+      </Link>
 
       <div className="flex items-center gap-2">
         <NotificationBell />

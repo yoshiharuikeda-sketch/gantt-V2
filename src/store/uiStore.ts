@@ -1,27 +1,37 @@
 import { create } from 'zustand'
-import type { ViewMode, ZoomLevel, GanttColKey } from '@/types'
+import type { ViewMode, GanttColKey } from '@/types'
 
 interface UiStore {
   viewMode: ViewMode
-  zoomLevel: ZoomLevel
+  dayWidth: number
   ganttColumns: GanttColKey[]
+  showGanttWbs: boolean
+  setShowGanttWbs: (show: boolean) => void
   collapsedPhaseIds: Set<string>
 
   setViewMode: (mode: ViewMode) => void
-  setZoomLevel: (level: ZoomLevel) => void
+  setDayWidth: (width: number) => void
   setGanttColumns: (columns: GanttColKey[]) => void
   togglePhaseCollapse: (phaseId: string) => void
 }
 
 export const useUiStore = create<UiStore>((set) => ({
   viewMode: 'gantt',
-  zoomLevel: 'week',
-  ganttColumns: ['name', 'start_date', 'end_date', 'progress'],
+  dayWidth: 14,
+  ganttColumns: ['name', 'start_date', 'end_date', 'assignee', 'progress'],
   collapsedPhaseIds: new Set<string>(),
+  showGanttWbs: true,
+  setShowGanttWbs: (showGanttWbs) => set({ showGanttWbs }),
 
   setViewMode: (viewMode) => set({ viewMode }),
-  setZoomLevel: (zoomLevel) => set({ zoomLevel }),
-  setGanttColumns: (ganttColumns) => set({ ganttColumns }),
+  setDayWidth: (width) => {
+    if (!Number.isFinite(width) || width <= 0) return
+    const dayWidth = Math.min(80, width)
+    set({ dayWidth })
+    try { localStorage.setItem('gantt-day-width', String(dayWidth)) }
+    catch { /* Keep zoom usable when browser storage is unavailable. */ }
+  },
+  setGanttColumns: (ganttColumns) => set({ ganttColumns: [...new Set<GanttColKey>(['name', ...ganttColumns])] }),
   togglePhaseCollapse: (phaseId) =>
     set((state) => {
       const next = new Set(state.collapsedPhaseIds)

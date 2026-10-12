@@ -1,11 +1,5 @@
 import { differenceInDays, parseISO, addDays } from 'date-fns'
-import type { Task, ZoomLevel } from '@/types'
-
-export const DAY_WIDTH_MAP: Record<ZoomLevel, number> = {
-  day: 40,
-  week: 14,
-  month: 5,
-}
+import type { Task } from '@/types'
 
 export function getBarX(
   dateStr: string,

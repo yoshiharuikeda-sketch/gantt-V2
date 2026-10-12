@@ -8,10 +8,13 @@ import type { MemberWithProfile } from '@/types'
 
 export default async function ProjectPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>
+  searchParams: Promise<{ compare?: string }>
 }) {
   const { id: projectId } = await params
+  const { compare } = await searchParams
   const supabase = await createClient()
 
   const {
@@ -43,6 +46,7 @@ export default async function ProjectPage({
       phases={phases}
       snapshots={snapshots}
       currentUser={user}
+      initialBaselineId={compare}
     />
   )
 }

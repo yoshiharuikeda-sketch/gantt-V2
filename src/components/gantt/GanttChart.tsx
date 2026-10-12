@@ -3,13 +3,13 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
-import { Undo2, Redo2, IndentIncrease, IndentDecrease } from 'lucide-react'
+import { Undo2, Redo2, IndentIncrease, IndentDecrease, Minus, Plus, ScanLine } from 'lucide-react'
 import { useUiStore } from '@/store/uiStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useTaskStore } from '@/store/taskStore'
-import { DAY_WIDTH_MAP, getBarX, getTimelineRange } from '@/lib/ganttUtils'
+import { getBarX, getTimelineRange } from '@/lib/ganttUtils'
 import { differenceInDays } from '@/lib/utils/dateUtils'
-import { eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, isToday } from 'date-fns'
+import { eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, isToday, addMonths } from 'date-fns'
 import { useGanttDrag } from './hooks/useGanttDrag'
 import { useBaselineOverlay } from './hooks/useBaselineOverlay'
 import { GanttHeader } from './GanttHeader'
@@ -18,7 +18,10 @@ import { GanttLeftPanel } from './GanttLeftPanel'
 import { BaselineToggle } from './BaselineToggle'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
-import { orderHierarchy, planHierarchy, type HierarchyDirection } from '@/lib/utils/taskHierarchy'
+import { planHierarchy, type HierarchyDirection } from '@/lib/utils/taskHierarchy'
+import { collapsedRows } from '@/lib/utils/collapsedTasks'
+import { CollapsedPhaseBar } from './CollapsedPhaseBar'
+import { confirmParentDates } from '@/lib/confirmParentDates'
 import { saveHierarchy } from '@/lib/taskHierarchyClient'
 import type { ZoomLevel } from '@/types'
 
@@ -28,12 +31,15 @@ const INITIAL_LEFT_PANEL_WIDTH = 666
 const MIN_LEFT_PANEL_WIDTH = 200
 const MAX_LEFT_PANEL_WIDTH = 900
 const MIN_ROWS = 30
+const ZOOM_WIDTHS = [2, 3, 4, 5, 7, 10, 14, 20, 28, 40, 56, 80]
 
 export function GanttChart() {
   const filteredTasks = useVendorFilter()
-  const zoomLevel = useUiStore((s) => s.zoomLevel)
+  const dayWidth = useUiStore((s) => s.dayWidth)
+  const zoomLevel: ZoomLevel = dayWidth >= 28 ? 'day' : dayWidth >= 7 ? 'week' : 'month'
+  const collapsedPhaseIds = useUiStore((s) => s.collapsedPhaseIds)
   const ganttColumns = useUiStore((s) => s.ganttColumns)
-  const setZoomLevel = useUiStore((s) => s.setZoomLevel)
+  const setDayWidth = useUiStore((s) => s.setDayWidth)
   const permissions = useProjectStore((s) => s.permissions)
   const currentProject = useProjectStore((s) => s.currentProject)
   const members = useProjectStore((s) => s.members)
@@ -61,16 +67,20 @@ export function GanttChart() {
   const leftGridRef = useRef<HTMLDivElement>(null)
 
   // Panel resize state – persisted to localStorage
-  const [leftWidth, setLeftWidth] = useState<number>(() => {
-    if (typeof window === 'undefined') return INITIAL_LEFT_PANEL_WIDTH
-    const stored = localStorage.getItem('gantt-left-panel-width')
-    if (stored === null) return INITIAL_LEFT_PANEL_WIDTH
-    const parsed = Number(stored)
-    if (!Number.isFinite(parsed) || parsed < MIN_LEFT_PANEL_WIDTH || parsed > MAX_LEFT_PANEL_WIDTH) {
-      return INITIAL_LEFT_PANEL_WIDTH
+  // Server and first client render must use identical widths.
+  const [leftWidth, setLeftWidth] = useState(INITIAL_LEFT_PANEL_WIDTH)
+  const [leftWidthLoaded, setLeftWidthLoaded] = useState(false)
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('gantt-left-panel-width')
+      const parsed = stored === null ? INITIAL_LEFT_PANEL_WIDTH : Number(stored)
+      if (Number.isFinite(parsed) && parsed >= MIN_LEFT_PANEL_WIDTH && parsed <= MAX_LEFT_PANEL_WIDTH) {
+        setLeftWidth(parsed)
+      }
+    } finally {
+      setLeftWidthLoaded(true)
     }
-    return parsed
-  })
+  }, [])
   const isDraggingPanel = useRef(false)
 
   // `measuredLeftWidth` tracks the actual rendered width of the left panel so that
@@ -115,6 +125,7 @@ export function GanttChart() {
     setHierarchyBusy(true)
     setHierarchyError(null)
     try {
+      if (!await confirmParentDates(storeTasks, positions.flatMap(p => p.parent_task_id ? [p.parent_task_id] : []))) return
       const before = storeTasks.map(({ id, parent_task_id, display_order }) => ({ id, parent_task_id, display_order }))
       await saveHierarchy(currentProject.id, positions, before)
       pushCommand({ type: 'hierarchy', projectId: currentProject.id, before, after: positions })
@@ -135,16 +146,49 @@ export function GanttChart() {
 
   // Persist panel width to localStorage whenever it changes
   useEffect(() => {
+    if (!leftWidthLoaded) return
     localStorage.setItem('gantt-left-panel-width', String(leftWidth))
-  }, [leftWidth])
+  }, [leftWidth, leftWidthLoaded])
 
-  const dayWidth = DAY_WIDTH_MAP[zoomLevel]
+  const zoomAnchor = useRef<number | null>(null)
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('gantt-day-width')
+      if (stored !== null) setDayWidth(Number(stored))
+    } catch { /* Use the current zoom when storage is unavailable. */ }
+  }, [setDayWidth])
+  const changeZoom = (direction: -1 | 1) => {
+    const nextWidth = direction === 1
+      ? ZOOM_WIDTHS.find(width => width > dayWidth)
+      : [...ZOOM_WIDTHS].reverse().find(width => width < dayWidth)
+    if (nextWidth === undefined) return
+    const viewport = scrollRef.current
+    if (viewport) zoomAnchor.current = (viewport.scrollLeft + viewport.clientWidth / 2) / dayWidth
+    setDayWidth(nextWidth)
+  }
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current
+    if (viewport && zoomAnchor.current !== null) {
+      viewport.scrollLeft = Math.max(0, zoomAnchor.current * dayWidth - viewport.clientWidth / 2)
+      zoomAnchor.current = null
+    }
+  }, [dayWidth])
   const { start: timelineStart, end: timelineEnd } = useMemo(
     () => getTimelineRange(filteredTasks),
     [filteredTasks]
   )
   const totalDays = differenceInDays(timelineEnd, timelineStart) + 1
   const totalWidth = totalDays * dayWidth
+  const fitTimeline = () => {
+    const viewport = scrollRef.current
+    if (!viewport || viewport.clientWidth <= 0 || totalDays <= 0) return
+    // Include the timeline's date margins and allow sub-2px days for long projects.
+    const nextWidth = Math.min(80, viewport.clientWidth / totalDays)
+    zoomAnchor.current = viewport.clientWidth / 2 / nextWidth
+    viewport.scrollLeft = 0
+    if (nextWidth === dayWidth) zoomAnchor.current = null
+    setDayWidth(nextWidth)
+  }
 
   const { draggingTaskId, ghostDates, onMouseDown, onMouseMove, onMouseUp } = useGanttDrag(
     timelineStart,
@@ -195,8 +239,11 @@ export function GanttChart() {
   }, [])
 
   // Scroll to today on mount
+  const centeredTimeline = useRef<number | null>(null)
   useEffect(() => {
     if (!scrollRef.current) return
+    if (centeredTimeline.current === timelineStart.getTime()) return
+    centeredTimeline.current = timelineStart.getTime()
     const todayX = getBarX(new Date().toISOString().slice(0, 10), timelineStart, dayWidth)
     const centerOffset = scrollRef.current.clientWidth / 2
     scrollRef.current.scrollLeft = Math.max(0, todayX - centerOffset)
@@ -223,7 +270,7 @@ export function GanttChart() {
     return eachMonthOfInterval({ start: timelineStart, end: timelineEnd }).map((d) => ({
       key: d.toISOString(),
       x: differenceInDays(d, timelineStart) * dayWidth,
-      width: dayWidth * 30,
+      width: dayWidth * differenceInDays(addMonths(d, 1), d),
       highlight: false,
     }))
   }, [zoomLevel, timelineStart, timelineEnd, dayWidth])
@@ -237,12 +284,10 @@ export function GanttChart() {
     return { tasks: visibleTasks, emptyCount: padCount }
   }, [tasksWithBaseline, filteredTasks])
 
-  const taskRowMap = useMemo(() => new Map(orderHierarchy(displayRows.tasks).map((t, i) => [t.id, i])), [displayRows.tasks])
-  const totalRows = Math.max(MIN_ROWS, displayRows.tasks.length)
+  const visibleRows = useMemo(() => collapsedRows(displayRows.tasks, collapsedPhaseIds), [displayRows.tasks, collapsedPhaseIds])
+  const totalRows = Math.max(MIN_ROWS, visibleRows.length)
   const totalHeight = totalRows * ROW_HEIGHT
 
-  const ZOOM_LEVELS: ZoomLevel[] = ['day', 'week', 'month']
-  const ZOOM_LABELS: Record<ZoomLevel, string> = { day: '日', week: '週', month: '月' }
 
   return (
     <div className="flex flex-col h-full overflow-hidden select-none">
@@ -250,15 +295,19 @@ export function GanttChart() {
       <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
         <div className="flex items-center gap-2">
           <BaselineToggle />
-          {permissions?.canEdit && !permissions.isVendor && <>
-            <Button variant="outline" size="sm" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
-              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('outdent')} title="選択タスクの階層を1つ上げる">
-              <IndentDecrease className="h-4 w-4" />階層を上げる
+          {(permissions?.role === 'owner' || permissions?.role === 'editor') && <>
+            <span className="inline-flex" title="階層を上げる">
+            <Button variant="outline" size="icon-sm" aria-label="階層を上げる" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
+              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('outdent')} title="階層を上げる">
+              <IndentDecrease className="h-4 w-4" aria-hidden="true" />
             </Button>
-            <Button variant="outline" size="sm" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.indent}
-              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('indent')} title="直前の同階層タスクの子にする">
-              <IndentIncrease className="h-4 w-4" />階層を下げる
+            </span>
+            <span className="inline-flex" title="階層を下げる">
+            <Button variant="outline" size="icon-sm" aria-label="階層を下げる" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.indent}
+              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('indent')} title="階層を下げる">
+              <IndentIncrease className="h-4 w-4" aria-hidden="true" />
             </Button>
+            </span>
           </>}
           <Button
             variant="outline"
@@ -280,16 +329,21 @@ export function GanttChart() {
           </Button>
         </div>
         <div className="flex items-center gap-1">
-          {ZOOM_LEVELS.map((z) => (
-            <Button
-              key={z}
-              variant={zoomLevel === z ? 'default' : 'outline'}
-              size="xs"
-              onClick={() => setZoomLevel(z)}
-            >
-              {ZOOM_LABELS[z]}
-            </Button>
-          ))}
+          <Button variant="outline" size="xs" title="工程全体の期間を画面幅に合わせる" aria-label="工程全体を表示"
+            disabled={draggingTaskId !== null} onClick={fitTimeline}>
+            <ScanLine className="h-3.5 w-3.5" />全体表示
+          </Button>
+          <Button variant="outline" size="xs" aria-label="チャートを縮小" title="縮小して広い期間を表示"
+            disabled={dayWidth <= ZOOM_WIDTHS[0] || draggingTaskId !== null} onClick={() => changeZoom(-1)}>
+            <Minus className="h-3.5 w-3.5" />
+          </Button>
+          <span className="w-12 text-center text-xs tabular-nums text-slate-600" aria-live="polite">
+            {Number((dayWidth / 14 * 100).toPrecision(3))}%
+          </span>
+          <Button variant="outline" size="xs" aria-label="チャートを拡大" title="拡大して細かく表示"
+            disabled={dayWidth >= ZOOM_WIDTHS[ZOOM_WIDTHS.length - 1] || draggingTaskId !== null} onClick={() => changeZoom(1)}>
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
         </div>
       </div>
 
@@ -303,10 +357,12 @@ export function GanttChart() {
             ;(leftScrollRef as React.MutableRefObject<HTMLDivElement | null>).current = node
             ;(leftPanelRef as React.MutableRefObject<HTMLDivElement | null>).current = node
           }}
-          className="flex-shrink-0 bg-white z-10 overflow-y-auto overflow-x-hidden"
+          className="flex-shrink-0 bg-white z-10 overflow-y-auto overflow-x-auto"
           style={{ width: leftWidth, scrollbarWidth: 'none' }}
         >
           <GanttLeftPanel
+            columnMenuDisabled={cellEditing || hierarchyBusy}
+            key={ganttColumns.join(',')}
             tasks={displayRows.tasks}
             rowHeight={ROW_HEIGHT}
             columns={ganttColumns}
@@ -328,8 +384,8 @@ export function GanttChart() {
         />
 
         {/* Right panel: timeline */}
-        <div ref={scrollRef} className="flex-1 overflow-auto">
-          <div style={{ width: totalWidth, minWidth: totalWidth }}>
+        <div ref={scrollRef} className="min-w-0 flex-1 overflow-auto">
+          <div style={{ width: totalWidth, minWidth: totalWidth, overflow: 'clip' }}>
             {/* Sticky header */}
             <div className="sticky top-0 z-20">
               <GanttHeader
@@ -372,11 +428,12 @@ export function GanttChart() {
 
               {/* Task bars — one TooltipProvider for all bars to avoid per-bar provider overhead */}
               <TooltipProvider>
-              {displayRows.tasks.map((task) => {
+              {visibleRows.map(({ task, collapsed, leaves }, visualRow) => {
+                if (collapsed) return <div key={task.id} className="absolute left-0 right-0"
+                  style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}>
+                  <CollapsedPhaseBar tasks={leaves} timelineStart={timelineStart} dayWidth={dayWidth} rowHeight={ROW_HEIGHT} />
+                </div>
                 if (!task.start_date || !task.end_date) return null
-
-                const visualRow = taskRowMap.get(task.id)
-                if (visualRow === undefined) return null
 
                 const isDragging = draggingTaskId === task.id
                 const displayStart = isDragging && ghostDates ? ghostDates.start : task.start_date

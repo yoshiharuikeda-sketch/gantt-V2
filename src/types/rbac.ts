@@ -26,13 +26,14 @@ export function computeVendorVisibleTaskIds(
 export function derivePermissions(
   role: UserRole,
   vendorPhaseIds: string[] | null,
-  allTasks: Pick<Task, 'id' | 'phase_id'>[]
+  allTasks: Pick<Task, 'id' | 'phase_id' | 'assignee_id'>[],
+  userId?: string,
 ): UserPermissions {
   const isVendor = role === 'vendor'
 
   return {
     role,
-    canEdit: role === 'owner' || role === 'editor' || isVendor,
+    canEdit: role === 'owner' || role === 'editor' || isVendor || (!!userId && allTasks.some(t => t.assignee_id === userId)),
     canDelete: role === 'owner',
     canManageMembers: role === 'owner',
     canInviteMembers: role === 'owner' || role === 'editor',

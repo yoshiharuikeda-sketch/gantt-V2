@@ -6,7 +6,7 @@ import {
   addDays,
   differenceInDays,
 } from '@/lib/utils/dateUtils'
-import { eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, isToday } from 'date-fns'
+import { eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, isToday, addMonths } from 'date-fns'
 import type { ZoomLevel } from '@/types'
 
 interface GanttHeaderProps {
@@ -27,7 +27,7 @@ interface ColItem {
 
 export function GanttHeader({ timelineStart, totalDays, dayWidth, zoomLevel }: GanttHeaderProps) {
   const columns = useMemo((): ColItem[] => {
-    const timelineEnd = addDays(timelineStart, totalDays)
+    const timelineEnd = addDays(timelineStart, totalDays - 1)
     if (zoomLevel === 'day') {
       return eachDayOfInterval({ start: timelineStart, end: timelineEnd }).map((d) => ({
         key: d.toISOString(),
@@ -53,12 +53,12 @@ export function GanttHeader({ timelineStart, totalDays, dayWidth, zoomLevel }: G
       label: format(d, 'M月'),
       sublabel: format(d, 'yyyy年'),
       x: differenceInDays(d, timelineStart) * dayWidth,
-      width: dayWidth * 30,
+      width: dayWidth * differenceInDays(addMonths(d, 1), d),
       highlight: false,
     }))
   }, [zoomLevel, timelineStart, totalDays, dayWidth])
 
-  const showSublabel = zoomLevel !== 'month'
+  const showSublabel = true
   const totalWidth = totalDays * dayWidth
 
   return (

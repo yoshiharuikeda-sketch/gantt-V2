@@ -1,5 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import { addDays, toDateString } from '@/lib/utils/dateUtils'
+import { useProjectStore } from '@/store/projectStore'
+import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import { useTaskStore } from '@/store/taskStore'
 import type { Task, UserPermissions } from '@/types'
 
@@ -18,7 +20,7 @@ export function useGanttDrag(
   dayWidth: number,
   permissions: UserPermissions | null
 ) {
-  const { tasks, upsertTask } = useTaskStore()
+  const { upsertTask } = useTaskStore()
   const dragRef = useRef<DragState | null>(null)
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null)
   const [ghostDates, setGhostDates] = useState<{ start: string; end: string } | null>(null)
@@ -28,7 +30,12 @@ export function useGanttDrag(
 
   const onMouseDown = useCallback(
     (e: React.MouseEvent, task: Task, mode: 'move' | 'resize-left' | 'resize-right') => {
-      if (!canEdit || !task.start_date || !task.end_date) return
+      const state = useProjectStore.getState()
+      const currentTasks = useTaskStore.getState().tasks
+      const currentTask = currentTasks.find(t => t.id === task.id)
+      if (!canEdit || !state.permissions || !currentTask || !canEditAssignedTask(
+        state.permissions.role, state.currentUserId, currentTask, currentTasks,
+      ) || !task.start_date || !task.end_date) return
       e.preventDefault()
       e.stopPropagation()
 
@@ -94,8 +101,12 @@ export function useGanttDrag(
 
     if (currentStartDate === originalStartDate && currentEndDate === originalEndDate) return
 
+    const tasks = useTaskStore.getState().tasks
     const task = tasks.find((t) => t.id === taskId)
-    if (!task) return
+    const state = useProjectStore.getState()
+    if (!task || !state.permissions || !canEditAssignedTask(
+      state.permissions.role, state.currentUserId, task, tasks,
+    )) return
 
     upsertTask({ ...task, start_date: currentStartDate, end_date: currentEndDate })
 
@@ -116,13 +127,13 @@ export function useGanttDrag(
         const data = await res.json() as { error?: string }
         console.error('日付更新エラー:', data.error)
       } else {
-        const updated = await res.json() as Task
-        upsertTask(updated)
+        const updated = await res.json() as { data: Task }
+        upsertTask(updated.data)
       }
     } catch {
       upsertTask(task)
     }
-  }, [tasks, upsertTask])
+  }, [upsertTask])
 
   return { draggingTaskId, ghostDates, onMouseDown, onMouseMove, onMouseUp }
 }

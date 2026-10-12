@@ -44,10 +44,15 @@ export default async function ProjectSettingsPage({
     redirect(`/projects/${projectId}`)
   }
 
+  const { data: pendingInvites } = permissions.canInviteMembers
+    ? await supabase.from('pending_invites').select('id, email, role').eq('project_id', projectId)
+    : { data: [] }
+
   return (
     <ProjectSettings
       project={projectWithMembers}
       members={members}
+      pendingInvites={pendingInvites ?? []}
       tasks={tasks as Task[]}
       phases={phases as Phase[]}
       currentUserId={user.id}
