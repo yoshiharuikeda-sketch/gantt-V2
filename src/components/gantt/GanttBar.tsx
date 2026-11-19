@@ -1,25 +1,25 @@
 'use client'
 
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
-import { getBarX, getBarWidth } from '@/lib/ganttUtils'
+import type { TimelineAxis } from '@/lib/utils/timelineAxis'
+import { FoldedBarMarks } from './FoldedBarMarks'
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import { useProjectStore } from '@/store/projectStore'
 import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import { useTaskStore } from '@/store/taskStore'
 import type { TaskWithBaseline, UserPermissions } from '@/types'
 import type { Task } from '@/types'
+import { TaskBarLabel } from './TaskBarLabel'
+import { MilestoneLabel } from './MilestoneLabel'
 
-const STATUS_COLORS: Record<string, string> = {
-  not_started: '#94a3b8',
-  in_progress: '#6366f1',
-  completed: '#22c55e',
-  blocked: '#ef4444',
-}
+import { barSurface, resolveBarAppearance, type BarPreferences } from '@/lib/utils/barAppearance'
 
 interface GanttBarProps {
+  onBarContextMenu: (e: React.MouseEvent<HTMLDivElement>, taskId: string) => void
+  selected?: boolean
+  preferences: BarPreferences
   task: TaskWithBaseline
-  timelineStart: Date
-  dayWidth: number
+  axis: TimelineAxis
   rowHeight: number
   displayStart: string
   displayEnd: string
@@ -29,9 +29,11 @@ interface GanttBarProps {
 }
 
 export function GanttBar({
+  preferences,
+  selected = false,
+  onBarContextMenu,
   task,
-  timelineStart,
-  dayWidth,
+  axis,
   rowHeight,
   displayStart,
   displayEnd,
@@ -45,10 +47,13 @@ export function GanttBar({
   const canEdit = !isPhase && (permissions !== null && currentUserId !== null
     ? canEditAssignedTask(permissions.role, currentUserId, task, tasks)
     : (permissions?.canEdit ?? false))
-  const barColor = isPhase ? '#4338ca' : STATUS_COLORS[task.status] ?? '#94a3b8'
+  const appearance = resolveBarAppearance(preferences, task, isPhase ? 'phase' : displayStart === displayEnd ? 'milestone' : 'task')
+  const barColor = appearance.color
 
-  const x = getBarX(displayStart, timelineStart, dayWidth)
-  const width = Math.max(getBarWidth(displayStart, displayEnd, dayWidth), dayWidth)
+  const { dayWidth } = axis
+  const geometry = axis.bar(displayStart, displayEnd)
+  const x = geometry?.x ?? 0
+  const width = geometry?.width ?? 0
   const top = rowHeight * 0.2
   const height = rowHeight * 0.6
 
@@ -57,58 +62,51 @@ export function GanttBar({
   const isMilestone = displayStart === displayEnd
 
   const hasBaseline = Boolean(task.baseline?.start_date && task.baseline?.end_date)
-  const baselineX = hasBaseline
-    ? getBarX(task.baseline!.start_date!, timelineStart, dayWidth)
-    : 0
-  const baselineWidth = hasBaseline
-    ? getBarWidth(task.baseline!.start_date!, task.baseline!.end_date!, dayWidth)
-    : 0
+  const baseline = hasBaseline ? axis.bar(task.baseline!.start_date!, task.baseline!.end_date!) : null
+  const baselineX = baseline?.x ?? 0
+  const baselineWidth = baseline?.width ?? 0
+  if (!geometry) return null
 
   if (isPhase) {
-    return <div className="absolute bg-indigo-700" title={`${task.name}（フェーズ） ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`}
-      style={{ left: x, top: rowHeight * 0.35, width, height: rowHeight * 0.3,
-        clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)' }} />
+    if (appearance.hidden) return null
+    const standard = appearance.style === 'standard'
+    return <div data-gantt-bar={task.id} role="button" aria-pressed={selected} tabIndex={0} aria-label={`${task.name}のバー`} onContextMenu={e => onBarContextMenu(e, task.id)} className="absolute"
+      title={`${task.name}（グループ） ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`}
+      style={{ outline: selected ? '2px solid #2563eb' : undefined, outlineOffset: 3, left: x, top: standard ? rowHeight * 0.35 : top, width, height: standard ? rowHeight * 0.3 : height }}>
+      <div className="absolute inset-0" style={standard ? { backgroundColor: barColor,
+        clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)' }
+        : barSurface(barColor, appearance.style)} />
+      <FoldedBarMarks axis={axis} x={x} width={width} />
+      <TaskBarLabel name={task.name} appearance={appearance} width={width} originX={x}
+        above={standard || appearance.style === 'line'} top={standard ? -14 : undefined} />
+    </div>
   }
 
   if (isMilestone) {
     const diamondSize = 14
     const centerX = x + dayWidth / 2
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <div
-              className={`absolute ${canEdit ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} hover:brightness-110 ${isDragging ? 'opacity-80 z-20' : ''}`}
-              style={{
-                left: centerX - diamondSize / 2,
-                top: '50%',
-                transform: 'translateY(-50%) rotate(45deg)',
-                width: diamondSize,
-                height: diamondSize,
-                backgroundColor: '#f59e0b',
-                zIndex: 2,
-                transition: isDragging ? 'none' : undefined,
-              }}
-              onMouseDown={canEdit ? (e) => onDragStart(e, task, 'move') : undefined}
-            />
-          }
-        >
-          <TooltipContent side="top">
-            <div className="text-xs space-y-0.5">
-              <p className="font-semibold">{task.name}</p>
-              <p>{fmtDate(displayStart)}</p>
-              <p>進捗: {task.progress}%</p>
-            </div>
-          </TooltipContent>
-        </TooltipTrigger>
-      </Tooltip>
-    )
+    const milestoneCenterY = appearance.labelAlign === 'center' ? rowHeight * 0.65 : rowHeight / 2
+    const anchorWidth = 24
+    const anchorX = centerX - anchorWidth / 2
+    return <Tooltip>
+      <TooltipTrigger render={<div data-gantt-bar={task.id} role="button" aria-pressed={selected} tabIndex={0} aria-label={`${task.name}のバー`}
+        onContextMenu={e => onBarContextMenu(e, task.id)}
+        className={`absolute ${canEdit ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} hover:brightness-110 ${isDragging ? 'opacity-80 z-20' : ''}`}
+        style={{ outline: selected ? '2px solid #2563eb' : undefined, outlineOffset: 2, left: anchorX, top: 0, width: anchorWidth, height: rowHeight, zIndex: 2 }}
+        onMouseDown={canEdit ? e => { if (e.button === 0) onDragStart(e, task, 'move') } : undefined} />}>
+        <div className="absolute" style={{ left: (anchorWidth - diamondSize) / 2, top: milestoneCenterY - diamondSize / 2,
+          width: diamondSize, height: diamondSize, transform: 'rotate(45deg)', backgroundColor: barColor }} />
+        <MilestoneLabel name={task.name} appearance={appearance} centerX={centerX} centerY={milestoneCenterY}
+          halfDiagonal={diamondSize / Math.SQRT2} originX={anchorX} />
+      </TooltipTrigger>
+      <TooltipContent side="top"><div className="space-y-0.5 text-xs"><p className="font-semibold">{task.name}</p><p>{fmtDate(displayStart)}</p>{!isPhase && <p>進捗: {task.progress}%</p>}</div></TooltipContent>
+    </Tooltip>
   }
 
   return (
     <>
       {/* Baseline ghost bar — rendered behind the main bar */}
-      {hasBaseline && (
+      {hasBaseline && baseline && (
         <div
           className="absolute rounded pointer-events-none"
           style={{
@@ -129,20 +127,24 @@ export function GanttBar({
         <TooltipTrigger
             render={
               <div
-                className={`absolute rounded group ${
+                data-gantt-bar={task.id} role="button" aria-pressed={selected} tabIndex={0}
+                aria-label={`${task.name}のバー`}
+                onContextMenu={e => onBarContextMenu(e, task.id)}
+                className={`absolute ${appearance.style === 'line' ? 'overflow-visible' : 'overflow-hidden'} group ${
                   canEdit ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'
                 } hover:brightness-110 ${isDragging ? 'opacity-80 z-20' : ''}`}
                 style={{
+                  outline: selected ? '2px solid #2563eb' : undefined,
+                  outlineOffset: 3,
                   left: x,
                   top,
                   width,
                   height,
-                  backgroundColor: barColor + '33',
-                  border: `1.5px solid ${barColor}`,
+                  ...barSurface(barColor, appearance.style),
                   transition: isDragging ? 'none' : undefined,
                   zIndex: 2,
                 }}
-                onMouseDown={canEdit ? (e) => onDragStart(e, task, 'move') : undefined}
+                onMouseDown={canEdit ? (e) => { if (e.button === 0) onDragStart(e, task, 'move') } : undefined}
               />
             }
           >
@@ -150,31 +152,26 @@ export function GanttBar({
             {canEdit && (
               <div
                 className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize opacity-0 group-hover:opacity-100"
-                onMouseDown={(e) => { e.stopPropagation(); onDragStart(e, task, 'resize-left') }}
+                onMouseDown={(e) => { if (e.button !== 0) return; e.stopPropagation(); onDragStart(e, task, 'resize-left') }}
               />
             )}
 
             {/* Progress fill */}
-            <div
+            {!isPhase && appearance.style !== 'line' && <div
               className="absolute left-0 top-0 bottom-0 rounded-sm pointer-events-none"
-              style={{ width: `${task.progress}%`, backgroundColor: barColor + '88' }}
-            />
+              style={{ width: Math.max(0, Math.min(width, axis.xAtDay(axis.offset(displayStart) + (axis.offset(displayEnd) - axis.offset(displayStart) + 1) * task.progress / 100) - x)), backgroundColor: barColor + '88', borderRadius: appearance.style === 'rounded' ? 999 : 2 }}
+            />}
 
-            {/* Label */}
-            {width > 40 && (
-              <span
-                className="absolute inset-0 flex items-center px-1.5 text-xs font-medium truncate pointer-events-none"
-                style={{ color: barColor }}
-              >
-                {task.progress > 0 && `${task.progress}% `}{task.name}
-              </span>
-            )}
+            <FoldedBarMarks axis={axis} x={x} width={width} />
+            <TaskBarLabel name={task.name}
+              appearance={appearance} width={appearance.style === 'line' ? width : Math.max(0, width - 3)}
+              originX={appearance.style === 'line' ? x : x + 1.5} above={appearance.style === 'line'} />
 
             {/* Resize handle right */}
             {canEdit && (
               <div
                 className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize opacity-0 group-hover:opacity-100"
-                onMouseDown={(e) => { e.stopPropagation(); onDragStart(e, task, 'resize-right') }}
+                onMouseDown={(e) => { if (e.button !== 0) return; e.stopPropagation(); onDragStart(e, task, 'resize-right') }}
               />
             )}
         </TooltipTrigger>
@@ -182,7 +179,7 @@ export function GanttBar({
           <div className="text-xs space-y-0.5">
             <p className="font-semibold">{task.name}</p>
             <p>{fmtDate(displayStart)} → {fmtDate(displayEnd)}</p>
-            <p>進捗: {task.progress}%</p>
+            {!isPhase && <p>進捗: {task.progress}%</p>}
             {hasBaseline && (
               <p className="text-muted-foreground">
                 基準: {fmtDate(task.baseline!.start_date)} → {fmtDate(task.baseline!.end_date)}

@@ -52,6 +52,8 @@ export default async function ProjectSettingsPage({
     <ProjectSettings
       project={projectWithMembers}
       members={members}
+      companies={projectWithMembers.vendor_companies}
+      companyManagementAvailable={projectWithMembers.vendor_companies_available}
       pendingInvites={pendingInvites ?? []}
       tasks={tasks as Task[]}
       phases={phases as Phase[]}

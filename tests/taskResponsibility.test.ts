@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inAssignedScope, canEditAssignedTask } from '../src/lib/utils/taskResponsibility.ts'
+import { inAssignedScope, canEditAssignedTask, canCreateAssignedTask } from '../src/lib/utils/taskResponsibility.ts'
 
 const root = { id: 'phase', parent_task_id: null, assignee_id: 'vendor' }
 const child = { id: 'child', parent_task_id: 'phase', assignee_id: null }
@@ -8,8 +8,8 @@ const nested = { id: 'nested', parent_task_id: 'child', assignee_id: null }
 const outside = { id: 'outside', parent_task_id: null, assignee_id: null }
 const tasks = [root, child, nested, outside]
 
-test('assigned vendors and viewers can edit descendants, but not the phase or outsiders', () => {
-  for (const role of ['vendor', 'viewer', 'limited_viewer']) {
+test('assigned viewers can edit descendants, but not the phase or outsiders', () => {
+  for (const role of ['viewer', 'limited_viewer']) {
     assert.equal(canEditAssignedTask(role, 'vendor', child, tasks), true)
     assert.equal(canEditAssignedTask(role, 'vendor', nested, tasks), true)
     assert.equal(canEditAssignedTask(role, 'vendor', root, tasks), false)
@@ -40,7 +40,7 @@ test('missing ancestors and cycles fail closed', () => {
   const scoped = [{ ...root, assignee_id: null }, assigned, nested, sibling]
   assert.equal(inAssignedScope(assigned.id, 'vendor', scoped), true)
   assert.equal(canEditAssignedTask('vendor', 'vendor', assigned, scoped), false)
-  assert.equal(canEditAssignedTask('vendor', 'vendor', nested, scoped), true)
+  assert.equal(canEditAssignedTask('viewer', 'vendor', nested, scoped), true)
   assert.equal(canEditAssignedTask('vendor', 'vendor', sibling, scoped), false)
   assert.equal(canEditAssignedTask('vendor', 'vendor', scoped[0], scoped), false)
 })
@@ -63,5 +63,49 @@ test('additional read-only roots and descendants never grant edit or child creat
     assert.equal(canEditAssignedTask('vendor', 'vendor', task, visible), false)
     assert.equal(inAssignedScope(task.id, 'vendor', visible), false)
   }
-  assert.equal(canEditAssignedTask('vendor', 'vendor', child, visible), true)
+  assert.equal(canEditAssignedTask('viewer', 'vendor', child, visible), true)
+})
+
+
+test('vendor writes fail closed without server access metadata even when assigned', () => {
+  assert.equal(canEditAssignedTask('vendor', 'vendor', child, tasks), false)
+  assert.equal(canCreateAssignedTask('vendor', 'vendor', root, tasks), false)
+})
+
+test('revoked write metadata preserves assigned scope and internal edits', () => {
+  const unlocked = { ...child, access: { user_id: 'vendor', edit: true, create: true, scope: true } }
+  const locked = { ...unlocked, access: { ...unlocked.access, edit: false, create: false } }
+  assert.equal(canEditAssignedTask('vendor', 'vendor', unlocked, [unlocked]), true)
+  assert.equal(canCreateAssignedTask('vendor', 'vendor', unlocked, [unlocked]), true)
+  assert.equal(canEditAssignedTask('vendor', 'vendor', locked, [locked]), false)
+  assert.equal(canCreateAssignedTask('vendor', 'vendor', locked, [locked]), false)
+  assert.equal(inAssignedScope(locked.id, 'vendor', [locked]), true)
+  assert.equal(canEditAssignedTask('owner', 'owner', locked, [locked]), true)
+  assert.equal(canEditAssignedTask('editor', 'editor', locked, [locked]), true)
+  assert.equal(canCreateAssignedTask('vendor', 'other', unlocked, [unlocked]), false)
+})
+
+
+test('authorized vendor can create and edit children at every descendant level', () => {
+  const requested = tasks.map(task => ({ ...task, access: {
+    user_id: 'vendor', scope: task.id !== outside.id,
+    create: task.id !== outside.id, edit: task.id !== root.id && task.id !== outside.id,
+  } }))
+  for (const task of requested) {
+    assert.equal(canCreateAssignedTask('vendor', 'vendor', task, requested), task.id !== outside.id)
+    assert.equal(canEditAssignedTask('vendor', 'vendor', task, requested), task.id !== root.id && task.id !== outside.id)
+  }
+  const locked = requested.map(task => ({ ...task, access: { ...task.access, edit: false, create: false } }))
+  for (const task of locked) {
+    assert.equal(canCreateAssignedTask('vendor', 'vendor', task, locked), false)
+    assert.equal(canEditAssignedTask('vendor', 'vendor', task, locked), false)
+  }
+})
+
+test('company-assigned roots remain protected from a personally assigned ancestor', () => {
+  const companyRoot = { ...child, assigned_company_id: 'company-a' }
+  assert.equal(canEditAssignedTask('limited_viewer', 'vendor', companyRoot, [...tasks, companyRoot]), false)
+  const requested = { ...companyRoot, access: { user_id: 'member-b', scope: true, edit: false, create: true } }
+  assert.equal(canEditAssignedTask('vendor', 'member-b', requested, [requested]), false)
+  assert.equal(canCreateAssignedTask('vendor', 'member-b', requested, [requested]), true)
 })

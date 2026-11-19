@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useRef, useState, type RefObject } from 'react'
+import { axisDragDelta, type TimelineAxis } from '@/lib/utils/timelineAxis'
 import { addDays, toDateString } from '@/lib/utils/dateUtils'
 import { useProjectStore } from '@/store/projectStore'
 import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
@@ -8,7 +9,10 @@ import type { Task, UserPermissions } from '@/types'
 type DragState = {
   taskId: string
   mode: 'move' | 'resize-left' | 'resize-right'
-  startMouseX: number
+  startClientX: number
+  startClientY: number
+  activated: boolean
+  startAxisX: number
   originalStartDate: string
   originalEndDate: string
   currentStartDate: string
@@ -16,9 +20,9 @@ type DragState = {
 }
 
 export function useGanttDrag(
-  timelineStart: Date,
-  dayWidth: number,
-  permissions: UserPermissions | null
+  axis: TimelineAxis,
+  permissions: UserPermissions | null,
+  scrollRef: RefObject<HTMLDivElement | null>
 ) {
   const { upsertTask } = useTaskStore()
   const dragRef = useRef<DragState | null>(null)
@@ -30,6 +34,7 @@ export function useGanttDrag(
 
   const onMouseDown = useCallback(
     (e: React.MouseEvent, task: Task, mode: 'move' | 'resize-left' | 'resize-right') => {
+      if (e.metaKey || e.ctrlKey) return
       const state = useProjectStore.getState()
       const currentTasks = useTaskStore.getState().tasks
       const currentTask = currentTasks.find(t => t.id === task.id)
@@ -40,25 +45,31 @@ export function useGanttDrag(
       e.stopPropagation()
 
       dragRef.current = {
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        activated: false,
         taskId: task.id,
         mode,
-        startMouseX: e.clientX,
+        startAxisX: e.clientX - (scrollRef.current?.getBoundingClientRect().left ?? 0) + (scrollRef.current?.scrollLeft ?? 0),
         originalStartDate: task.start_date,
         originalEndDate: task.end_date,
         currentStartDate: task.start_date,
         currentEndDate: task.end_date,
       }
-      setDraggingTaskId(task.id)
-      setGhostDates({ start: task.start_date, end: task.end_date })
     },
-    [canEdit]
+    [canEdit, scrollRef]
   )
 
   const onMouseMove = useCallback(
     (e: MouseEvent) => {
       if (!dragRef.current) return
-      const dx = e.clientX - dragRef.current.startMouseX
-      const daysDelta = Math.round(dx / dayWidth)
+      if (!dragRef.current.activated) {
+        if (Math.hypot(e.clientX - dragRef.current.startClientX, e.clientY - dragRef.current.startClientY) < 4) return
+        dragRef.current.activated = true
+        setDraggingTaskId(dragRef.current.taskId)
+      }
+      const x = e.clientX - (scrollRef.current?.getBoundingClientRect().left ?? 0) + (scrollRef.current?.scrollLeft ?? 0)
+      const daysDelta = axisDragDelta(axis, dragRef.current.startAxisX, x)
 
       const origStart = new Date(dragRef.current.originalStartDate)
       const origEnd = new Date(dragRef.current.originalEndDate)
@@ -86,7 +97,7 @@ export function useGanttDrag(
         setGhostDates(next)
       }
     },
-    [dayWidth]
+    [axis, scrollRef]
   )
 
   const onMouseUp = useCallback(async () => {

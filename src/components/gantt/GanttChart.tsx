@@ -3,34 +3,49 @@
 import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
-import { Undo2, Redo2, IndentIncrease, IndentDecrease, Minus, Plus, ScanLine } from 'lucide-react'
+import { Undo2, Redo2, IndentIncrease, IndentDecrease, Minus, Plus, ScanLine, SlidersHorizontal } from 'lucide-react'
 import { useUiStore } from '@/store/uiStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useTaskStore } from '@/store/taskStore'
-import { getBarX, getTimelineRange } from '@/lib/ganttUtils'
+import { getTimelineRange } from '@/lib/ganttUtils'
+import { ganttPeriodViewport } from '@/lib/utils/ganttPeriodViewport'
 import { differenceInDays } from '@/lib/utils/dateUtils'
-import { eachDayOfInterval, eachWeekOfInterval, eachMonthOfInterval, isToday, addMonths } from 'date-fns'
+import { createTimelineAxis, fitAxisWindow, FOLD_WIDTH, readFoldedRanges, type FoldedDateRange } from '@/lib/utils/timelineAxis'
+import { timelineColumns } from '@/lib/utils/timelineColumns'
 import { useGanttDrag } from './hooks/useGanttDrag'
 import { useBaselineOverlay } from './hooks/useBaselineOverlay'
 import { GanttHeader } from './GanttHeader'
+import { taskProgressOffset } from '@/lib/utils/progressLine'
+import { TodayLine } from './TodayLine'
+import { TimelineViewportProvider } from './TimelineViewport'
+import { DEFAULT_TODAY_LINE } from '@/lib/utils/todayLineAppearance'
 import { GanttBar } from './GanttBar'
+import { TaskDetailModal } from '@/components/task/TaskDetailModal'
+import { selectBar, barContextTargets, appearanceSnapshot } from '@/lib/utils/bulkBarAppearance'
+import { BulkBarAppearanceDialog } from './BulkBarAppearanceDialog'
+import { BarAppearanceSettings } from './BarAppearanceSettings'
+import { BarAppearanceContextMenu } from './BarAppearanceContextMenu'
+import { useBarAppearanceStore } from '@/store/barAppearanceStore'
+import { DEFAULT_BAR_PREFERENCES, resolveBarAppearance } from '@/lib/utils/barAppearance'
 import { GanttLeftPanel } from './GanttLeftPanel'
-import { BaselineToggle } from './BaselineToggle'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
 import { planHierarchy, type HierarchyDirection } from '@/lib/utils/taskHierarchy'
 import { collapsedRows } from '@/lib/utils/collapsedTasks'
+import { interleaveGanttSeparators, MAX_GANTT_SEPARATORS, type GanttSeparator } from '@/lib/utils/ganttSeparators'
 import { CollapsedPhaseBar } from './CollapsedPhaseBar'
 import { confirmParentDates } from '@/lib/confirmParentDates'
 import { saveHierarchy } from '@/lib/taskHierarchyClient'
+import { syncVerticalScroll } from '@/lib/utils/syncVerticalScroll'
+import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
 import type { ZoomLevel } from '@/types'
 
-const ROW_HEIGHT = 40
+const ROW_HEIGHT = 32
 // Default width accommodates all columns (WBS col 36 + sum of default column widths)
 const INITIAL_LEFT_PANEL_WIDTH = 666
 const MIN_LEFT_PANEL_WIDTH = 200
 const MAX_LEFT_PANEL_WIDTH = 900
-const MIN_ROWS = 30
+const MIN_ROWS = MIN_GANTT_ROWS
 const ZOOM_WIDTHS = [2, 3, 4, 5, 7, 10, 14, 20, 28, 40, 56, 80]
 
 export function GanttChart() {
@@ -42,6 +57,37 @@ export function GanttChart() {
   const setDayWidth = useUiStore((s) => s.setDayWidth)
   const permissions = useProjectStore((s) => s.permissions)
   const currentProject = useProjectStore((s) => s.currentProject)
+  const currentUserId = useProjectStore(s => s.currentUserId)
+  const appearanceKey = currentProject && currentUserId ? `gantt-bars:${currentUserId}:${currentProject.id}` : null
+  const preferences = useBarAppearanceStore(s => appearanceKey ? s.preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES : DEFAULT_BAR_PREFERENCES)
+  const loadAppearance = useBarAppearanceStore(s => s.load)
+  const saveAppearance = useBarAppearanceStore(s => s.save)
+  useEffect(() => { if (appearanceKey) loadAppearance(appearanceKey) }, [appearanceKey, loadAppearance])
+  const [appearanceOpen, setAppearanceOpen] = useState(false)
+  const appearanceButtonRef = useRef<HTMLButtonElement>(null)
+  const closeAppearance = () => { setAppearanceOpen(false); appearanceButtonRef.current?.focus() }
+  const [barMenu, setBarMenu] = useState<{ taskId: string; x: number; y: number } | null>(null)
+  const closeBarMenu = useCallback(() => setBarMenu(null), [])
+  const openBarMenu = (e: React.MouseEvent<HTMLDivElement>, taskId: string) => {
+    if (!appearanceKey) return
+    e.preventDefault()
+    e.stopPropagation()
+    const bounds = e.currentTarget.getBoundingClientRect()
+    e.currentTarget.focus({ preventScroll: true })
+    setSelectedBarIds(ids => barContextTargets(ids.filter(id => selectableBarIds.has(id)), taskId))
+    setBarMenu({ taskId, x: e.clientX || bounds.left, y: e.clientY || bounds.bottom })
+  }
+  const foldedRanges = useMemo(() => readFoldedRanges(preferences.foldedRanges), [preferences.foldedRanges])
+  const separators = useMemo(() => preferences.separators ?? [], [preferences.separators])
+  const saveSeparators = (next: GanttSeparator[]) => {
+    if (appearanceKey) saveAppearance(appearanceKey, { ...preferences, separators: next })
+  }
+  const addSeparator = (taskId: string, position: 'before' | 'after') => {
+    if (separators.some(separator => separator.taskId === taskId && separator.position === position)) return
+    if (separators.length >= MAX_GANTT_SEPARATORS) { window.alert('区切り行は500行まで追加できます。'); return }
+    saveSeparators([...separators, { id: crypto.randomUUID(), taskId, position, showLine: true }])
+  }
+  const barMenuTask = filteredTasks.find(t => t.id === barMenu?.taskId)
   const members = useProjectStore((s) => s.members)
   const storeTasks = useTaskStore((s) => s.tasks)
 
@@ -55,6 +101,15 @@ export function GanttChart() {
     setCellEditing(editing)
   }, [])
   const { pushCommand, undo, redo, canUndo, canRedo, error: undoError } = useUndoRedo(() => activeCellRef.current || hierarchyBusyRef.current)
+  const commitAppearance = (next: typeof preferences) => {
+    if (!appearanceKey) return
+    const before = appearanceSnapshot(useBarAppearanceStore.getState().preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES)
+    const after = appearanceSnapshot(next)
+    if (JSON.stringify(before) === JSON.stringify(after)) return
+    saveAppearance(appearanceKey, next)
+    pushCommand({ type: 'bar_appearance', key: appearanceKey, before, after })
+  }
+
 
   const tasksWithBaseline = useBaselineOverlay()
 
@@ -107,6 +162,12 @@ export function GanttChart() {
   const dragStartX = useRef(0)
   const dragStartWidth = useRef(0)
 
+  const [selectedBarIds, setSelectedBarIds] = useState<string[]>([])
+  const [bulkAppearanceOpen, setBulkAppearanceOpen] = useState(false)
+  const [barDetailId, setBarDetailId] = useState<string | null>(null)
+  const barPointer = useRef<{ x: number; y: number; moved: boolean } | null>(null)
+  const barDetail = filteredTasks.find(task => task.id === barDetailId)
+  const barIdAt = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>('[data-gantt-bar]')?.dataset.ganttBar : undefined
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([])
   const [hierarchyBusy, setHierarchyBusy] = useState(false)
   const [hierarchyError, setHierarchyError] = useState<string | null>(null)
@@ -140,9 +201,9 @@ export function GanttChart() {
   const onPanelDividerMouseDown = useCallback((e: React.MouseEvent) => {
     isDraggingPanel.current = true
     dragStartX.current = e.clientX
-    dragStartWidth.current = leftWidth
+    dragStartWidth.current = measuredLeftWidth
     e.preventDefault()
-  }, [leftWidth])
+  }, [measuredLeftWidth])
 
   // Persist panel width to localStorage whenever it changes
   useEffect(() => {
@@ -150,55 +211,109 @@ export function GanttChart() {
     localStorage.setItem('gantt-left-panel-width', String(leftWidth))
   }, [leftWidth, leftWidthLoaded])
 
-  const zoomAnchor = useRef<number | null>(null)
+  const zoomAnchor = useRef<{ day: number; viewportRatio: number } | null>(null)
+  const centeredTimeline = useRef<string | null>(null)
+  const periodDays = useRef<10 | 36 | null>(null)
   useEffect(() => {
     try {
       const stored = localStorage.getItem('gantt-day-width')
       if (stored !== null) setDayWidth(Number(stored))
     } catch { /* Use the current zoom when storage is unavailable. */ }
   }, [setDayWidth])
+  const [periodBounds, setPeriodBounds] = useState<{ start: Date; end: Date } | null>(null)
+  const baseRange = useMemo(() => getTimelineRange(filteredTasks), [filteredTasks])
+  const { start: timelineStart, end: timelineEnd } = useMemo(() => ({
+    start: new Date(Math.min(baseRange.start.getTime(), periodBounds?.start.getTime() ?? Infinity)),
+    end: new Date(Math.max(baseRange.end.getTime(), periodBounds?.end.getTime() ?? -Infinity)),
+  }), [baseRange, periodBounds])
+  const totalDays = differenceInDays(timelineEnd, timelineStart) + 1
+  const [foldWidth, setFoldWidth] = useState(FOLD_WIDTH)
+  const axis = useMemo(() => createTimelineAxis(timelineStart, totalDays, dayWidth, foldedRanges, foldWidth), [timelineStart, totalDays, dayWidth, foldedRanges, foldWidth])
+  const totalWidth = axis.width
+  const timelineKey = `${timelineStart.getTime()}:${JSON.stringify(foldedRanges)}`
   const changeZoom = (direction: -1 | 1) => {
     const nextWidth = direction === 1
       ? ZOOM_WIDTHS.find(width => width > dayWidth)
       : [...ZOOM_WIDTHS].reverse().find(width => width < dayWidth)
     if (nextWidth === undefined) return
+    periodDays.current = null
     const viewport = scrollRef.current
-    if (viewport) zoomAnchor.current = (viewport.scrollLeft + viewport.clientWidth / 2) / dayWidth
+    if (viewport) zoomAnchor.current = { day: axis.dayAtX(viewport.scrollLeft + viewport.clientWidth / 2), viewportRatio: 1 / 2 }
     setDayWidth(nextWidth)
   }
   useLayoutEffect(() => {
     const viewport = scrollRef.current
     if (viewport && zoomAnchor.current !== null) {
-      viewport.scrollLeft = Math.max(0, zoomAnchor.current * dayWidth - viewport.clientWidth / 2)
+      viewport.scrollLeft = Math.max(0, axis.xAtDay(zoomAnchor.current.day) - viewport.clientWidth * zoomAnchor.current.viewportRatio)
       zoomAnchor.current = null
+      centeredTimeline.current = timelineKey
     }
-  }, [dayWidth])
-  const { start: timelineStart, end: timelineEnd } = useMemo(
-    () => getTimelineRange(filteredTasks),
-    [filteredTasks]
-  )
-  const totalDays = differenceInDays(timelineEnd, timelineStart) + 1
-  const totalWidth = totalDays * dayWidth
+  }, [axis, timelineKey, totalWidth])
   const fitTimeline = () => {
     const viewport = scrollRef.current
     if (!viewport || viewport.clientWidth <= 0 || totalDays <= 0) return
+    periodDays.current = null
     // Include the timeline's date margins and allow sub-2px days for long projects.
-    const nextWidth = Math.min(80, viewport.clientWidth / totalDays)
-    zoomAnchor.current = viewport.clientWidth / 2 / nextWidth
+    const baseDays = differenceInDays(baseRange.end, baseRange.start) + 1
+    const fit = fitAxisWindow(createTimelineAxis(baseRange.start, baseDays, 1, foldedRanges), 0, baseDays, viewport.clientWidth)
+    const nextWidth = fit.dayWidth
+    setFoldWidth(fit.foldWidth)
+    zoomAnchor.current = { day: 0, viewportRatio: 0 }
     viewport.scrollLeft = 0
-    if (nextWidth === dayWidth) zoomAnchor.current = null
+    if (nextWidth === dayWidth && !periodBounds && fit.foldWidth === foldWidth) zoomAnchor.current = null
+    setPeriodBounds(null)
     setDayWidth(nextWidth)
+  }
+  const fitPeriod = (days: 10 | 36) => {
+    const viewport = scrollRef.current
+    if (!viewport || viewport.clientWidth <= 0) return
+    const next = ganttPeriodViewport(days, viewport.clientWidth, new Date(), timelineStart, timelineEnd)
+    periodDays.current = days
+    const expanded = createTimelineAxis(next.start, differenceInDays(next.end, next.start) + 1, next.dayWidth, foldedRanges)
+    const fit = fitAxisWindow(expanded, next.startDay, next.startDay + days, viewport.clientWidth)
+    setFoldWidth(fit.foldWidth)
+    zoomAnchor.current = { day: next.startDay, viewportRatio: 0 }
+    setPeriodBounds({ start: next.start, end: next.end })
+    setDayWidth(fit.dayWidth)
+  }
+  useEffect(() => {
+    const viewport = scrollRef.current
+    if (!viewport) return
+    const observer = new ResizeObserver(() => {
+      const days = periodDays.current
+      if (!days || viewport.clientWidth <= 0) return
+      const next = ganttPeriodViewport(days, viewport.clientWidth, new Date(), timelineStart, timelineEnd)
+      const fit = fitAxisWindow(axis, next.startDay, next.startDay + days, viewport.clientWidth)
+      const width = fit.dayWidth
+      if (Math.abs(width - useUiStore.getState().dayWidth) < 0.001 && Math.abs(fit.foldWidth - foldWidth) < 0.001) return
+      setFoldWidth(fit.foldWidth)
+      zoomAnchor.current = { day: next.startDay, viewportRatio: 0 }
+      setDayWidth(width)
+    })
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [axis, foldWidth, timelineStart, timelineEnd, setDayWidth])
+
+  const saveFoldedRanges = (next: FoldedDateRange[]) => {
+    if (!appearanceKey) return
+    const viewport = scrollRef.current
+    if (viewport) zoomAnchor.current = { day: axis.dayAtX(viewport.scrollLeft), viewportRatio: 0 }
+    periodDays.current = null
+    setFoldWidth(FOLD_WIDTH)
+    saveAppearance(appearanceKey, { ...preferences, foldedRanges: readFoldedRanges(next) })
   }
 
   const { draggingTaskId, ghostDates, onMouseDown, onMouseMove, onMouseUp } = useGanttDrag(
-    timelineStart,
-    dayWidth,
-    permissions
+    axis,
+    permissions,
+    scrollRef
   )
 
   // Attach global mouse events for bar drag and panel resize
   useEffect(() => {
     const handleMouseMove = (e: MouseEvent) => {
+      const start = barPointer.current
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 4) start.moved = true
       onMouseMove(e)
       if (isDraggingPanel.current) {
         const delta = e.clientX - dragStartX.current
@@ -227,55 +342,44 @@ export function GanttChart() {
     const left = leftGridRef.current
     if (!right || !left) return
 
-    const onRightScroll = () => { left.scrollTop = right.scrollTop }
-    const onLeftScroll = () => { right.scrollTop = left.scrollTop }
+    const leftPanel = leftScrollRef.current
+    if (!leftPanel) return
+    const onRightScroll = () => syncVerticalScroll(left, right, right.scrollTop)
+    const onLeftScroll = () => syncVerticalScroll(left, right, left.scrollTop)
+    const onWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || !event.deltaY || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
+      event.preventDefault()
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? ROW_HEIGHT
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? left.clientHeight : 1
+      // Apply one wheel gesture to both panes before either native scroll can diverge.
+      syncVerticalScroll(left, right, left.scrollTop + event.deltaY * unit)
+    }
 
     right.addEventListener('scroll', onRightScroll)
     left.addEventListener('scroll', onLeftScroll)
+    right.addEventListener('wheel', onWheel, { passive: false })
+    leftPanel.addEventListener('wheel', onWheel, { passive: false })
     return () => {
       right.removeEventListener('scroll', onRightScroll)
       left.removeEventListener('scroll', onLeftScroll)
+      right.removeEventListener('wheel', onWheel)
+      leftPanel.removeEventListener('wheel', onWheel)
     }
-  }, [])
+  }, [ganttColumns])
 
-  // Scroll to today on mount
-  const centeredTimeline = useRef<number | null>(null)
+  // Position today when a timeline is first loaded.
   useEffect(() => {
     if (!scrollRef.current) return
-    if (centeredTimeline.current === timelineStart.getTime()) return
-    centeredTimeline.current = timelineStart.getTime()
-    const todayX = getBarX(new Date().toISOString().slice(0, 10), timelineStart, dayWidth)
+    if (centeredTimeline.current === timelineKey) return
+    centeredTimeline.current = timelineKey
+    const todayX = axis.xAtDay(axis.offset(new Date()))
     const centerOffset = scrollRef.current.clientWidth / 2
     scrollRef.current.scrollLeft = Math.max(0, todayX - centerOffset)
-  }, [timelineStart, dayWidth])
+  }, [axis, timelineKey])
 
-  // Grid lines
-  const gridColumns = useMemo(() => {
-    if (zoomLevel === 'day') {
-      return eachDayOfInterval({ start: timelineStart, end: timelineEnd }).map((d) => ({
-        key: d.toISOString(),
-        x: differenceInDays(d, timelineStart) * dayWidth,
-        width: dayWidth,
-        highlight: isToday(d),
-      }))
-    }
-    if (zoomLevel === 'week') {
-      return eachWeekOfInterval({ start: timelineStart, end: timelineEnd }, { weekStartsOn: 1 }).map((d) => ({
-        key: d.toISOString(),
-        x: differenceInDays(d, timelineStart) * dayWidth,
-        width: dayWidth * 7,
-        highlight: false,
-      }))
-    }
-    return eachMonthOfInterval({ start: timelineStart, end: timelineEnd }).map((d) => ({
-      key: d.toISOString(),
-      x: differenceInDays(d, timelineStart) * dayWidth,
-      width: dayWidth * differenceInDays(addMonths(d, 1), d),
-      highlight: false,
-    }))
-  }, [zoomLevel, timelineStart, timelineEnd, dayWidth])
+  const gridColumns = useMemo(() => timelineColumns(axis, zoomLevel), [axis, zoomLevel])
 
-  const todayX = differenceInDays(new Date(), timelineStart) * dayWidth
+  const todayX = axis.xAtDay(axis.offset(new Date()))
 
   const displayRows = useMemo(() => {
     const filteredIds = new Set(filteredTasks.map((t) => t.id))
@@ -284,17 +388,55 @@ export function GanttChart() {
     return { tasks: visibleTasks, emptyCount: padCount }
   }, [tasksWithBaseline, filteredTasks])
 
-  const visibleRows = useMemo(() => collapsedRows(displayRows.tasks, collapsedPhaseIds), [displayRows.tasks, collapsedPhaseIds])
-  const totalRows = Math.max(MIN_ROWS, visibleRows.length)
+  const taskRows = useMemo(() => collapsedRows(displayRows.tasks, collapsedPhaseIds), [displayRows.tasks, collapsedPhaseIds])
+  const visibleRows = useMemo(() => interleaveGanttSeparators(taskRows, separators), [taskRows, separators])
+  const [leftRowCount, setLeftRowCount] = useState(0)
+  const selectableBarIds = new Set(visibleRows.flatMap(entry => {
+    if (entry.kind === 'separator') return []
+    const { task, collapsed, leaves } = entry.row
+    if (collapsed) return leaves.filter(leaf => leaf.start_date && leaf.end_date && axis.bar(leaf.start_date, leaf.end_date)).map(leaf => leaf.id)
+    if (!task.start_date || !task.end_date || !axis.bar(task.start_date, task.end_date)) return []
+    if (task.children.length && resolveBarAppearance(preferences, task, 'phase').hidden) return []
+    return [task.id]
+  }))
+  const activeBarIds = selectedBarIds.filter(id => selectableBarIds.has(id))
+  const totalRows = Math.max(leftRowCount, Math.max(MIN_ROWS, taskRows.length) + visibleRows.length - taskRows.length)
   const totalHeight = totalRows * ROW_HEIGHT
+  const todayDate = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const todayAnchorX = Math.max(0, Math.min(totalWidth, todayX))
+  const progressPoints = [`${todayAnchorX},0`, ...visibleRows.flatMap((entry, index) => {
+    if (entry.kind === 'task' && entry.row.task.children.length) return []
+    const task = entry.kind === 'task' ? entry.row.task : null
+    const offset = task ? taskProgressOffset(task, todayDate) : null
+    if (offset === null) return [`${todayAnchorX},${index * ROW_HEIGHT}`, `${todayAnchorX},${(index + 1) * ROW_HEIGHT}`]
+    const x = task?.start_date && offset !== null ? axis.xAtDay(axis.offset(task.start_date) + offset) : todayX
+    return `${Math.max(0, Math.min(totalWidth, x))},${(index + .5) * ROW_HEIGHT}`
+  }), `${todayAnchorX},${totalHeight}`].join(' ')
 
 
   return (
-    <div className="flex flex-col h-full overflow-hidden select-none">
+    <div className="flex flex-col h-full overflow-hidden select-none"
+      onKeyDown={e => {
+        if (e.key === 'Escape' && !bulkAppearanceOpen && !barMenu && !barDetail) setSelectedBarIds([])
+      }}>
+      {barDetail && <TaskDetailModal task={barDetail} open onClose={() => setBarDetailId(null)} />}
+      {bulkAppearanceOpen && appearanceKey && <BulkBarAppearanceDialog ids={activeBarIds} preferences={preferences}
+        onApply={commitAppearance} onClose={() => setBulkAppearanceOpen(false)} />}
+      {barMenu && barMenuTask && appearanceKey && <BarAppearanceContextMenu key={barMenu.taskId}
+        selectedIds={barContextTargets(activeBarIds, barMenuTask.id)} onBulkEdit={() => { closeBarMenu(); setBulkAppearanceOpen(true) }}
+        isGroup={displayRows.tasks.some(t => t.id === barMenuTask.id && t.children.length > 0)} x={barMenu.x} y={barMenu.y} task={barMenuTask} preferences={preferences}
+        onChange={commitAppearance} onClose={closeBarMenu} />}
       {/* Top bar */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
+      <div className="workspace-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
         <div className="flex items-center gap-2">
-          <BaselineToggle />
+          {appearanceKey && <Button ref={appearanceButtonRef} variant="outline" size="xs" aria-expanded={appearanceOpen} aria-controls="bar-appearance-panel"
+            onClick={() => setAppearanceOpen(open => !open)}><SlidersHorizontal className="size-3.5" />表示設定</Button>}
+          {activeBarIds.length > 0 && <>
+            <span className="text-xs" role="status">{activeBarIds.length}件選択中</span>
+            <Button variant="outline" size="xs" disabled={!appearanceKey} onClick={() => setBulkAppearanceOpen(true)}>見た目を変更</Button>
+            <Button variant="ghost" size="xs" onClick={() => setSelectedBarIds([])}>選択解除</Button>
+          </>}
+          <span className="workspace-border mx-1 h-5 border-l" aria-hidden="true" />
           {(permissions?.role === 'owner' || permissions?.role === 'editor') && <>
             <span className="inline-flex" title="階層を上げる">
             <Button variant="outline" size="icon-sm" aria-label="階層を上げる" disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
@@ -314,7 +456,7 @@ export function GanttChart() {
             size="xs"
             disabled={!canUndo}
             onClick={undo}
-            title="元に戻す (Cmd+Z)"
+            aria-label="元に戻す" title="元に戻す (Cmd+Z)"
           >
             <Undo2 className="h-3.5 w-3.5" />
           </Button>
@@ -323,7 +465,7 @@ export function GanttChart() {
             size="xs"
             disabled={!canRedo}
             onClick={redo}
-            title="やり直し (Cmd+Shift+Z)"
+            aria-label="やり直す" title="やり直し (Cmd+Shift+Z)"
           >
             <Redo2 className="h-3.5 w-3.5" />
           </Button>
@@ -333,6 +475,10 @@ export function GanttChart() {
             disabled={draggingTaskId !== null} onClick={fitTimeline}>
             <ScanLine className="h-3.5 w-3.5" />全体表示
           </Button>
+          <Button variant="outline" size="xs" aria-label="月間表示" title="今日の3日前から36日間を表示"
+            disabled={draggingTaskId !== null} onClick={() => fitPeriod(36)}>月間</Button>
+          <Button variant="outline" size="xs" aria-label="週間表示" title="今日の1日前から10日間を表示"
+            disabled={draggingTaskId !== null} onClick={() => fitPeriod(10)}>週間</Button>
           <Button variant="outline" size="xs" aria-label="チャートを縮小" title="縮小して広い期間を表示"
             disabled={dayWidth <= ZOOM_WIDTHS[0] || draggingTaskId !== null} onClick={() => changeZoom(-1)}>
             <Minus className="h-3.5 w-3.5" />
@@ -349,7 +495,8 @@ export function GanttChart() {
 
       {(hierarchyError || undoError) && <p role="alert" className="px-3 py-2 text-sm text-red-700 bg-red-50">{hierarchyError || undoError}</p>}
       {/* Main area */}
-      <div className="flex flex-1 overflow-hidden" style={{ pointerEvents: hierarchyBusy ? 'none' : undefined }} aria-busy={hierarchyBusy}>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row" style={{ pointerEvents: hierarchyBusy ? 'none' : undefined }} aria-busy={hierarchyBusy}>
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Left panel */}
         <div
           ref={(node) => {
@@ -358,9 +505,13 @@ export function GanttChart() {
             ;(leftPanelRef as React.MutableRefObject<HTMLDivElement | null>).current = node
           }}
           className="flex-shrink-0 bg-white z-10 overflow-y-auto overflow-x-auto"
-          style={{ width: leftWidth, scrollbarWidth: 'none' }}
+          style={{ width: leftWidth, maxWidth: '65%', scrollbarWidth: 'none' }}
         >
           <GanttLeftPanel
+            separators={separators}
+            onAddSeparator={addSeparator}
+            onChangeSeparator={next => saveSeparators(separators.map(separator => separator.id === next.id ? next : separator))}
+            onDeleteSeparator={id => saveSeparators(separators.filter(separator => separator.id !== id))}
             columnMenuDisabled={cellEditing || hierarchyBusy}
             key={ganttColumns.join(',')}
             tasks={displayRows.tasks}
@@ -373,6 +524,7 @@ export function GanttChart() {
             containerWidth={measuredLeftWidth}
             members={members}
             outerScrollRef={leftGridRef}
+            onRowCountChange={setLeftRowCount}
           />
         </div>
 
@@ -384,54 +536,77 @@ export function GanttChart() {
         />
 
         {/* Right panel: timeline */}
-        <div ref={scrollRef} className="min-w-0 flex-1 overflow-auto">
-          <div style={{ width: totalWidth, minWidth: totalWidth, overflow: 'clip' }}>
+        <div ref={scrollRef} className="min-w-0 flex-1 overflow-auto"
+          onMouseDownCapture={e => {
+            if (e.button !== 0) return
+            barPointer.current = { x: e.clientX, y: e.clientY, moved: false }
+            if (e.target instanceof Element) e.target.closest<HTMLElement>('[data-gantt-bar]')?.focus({ preventScroll: true })
+          }}
+          onClick={e => {
+            const start = barPointer.current
+            barPointer.current = null
+            if (start && (start.moved || Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 4)) return
+            const id = barIdAt(e.target)
+            if (id) setSelectedBarIds(ids => selectBar(ids.filter(value => selectableBarIds.has(value)), id, e.metaKey || e.ctrlKey))
+            else if (e.target instanceof Element && e.target.closest('[data-gantt-body]')) setSelectedBarIds([])
+          }}
+          onDoubleClick={e => { const id = barIdAt(e.target); if (id && !barPointer.current?.moved) setBarDetailId(id) }}
+          onKeyDown={e => {
+            const id = barIdAt(e.target)
+            if (id && (e.key === ' ' || e.key === 'Enter')) {
+              e.preventDefault()
+              setSelectedBarIds(ids => selectBar(ids.filter(value => selectableBarIds.has(value)), id, e.metaKey || e.ctrlKey))
+            }
+          }}>
+
+          {/* Match the left pane's 28px add-row footer so its last row stays reachable. */}
+          <div style={{ width: totalWidth, minWidth: totalWidth, overflow: 'clip', paddingBottom: 28 }}>
             {/* Sticky header */}
             <div className="sticky top-0 z-20">
-              <GanttHeader
-                timelineStart={timelineStart}
-                totalDays={totalDays}
-                dayWidth={dayWidth}
-                zoomLevel={zoomLevel}
-              />
+              <GanttHeader key={zoomLevel} axis={axis} columns={gridColumns} foldedRanges={foldedRanges}
+                disabled={draggingTaskId !== null || !appearanceKey}
+                onFold={range => saveFoldedRanges([...foldedRanges, range])}
+                onRestore={range => saveFoldedRanges(foldedRanges.filter(item => item.start !== range.start || item.end !== range.end))}
+                onRestoreAll={() => saveFoldedRanges([])} />
             </div>
 
             {/* Body */}
-            <div className="relative" style={{ width: totalWidth, height: totalHeight }}>
-              {/* Grid column lines */}
-              {gridColumns.map((col) => (
-                <div
-                  key={col.key}
-                  className={`absolute top-0 bottom-0 border-r ${
-                    col.highlight ? 'border-blue-200 bg-blue-50/40' : 'border-slate-100'
-                  }`}
-                  style={{ left: col.x, width: col.width }}
-                />
-              ))}
-
+            <div data-gantt-body className="relative" style={{ width: totalWidth, height: totalHeight }}>
               {/* Row backgrounds */}
               {Array.from({ length: totalRows }).map((_, i) => (
                 <div
                   key={i}
                   className={`absolute left-0 right-0 border-b border-slate-100 ${
-                    i % 2 === 0 ? 'bg-transparent' : 'bg-slate-50/50'
+                    i % 2 === 0 ? 'bg-transparent' : 'workspace-alternate-row'
                   }`}
                   style={{ top: i * ROW_HEIGHT, height: ROW_HEIGHT }}
                 />
               ))}
 
+              {gridColumns.map((col) => (
+                <div key={col.key} className={`pointer-events-none absolute top-0 bottom-0 ${col.highlight ? 'bg-blue-50/40' : 'border-r border-slate-100'}`}
+                  style={{ left: col.x, width: col.width }} />
+              ))}
+
               {/* Today line */}
-              <div
-                className="absolute top-0 bottom-0 w-0.5 bg-blue-400 z-10 pointer-events-none"
-                style={{ left: todayX }}
-              />
+              {(!axis.isHidden(new Date()) || preferences.todayLine?.mode === 'progress') && <TodayLine x={Math.max(0, Math.min(totalWidth, todayX))} width={totalWidth} height={totalHeight} progressPoints={progressPoints} appearance={preferences.todayLine ?? DEFAULT_TODAY_LINE}
+                onChange={todayLine => { if (appearanceKey) saveAppearance(appearanceKey, { ...preferences, todayLine }) }} />}
 
               {/* Task bars — one TooltipProvider for all bars to avoid per-bar provider overhead */}
+              {axis.folds.map(fold => <div key={fold.range.start} aria-hidden="true" className="workspace-surface pointer-events-none absolute inset-y-0 z-[1] border-x border-slate-200"
+                style={{ left: fold.x, width: fold.width }} />)}
+              <TimelineViewportProvider scrollRef={scrollRef} gaps={axis.gaps}>
               <TooltipProvider>
-              {visibleRows.map(({ task, collapsed, leaves }, visualRow) => {
+              {visibleRows.map((entry, visualRow) => {
+                if (entry.kind === 'separator') return <div key={`separator-${entry.separator.id}`} aria-label="ガントの区切り行"
+                  className="workspace-surface absolute left-0 right-0 z-[1] flex items-center"
+                  style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}>
+                  {entry.separator.showLine && <div aria-hidden="true" className="workspace-border w-full border-t-2" />}
+                </div>
+                const { task, collapsed, leaves } = entry.row
                 if (collapsed) return <div key={task.id} className="absolute left-0 right-0"
                   style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}>
-                  <CollapsedPhaseBar tasks={leaves} timelineStart={timelineStart} dayWidth={dayWidth} rowHeight={ROW_HEIGHT} />
+                  <CollapsedPhaseBar selectedIds={activeBarIds} preferences={preferences} onBarContextMenu={openBarMenu} tasks={leaves} axis={axis} rowHeight={ROW_HEIGHT} />
                 </div>
                 if (!task.start_date || !task.end_date) return null
 
@@ -446,9 +621,11 @@ export function GanttChart() {
                     style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}
                   >
                     <GanttBar
+                      selected={activeBarIds.includes(task.id)}
+                      preferences={preferences}
+                      onBarContextMenu={openBarMenu}
                       task={task}
-                      timelineStart={timelineStart}
-                      dayWidth={dayWidth}
+                      axis={axis}
                       rowHeight={ROW_HEIGHT}
                       displayStart={displayStart}
                       displayEnd={displayEnd}
@@ -460,9 +637,16 @@ export function GanttChart() {
                 )
               })}
               </TooltipProvider>
+              </TimelineViewportProvider>
+              {gridColumns.filter(col => col.highlight).map(col => <div key={`today-edge-${col.key}`} aria-hidden="true" data-today-column-edge
+                className="pointer-events-none absolute inset-y-0 z-[3] border-r border-blue-200" style={{ left: col.x + col.width - 1 }} />)}
             </div>
           </div>
         </div>
+        </div>
+        {appearanceOpen && appearanceKey && <BarAppearanceSettings key={appearanceKey} onClose={closeAppearance}
+          groups={displayRows.tasks.filter(t => t.children.length > 0)} preferences={preferences}
+          onChange={commitAppearance} />}
       </div>
     </div>
   )

@@ -5,7 +5,7 @@ import { addDays, differenceInCalendarDays, format, isValid, parseISO } from 'da
 import { LockKeyhole } from 'lucide-react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
-import { GanttHeader } from '@/components/gantt/GanttHeader'
+import { StaticGanttHeader as GanttHeader } from '@/components/gantt/GanttHeader'
 import { CreateSnapshotDialog } from './CreateSnapshotDialog'
 import { compareReportTasks, type ReportTask } from '@/lib/utils/reportComparison'
 import type { Snapshot, Task } from '@/types'

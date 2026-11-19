@@ -1,3 +1,4 @@
+import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import {
@@ -8,6 +9,8 @@ import {
 import type { Database } from '@/types/database'
 
 export async function GET(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
@@ -39,10 +42,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST() {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   return NextResponse.json({ error: 'フェーズはタスクの階層変更で作成してください。' }, { status: 405 })
 }
 
 export async function PATCH(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
@@ -87,6 +94,8 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 

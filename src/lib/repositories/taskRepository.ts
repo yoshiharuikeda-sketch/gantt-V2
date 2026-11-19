@@ -15,18 +15,21 @@ export async function getTasks(
     .order('display_order', { ascending: true })
 
   if (error) throw new Error(error.message)
-  const tasks = (data ?? []) as Task[]
+  return withVendorAccess(supabase, projectId, (data ?? []) as Task[])
+}
+
+async function withVendorAccess(supabase: TypedSupabaseClient, projectId: string, tasks: Task[]): Promise<Task[]> {
   const { data: { user } } = await supabase.auth.getUser()
   if (user) {
     const { data: member, error: memberError } = await supabase.from('project_members').select('*')
       .eq('project_id', projectId).eq('user_id', user.id).maybeSingle()
     if (memberError) throw new Error(memberError.message)
-    if (member?.role === 'vendor' && member.vendor_view_task_ids != null) {
+    if (member?.role === 'vendor') {
       const { data: access, error: accessError } = await supabase.rpc('vendor_task_access', { p_project_id: projectId })
       if (accessError) throw new Error(accessError.message)
       const byId = new Map((access ?? []).map(item => [item.id, item]))
       return tasks.filter(task => byId.has(task.id)).map(task => ({ ...task,
-        access: { user_id: user.id, edit: byId.get(task.id)!.edit, create: byId.get(task.id)!.create },
+        access: { user_id: user.id, edit: byId.get(task.id)!.edit, create: byId.get(task.id)!.create, scope: byId.get(task.id)!.scope },
       }))
     }
   }
@@ -59,7 +62,17 @@ export async function createTask(
 
   if (error) throw new Error(error.message)
   if (!task) throw new Error('Failed to create task')
-  return task as Task
+  return (await withVendorAccess(supabase, task.project_id, [task as Task]))[0]
+}
+
+export async function createTasks(
+  supabase: TypedSupabaseClient,
+  rows: Database['public']['Tables']['tasks']['Insert'][]
+): Promise<Task[]> {
+  const values = rows.map(row => ({ ...row, dependencies: row.dependencies ?? [] }))
+  const { data, error } = await supabase.from('tasks').insert(values, { defaultToNull: false }).select()
+  if (error) throw new Error(error.message)
+  return withVendorAccess(supabase, rows[0].project_id, (data ?? []) as Task[])
 }
 
 export async function updateTask(
@@ -68,6 +81,11 @@ export async function updateTask(
   updates: Database['public']['Tables']['tasks']['Update'],
   currentVersion: number
 ): Promise<Task> {
+  if (updates.progress !== undefined) {
+    const { data: children, error } = await supabase.from('tasks').select('id').eq('parent_task_id', id).limit(1)
+    if (error) throw new Error(error.message)
+    if (children?.length) throw new Error('フェーズタスクの進捗%は変更できません。')
+  }
   const { data, error } = await supabase
     .from('tasks')
     .update({ ...updates, version: currentVersion + 1 })
@@ -78,7 +96,7 @@ export async function updateTask(
 
   if (error) throw new Error(error.message)
   if (!data) throw new Error('CONFLICT')
-  return data as Task
+  return (await withVendorAccess(supabase, data.project_id, [data as Task]))[0]
 }
 
 export async function deleteTask(

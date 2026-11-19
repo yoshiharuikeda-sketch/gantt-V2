@@ -1,9 +1,12 @@
+import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { classifyInviteResult, normalizeInviteEmail } from '@/lib/utils/memberInvite'
 import type { UserRole } from '@/types/database'
 
 export async function GET(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
@@ -43,6 +46,8 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
@@ -77,18 +82,7 @@ export async function POST(req: NextRequest) {
     })
 
     const outcome = classifyInviteResult(data, error)
-    if (outcome === 'pending') {
-      const email = normalizeInviteEmail(body.email)!
-      const { data: existing, error: lookupError } = await supabase.from('pending_invites')
-        .select('id').eq('project_id', body.project_id).eq('email', email)
-      if (lookupError) throw new Error(lookupError.message)
-      if (existing?.length) return NextResponse.json({ error: 'このメールアドレスは登録待ちです。' }, { status: 409 })
-      const { error: pendingError } = await supabase.from('pending_invites').insert({
-        project_id: body.project_id, email, role: body.role, invited_by: user.id,
-      })
-      if (pendingError) throw new Error(pendingError.message)
-      return NextResponse.json({ pending: true }, { status: 201 })
-    }
+    if (outcome === 'pending') return NextResponse.json({ error: 'アプリ参加中のアカウントを選択してください。' }, { status: 400 })
     if (outcome !== 'success') {
       return NextResponse.json({ error: outcome === 'duplicate' ? 'すでに参加しているメンバーです。' : '招待できませんでした。権限と入力内容を確認してください。' },
         { status: outcome === 'duplicate' ? 409 : 400 })
@@ -102,6 +96,8 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
@@ -177,6 +173,8 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 

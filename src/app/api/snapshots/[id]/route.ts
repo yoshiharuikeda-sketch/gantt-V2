@@ -1,3 +1,4 @@
+import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { deleteSnapshot } from '@/lib/repositories/snapshotRepository'
@@ -6,6 +7,8 @@ export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 

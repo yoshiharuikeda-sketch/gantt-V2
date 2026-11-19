@@ -1,6 +1,7 @@
+import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { getTasks, createTask, updateTask, deleteTask } from '@/lib/repositories/taskRepository'
+import { getTasks, createTask, createTasks, updateTask, deleteTask } from '@/lib/repositories/taskRepository'
 import type { Database } from '@/types/database'
 
 type TaskInsert = Database['public']['Tables']['tasks']['Insert'] & { id?: string }
@@ -12,6 +13,8 @@ function failure(err: unknown) {
 }
 
 export async function GET(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -29,26 +32,37 @@ export async function GET(req: NextRequest) {
 // Writes use the user's session: RLS checks the latest phase assignment.
 // The database trigger additionally protects assignment and hierarchy fields.
 export async function POST(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   try {
-    const body = await req.json() as TaskInsert
-    if (!body.project_id) return NextResponse.json({ error: 'project_id is required' }, { status: 400 })
-    const data: TaskInsert = {
-      assignee_id: null, vendor_id: null,
-      project_id: body.project_id, name: body.name ?? '',
-      parent_task_id: body.parent_task_id ?? null, phase_id: body.phase_id ?? null,
-      description: body.description, start_date: body.start_date, end_date: body.end_date,
-      status: body.status, progress: body.progress, display_order: body.display_order,
-      dependencies: body.dependencies, updated_by: user.id,
+    const input = await req.json() as TaskInsert | { tasks: TaskInsert[] }
+    const bulk = 'tasks' in input
+    const rows = bulk ? input.tasks : [input]
+    if (!Array.isArray(rows) || !rows.length || rows.length > 500 || rows.some(row => !row || !row.project_id || row.project_id !== rows[0].project_id)) {
+      return NextResponse.json({ error: '同じプロジェクトのタスクを1〜500行指定してください。' }, { status: 400 })
     }
-    if (body.id) data.id = body.id
-    return NextResponse.json({ data: await createTask(supabase, data) }, { status: 201 })
+    const values = rows.map(body => {
+      const data: TaskInsert = {
+        assignee_id: null, vendor_id: null,
+        project_id: body.project_id, name: body.name ?? '',
+        parent_task_id: body.parent_task_id ?? null, phase_id: body.phase_id ?? null,
+        description: body.description, start_date: body.start_date, end_date: body.end_date,
+        status: body.status, progress: body.progress, display_order: body.display_order,
+        dependencies: body.dependencies ?? [], updated_by: user.id,
+      }
+      if (body.id) data.id = body.id
+      return data
+    })
+    return NextResponse.json({ data: bulk ? await createTasks(supabase, values) : await createTask(supabase, values[0]) }, { status: 201 })
   } catch (err) { return failure(err) }
 }
 
 export async function PATCH(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
@@ -56,13 +70,15 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json() as TaskUpdate & { id: string; version: number }
     if (!body.id || !Number.isInteger(body.version)) return NextResponse.json({ error: 'id and version are required' }, { status: 400 })
     if ('parent_task_id' in body) return NextResponse.json({ error: '階層は階層変更操作から更新してください。' }, { status: 400 })
-    const allowed = ['name', 'description', 'start_date', 'end_date', 'progress', 'status', 'assignee_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order']
+    const allowed = ['name', 'description', 'start_date', 'end_date', 'progress', 'status', 'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order']
     const updates = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key))) as TaskUpdate
     return NextResponse.json({ data: await updateTask(supabase, body.id, { ...updates, updated_by: user.id }, body.version) })
   } catch (err) { return failure(err) }
 }
 
 export async function DELETE(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })

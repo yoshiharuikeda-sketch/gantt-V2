@@ -36,10 +36,10 @@ export default async function DashboardPage() {
   }
 
   return (
-    <div className="p-8">
-      <div className="flex items-center justify-between mb-8">
+    <div className="p-3 sm:p-4">
+      <div className="flex items-center justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">プロジェクト一覧</h1>
+          <h1 className="text-xl font-semibold text-slate-900">プロジェクト</h1>
         </div>
         <CreateProjectDialog />
       </div>

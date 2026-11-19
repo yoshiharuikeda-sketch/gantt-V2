@@ -1,6 +1,6 @@
 type ResponsibilityTask = {
-  id: string; parent_task_id: string | null; assignee_id: string | null
-  access?: { user_id: string; edit: boolean; create: boolean }
+  id: string; parent_task_id: string | null; assignee_id: string | null; assigned_company_id?: string | null
+  access?: { user_id: string; edit: boolean; create: boolean; scope?: boolean }
 }
 
 export function inAssignedScope(id: string | null, userId: string, tasks: ResponsibilityTask[]): boolean {
@@ -10,7 +10,7 @@ export function inAssignedScope(id: string | null, userId: string, tasks: Respon
     visited.add(id)
     const task = byId.get(id)
     if (!task) return false
-    if (task.access?.user_id === userId) return task.access.create
+    if (task.access?.user_id === userId) return task.access.scope ?? task.access.create
     if (task.assignee_id === userId) return true
     id = task.parent_task_id
   }
@@ -19,6 +19,13 @@ export function inAssignedScope(id: string | null, userId: string, tasks: Respon
 
 export function canEditAssignedTask(role: string, userId: string | null, task: ResponsibilityTask, tasks: ResponsibilityTask[]): boolean {
   if (role === 'owner' || role === 'editor') return true
+  if (role === 'vendor' && (!userId || task.access?.user_id !== userId)) return false
   if (userId && task.access?.user_id === userId) return task.access.edit
-  return !!userId && !task.assignee_id && inAssignedScope(task.parent_task_id, userId, tasks)
+  return !!userId && !task.assignee_id && !task.assigned_company_id && inAssignedScope(task.parent_task_id, userId, tasks)
+}
+
+export function canCreateAssignedTask(role: string, userId: string | null, parent: ResponsibilityTask, tasks: ResponsibilityTask[]): boolean {
+  if (role === 'owner' || role === 'editor') return true
+  if (role === 'vendor') return !!userId && parent.access?.user_id === userId && parent.access.create
+  return !!userId && inAssignedScope(parent.id, userId, tasks)
 }

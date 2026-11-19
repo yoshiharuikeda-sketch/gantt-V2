@@ -23,6 +23,10 @@ export function readOrganization(value: unknown): Organization {
 
 // Personal display preferences only. Never use this metadata for authorization.
 export function changeOrganization(current: Organization, input: unknown, projectIds: Set<string>): Organization {
+  if (Array.isArray(input)) {
+    if (!input.length || input.length > 1000 || input.some(Array.isArray)) throw new Error('操作が不正です。')
+    return input.reduce<Organization>((value, operation) => changeOrganization(value, operation, projectIds), current)
+  }
   if (!input || typeof input !== 'object') throw new Error('操作が不正です。')
   const op = input as Record<string, unknown>
   const next: Organization = structuredClone(current)

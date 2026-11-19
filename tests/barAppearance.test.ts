@@ -1,0 +1,161 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout } from '../src/lib/utils/barAppearance.ts'
+
+const task = { id: 'task', status: 'completed' }
+test('individual color and style independently inherit project defaults and reset', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456', style: 'rounded' }, tasks: { task: { style: 'striped' } } })
+  assert.deepEqual(resolveBarAppearance(preferences, task), { color: '#123456', style: 'striped' })
+  preferences.tasks.task = { color: null }
+  assert.deepEqual(resolveBarAppearance(preferences, task), { color: '#22c55e', style: 'rounded' })
+  delete preferences.tasks.task
+  assert.deepEqual(resolveBarAppearance(preferences, task), preferences.defaults)
+})
+test('automatic colors preserve status, phases and milestones; explicit colors override all', () => {
+  assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, task).color, '#22c55e')
+  assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, task, 'phase').color, '#4338ca')
+  assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, task, 'milestone').color, '#f59e0b')
+  const preferences = readBarPreferences({ defaults: { color: '#abcdef' } })
+  for (const kind of ['task', 'phase', 'milestone'] as const) assert.equal(resolveBarAppearance(preferences, task, kind).color, '#abcdef')
+})
+test('persisted preferences reject invalid colors and styles and survive JSON round trips', () => {
+  const preferences = readBarPreferences({ defaults: { color: 'red', style: '__proto__' }, tasks: { task: { color: '#ff0000', style: 'invalid' } } })
+  assert.deepEqual(preferences.defaults, DEFAULT_BAR_PREFERENCES.defaults)
+  assert.deepEqual(preferences.tasks.task, { color: '#ff0000' })
+  assert.deepEqual(readBarPreferences(JSON.parse(JSON.stringify(preferences))), preferences)
+  for (const value of [null, [], 'bad', 42]) assert.deepEqual(readBarPreferences(value), DEFAULT_BAR_PREFERENCES)
+  assert.equal(barSurface('#123456', 'standard').borderRadius, 4)
+  assert.equal(barSurface('#123456', 'standard').backgroundColor, '#12345633')
+  assert.ok(barSurface('#123456', 'striped').backgroundImage)
+})
+
+test('group defaults and individual visibility are independent of ordinary tasks', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456', style: 'rounded' },
+    groupDefaults: { color: '#ff0000', style: 'striped', hidden: true }, tasks: { task: { hidden: false, style: 'line' } } })
+  assert.deepEqual(resolveBarAppearance(preferences, task, 'phase'), { color: '#ff0000', style: 'line', hidden: false })
+  assert.equal(resolveBarAppearance(preferences, { id: 'other', status: 'completed' }, 'phase').hidden, true)
+  assert.deepEqual(resolveBarAppearance(preferences, { id: 'ordinary', status: 'completed' }), { color: '#123456', style: 'rounded' })
+  delete preferences.tasks.task
+  assert.equal(resolveBarAppearance(preferences, task, 'phase').hidden, true)
+  assert.deepEqual(readBarPreferences(JSON.parse(JSON.stringify(preferences))), preferences)
+})
+
+test('legacy preferences preserve group colors and new group colors do not follow task edits', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456', style: 'rounded' }, tasks: {} })
+  assert.deepEqual(resolveBarAppearance(preferences, task, 'phase'), { color: '#123456', style: 'standard' })
+  preferences.defaults.color = '#ffffff'
+  assert.equal(resolveBarAppearance(preferences, task, 'phase').color, '#123456')
+  const invalid = readBarPreferences({ groupDefaults: { color: 'red', style: 'bad', hidden: 'true' }, tasks: { task: { hidden: 'false' } } })
+  assert.deepEqual(invalid.groupDefaults, DEFAULT_BAR_PREFERENCES.groupDefaults)
+  assert.equal(resolveBarAppearance(invalid, task, 'phase').hidden, undefined)
+})
+
+
+test('bulk visibility overrides previous individual show/hide without losing colors or styles', () => {
+  const original = readBarPreferences({ groupDefaults: { hidden: true, color: '#123456' }, tasks: {
+    group: { hidden: false, color: '#ff0000', style: 'striped' },
+    other: { hidden: true }, ordinary: { color: '#ffffff' }, unrelated: { hidden: false },
+  } })
+  const hidden = setGroupVisibility(original, ['group', 'other'], true)
+  assert.equal(resolveBarAppearance(hidden, { id: 'group', status: 'completed' }, 'phase').hidden, true)
+  assert.deepEqual(hidden.tasks.group, { color: '#ff0000', style: 'striped' })
+  assert.equal(hidden.tasks.other, undefined)
+  assert.deepEqual(hidden.tasks.ordinary, original.tasks.ordinary)
+  assert.deepEqual(hidden.tasks.unrelated, original.tasks.unrelated)
+  assert.equal(original.tasks.group.hidden, false)
+  const shown = setGroupVisibility(hidden, ['group', 'other'], false)
+  assert.equal(resolveBarAppearance(shown, { id: 'group', status: 'completed' }, 'phase').hidden, false)
+  shown.tasks.group.hidden = false
+  const hiddenAgain = setGroupVisibility(shown, ['group', 'other'], true)
+  assert.equal(resolveBarAppearance(readBarPreferences(JSON.parse(JSON.stringify(hiddenAgain))), { id: 'group', status: 'completed' }, 'phase').hidden, true)
+})
+
+
+test('line appearance persists for tasks and groups with individual overrides', () => {
+  const preferences = readBarPreferences(JSON.parse(JSON.stringify({
+    defaults: { color: '#123456', style: 'line' }, groupDefaults: { style: 'line' },
+    tasks: { task: { style: 'rounded' } },
+  })))
+  assert.equal(resolveBarAppearance(preferences, { id: 'normal', status: 'completed' }).style, 'line')
+  assert.equal(resolveBarAppearance(preferences, { id: 'group', status: 'completed' }, 'phase').style, 'line')
+  assert.equal(resolveBarAppearance(preferences, task).style, 'rounded')
+})
+
+
+test('label color and alignment inherit independently from bar color and survive storage', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#ff0000', labelColor: '#0000ff', labelAlign: 'center' },
+    groupDefaults: { labelColor: '#00ff00', labelAlign: 'right' }, tasks: { task: { color: '#ffffff' }, milestone: { labelAlign: 'right' } } })
+  const restored = readBarPreferences(JSON.parse(JSON.stringify(preferences)))
+  assert.equal(resolveBarAppearance(restored, task).color, '#ffffff')
+  assert.equal(resolveBarAppearance(restored, task).labelColor, '#0000ff')
+  assert.equal(resolveBarAppearance(restored, task).labelAlign, 'center')
+  assert.equal(resolveBarAppearance(restored, { id: 'milestone', status: 'completed' }, 'milestone').labelAlign, 'right')
+  assert.equal(resolveBarAppearance(restored, { id: 'group', status: 'completed' }, 'phase').labelColor, '#00ff00')
+  preferences.tasks.task.labelColor = null
+  assert.equal(resolveBarAppearance(preferences, task).labelColor, null)
+  delete preferences.tasks.task.labelColor
+  assert.equal(resolveBarAppearance(preferences, task).labelColor, '#0000ff')
+})
+
+test('invalid persisted label settings fall back without altering valid bar settings', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456', labelColor: 'red', labelAlign: '__proto__' },
+    tasks: { task: { labelColor: '#123', labelAlign: 'bottom' } } })
+  assert.equal(resolveBarAppearance(preferences, task).color, '#123456')
+  assert.equal(resolveBarAppearance(preferences, task).labelAlign, undefined)
+  assert.equal(resolveBarAppearance(preferences, task).labelColor, undefined)
+  assert.ok(barLabelColor({}).includes('--workspace-ink'))
+  assert.equal(barLabelColor({ labelColor: '#ff0000' }), '#ff0000')
+})
+
+test('labels align to bar edges or centers, including narrow line anchors', () => {
+  assert.deepEqual(barLabelLayout(200, 'left'), { width: 200, left: 0, textAlign: 'left' })
+  assert.deepEqual(barLabelLayout(24, 'center', 160), { width: 160, left: -68, textAlign: 'center' })
+  assert.deepEqual(barLabelLayout(24, 'right', 160), { width: 160, left: -136, textAlign: 'right' })
+  assert.equal(barLabelLayout(24, 'right', 160, 10).left, -10)
+})
+
+test('long bar labels follow the visible portion for left, center and right alignments', () => {
+  for (const alignment of ['left', 'center', 'right'] as const) {
+    const layout = barLabelLayout(4000, alignment, 0, 100, { left: 1600, right: 2400 })
+    assert.deepEqual(layout, { width: 800, left: 1500, textAlign: alignment })
+    const scrolled = barLabelLayout(4000, alignment, 0, 100, { left: 2400, right: 3200 })
+    assert.equal(scrolled.left, 2300)
+    assert.equal(scrolled.width, 800)
+  }
+})
+
+test('visible labels stay attached to their task and preserve minimum widths within the viewport', () => {
+  const viewport = { left: 200, right: 800 }
+  assert.deepEqual(barLabelLayout(1000, 'left', 0, 600, viewport), { width: 200, left: 0, textAlign: 'left' })
+  assert.deepEqual(barLabelLayout(300, 'right', 0, 100, viewport), { width: 200, left: 100, textAlign: 'right' })
+  assert.deepEqual(barLabelLayout(20, 'center', 120, 780, viewport), { width: 120, left: -100, textAlign: 'center' })
+  assert.equal(barLabelLayout(100, 'left', 0, 0, viewport).width, 0)
+  assert.equal(barLabelLayout(100, 'left', 0, 900, viewport).width, 0)
+  assert.deepEqual(barLabelLayout(200, 'center', 0, 300, viewport), { width: 200, left: 0, textAlign: 'center' })
+})
+
+
+test('milestone left/right names sit beside the diamond and center names align above it', () => {
+  const left = milestoneLabelLayout(200, 10, 'left')
+  assert.equal(left.left + left.width, 186)
+  assert.equal(left.textAlign, 'right')
+  const right = milestoneLabelLayout(200, 10, 'right')
+  assert.equal(right.left, 214)
+  assert.equal(right.textAlign, 'left')
+  const center = milestoneLabelLayout(200, 10, 'center')
+  assert.equal(center.left + center.width / 2, 200)
+  const edge = milestoneLabelLayout(20, 10, 'left')
+  assert.equal(edge.left, 0)
+  assert.equal(edge.width, 6)
+})
+
+
+test('removed square and outline preferences fall back to standard without losing other settings', () => {
+  for (const style of ['square', 'outline']) {
+    const preferences = readBarPreferences({ defaults: { style, color: '#123456' }, groupDefaults: { style }, tasks: { task: { style, labelAlign: 'right' } } })
+    assert.equal(preferences.defaults.style, 'standard')
+    assert.equal(preferences.defaults.color, '#123456')
+    assert.equal(preferences.groupDefaults?.style, 'standard')
+    assert.deepEqual(preferences.tasks.task, { style: 'standard', labelAlign: 'right' })
+  }
+})

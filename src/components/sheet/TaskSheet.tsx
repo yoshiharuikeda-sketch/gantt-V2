@@ -18,7 +18,8 @@ import { useProjectStore } from '@/store/projectStore'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
-import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
+import { canEditAssignedTask, canCreateAssignedTask } from '@/lib/utils/taskResponsibility'
+import { confirmParentDates } from '@/lib/confirmParentDates'
 import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { buildWbsNumberMap } from '@/lib/utils/taskTree'
 import {
@@ -34,6 +35,8 @@ import type { Task, TaskStatus } from '@/types'
 // ─── Context menu (right-click on task row) ───────────────────────────────────
 
 interface SheetContextMenuProps {
+  onAddChild?: () => void
+  canEdit: boolean
   x: number
   y: number
   onDeleteTask: () => void
@@ -42,7 +45,7 @@ interface SheetContextMenuProps {
   onClose: () => void
 }
 
-function SheetContextMenu({ x, y, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
+function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
@@ -69,6 +72,10 @@ function SheetContextMenu({ x, y, onDeleteTask, onCopyRow, onCutRow, onClose }: 
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
+      {onAddChild && <button onClick={onAddChild}
+        className="w-full px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50">
+        サブタスクを追加
+      </button>}
       <button
         onClick={onCopyRow}
         className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer"
@@ -77,15 +84,17 @@ function SheetContextMenu({ x, y, onDeleteTask, onCopyRow, onCutRow, onClose }: 
         <span className="ml-4 text-slate-400">Cmd+C</span>
       </button>
       <button
+        disabled={!canEdit}
         onClick={onCutRow}
-        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer"
+        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
       >
         <span>行を切り取り</span>
         <span className="ml-4 text-slate-400">Cmd+X</span>
       </button>
       <button
+        disabled={!canEdit}
         onClick={onDeleteTask}
-        className="w-full flex items-center px-3 py-1.5 text-xs text-left text-red-600 hover:bg-red-50 cursor-pointer"
+        className="w-full flex items-center px-3 py-1.5 text-xs text-left text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
       >
         行を削除
       </button>
@@ -275,18 +284,16 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
   const isEditing =
     meta.editingCell?.rowId === row.id && meta.editingCell.columnId === column.id
   const inputRef = useRef<HTMLInputElement>(null)
+  const skipBlurCommit = useRef(false)
 
   // Printable digit key: start fresh with that digit; otherwise preserve existing value.
   const startValue =
     isEditing && meta.initialChar !== null ? meta.initialChar : String(info.getValue())
 
-  // Position cursor at end after entering edit mode. Must run unconditionally (hooks rule).
   useEffect(() => {
-    if (!isEditing || !inputRef.current) return
-    const el = inputRef.current
-    el.focus()
-    const len = el.value.length
-    el.setSelectionRange(len, len)
+    if (!isEditing) return
+    skipBlurCommit.current = false
+    inputRef.current?.focus()
   }, [isEditing])
 
   if (!isEditing) {
@@ -306,10 +313,12 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
       max={100}
       defaultValue={startValue}
       className="w-full h-full px-2 py-1 text-sm bg-white outline-none"
-      onBlur={(e) => meta.commitCell(row.id, column.id, e.currentTarget.value)}
-      onKeyDown={(e) =>
+      onBlur={(e) => { if (!skipBlurCommit.current) meta.commitCell(row.id, column.id, e.currentTarget.value) }}
+      onKeyDown={(e) => {
+        // Keyboard confirmation/cancellation moves focus and also triggers blur.
+        if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') skipBlurCommit.current = true
         makeEditKeyHandler(e, row.id, column.id, () => inputRef.current?.value ?? '', meta)
-      }
+      }}
     />
   )
 }
@@ -556,7 +565,7 @@ export function TaskSheet() {
     (rowId: string, columnId: string, char?: string) => {
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task) || !EDITABLE_COLUMNS.has(columnId as typeof COLUMN_ORDER[number])) return
-      if ((columnId === 'start_date' || columnId === 'end_date') && tasks.some(t => t.parent_task_id === rowId)) return
+      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress') && tasks.some(t => t.parent_task_id === rowId)) return
       setSelectedCell({ rowId, columnId })
       setEditingCell({ rowId, columnId })
       setInitialChar(char ?? null)
@@ -671,7 +680,7 @@ export function TaskSheet() {
         progress?: number
       }
 
-      if ((columnId === 'start_date' || columnId === 'end_date') && tasks.some(t => t.parent_task_id === rowId)) return
+      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress') && tasks.some(t => t.parent_task_id === rowId)) return
       const patch: EditablePayload = { id: task.id, version: task.version }
       // Capture before value for undo
       let beforeValue: string | number | null = null
@@ -747,6 +756,7 @@ export function TaskSheet() {
       if (columnId === 'name') return // name is required; cannot be cleared
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task)) return
+      if (columnId === 'progress' && tasks.some(child => child.parent_task_id === rowId)) return
 
       type ClearPayload = {
         id: string
@@ -839,6 +849,29 @@ export function TaskSheet() {
     },
     [tasks, storeTasks, canEditTask, removeTask, upsertTask, selectedCell, pushCommand],
   )
+
+  const addChildTask = async (parentId: string) => {
+    const state = useProjectStore.getState()
+    const currentTasks = useTaskStore.getState().tasks
+    const parent = currentTasks.find(task => task.id === parentId)
+    if (!parent || !state.currentUserRole || !canCreateAssignedTask(state.currentUserRole, state.currentUserId, parent, currentTasks)) return
+    if (!await confirmParentDates(currentTasks, [parentId])) return
+    try {
+      const res = await fetch('/api/tasks', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ project_id: parent.project_id, parent_task_id: parent.id,
+          phase_id: parent.phase_id, name: '新しいサブタスク',
+          display_order: Math.max(0, ...currentTasks.filter(task => task.project_id === parent.project_id).map(task => task.display_order)) + 1 }),
+      })
+      const json = await res.json() as { data?: Task; error?: string }
+      if (!res.ok || !json.data) throw new Error(json.error ?? 'サブタスクを追加できませんでした。')
+      upsertTask(json.data)
+      setSelectedEmptyRow(null)
+      setSelectedCell({ rowId: json.data.id, columnId: 'name' })
+      setEditingCell({ rowId: json.data.id, columnId: 'name' })
+      setInitialChar(null)
+    } catch (error) { window.alert(error instanceof Error ? error.message : '追加に失敗しました。') }
+  }
 
   const handleNewTask = useCallback(
     async (name: string) => {
@@ -1393,7 +1426,7 @@ export function TaskSheet() {
     }),
     columnHelper.accessor('progress', {
       header: '進捗',
-      cell: (info) => <EditableProgressCell info={info} />,
+      cell: (info) => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground" aria-label="フェーズの進捗は対象外">—</span> : <EditableProgressCell info={info} />,
     }),
     columnHelper.accessor('updated_at', {
       header: '更新日',
@@ -1447,7 +1480,7 @@ export function TaskSheet() {
   emptyRowCountRef.current = emptyRowCount
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex min-h-0 flex-col h-full">
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
         <button
@@ -1472,12 +1505,12 @@ export function TaskSheet() {
       {/* tabIndex makes the div focusable so it can receive keyboard events for selected-cell navigation */}
       <div
         ref={tableRef}
-        className="flex-1 overflow-auto outline-none"
+        className="min-h-0 flex-1 overflow-auto outline-none [&>[data-slot=table-container]]:overflow-visible"
         tabIndex={0}
         onKeyDown={handleTableKeyDown}
       >
       <Table className="border-collapse text-sm">
-        <TableHeader>
+        <TableHeader className="sticky top-0 z-20 bg-slate-50">
           {table.getHeaderGroups().map((headerGroup) => (
             <TableRow key={headerGroup.id} className="bg-slate-50">
               {/* Row number column header */}
@@ -1545,7 +1578,7 @@ export function TaskSheet() {
                 className={isEven ? 'bg-white' : 'bg-slate-50/60'}
                 onClick={() => setSelectedEmptyRow(null)}
                 onContextMenu={
-                  permissions.canEdit && canEditTask(row.original)
+                  permissions.canEdit && (canEditTask(row.original) || canCreateAssignedTask(permissions.role, currentUserId, row.original, storeTasks))
                     ? (e) => {
                         e.preventDefault()
                         setContextMenu({ x: e.clientX, y: e.clientY, rowId: row.id })
@@ -1611,6 +1644,7 @@ export function TaskSheet() {
                   const colId = cell.column.id
                   const isEditable =
                     EDITABLE_COLUMNS.has(colId as typeof COLUMN_ORDER[number]) &&
+                    !(colId === 'progress' && storeTasks.some(task => task.parent_task_id === row.id)) &&
                     canEditTask(row.original)
                   const isSelected =
                     selectedCell?.rowId === row.id && selectedCell.columnId === colId
@@ -1699,6 +1733,11 @@ export function TaskSheet() {
         <SheetContextMenu
           x={contextMenu.x}
           y={contextMenu.y}
+          canEdit={tasks.some(task => task.id === contextMenu.rowId && canEditTask(task))}
+          onAddChild={tasks.some(task => task.id === contextMenu.rowId &&
+            canCreateAssignedTask(permissions.role, currentUserId, task, storeTasks))
+            ? () => { const id = contextMenu.rowId; setContextMenu(null); void addChildTask(id) }
+            : undefined}
           onCopyRow={() => {
             const task = tasks.find((t) => t.id === contextMenu.rowId)
             setContextMenu(null)

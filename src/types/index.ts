@@ -2,6 +2,7 @@ export * from './database'
 
 import type {
   Profile,
+  ProjectVendorCompany,
   Project,
   ProjectMember,
   Phase,
@@ -22,6 +23,8 @@ export type TaskWithDetails = Task & {
 }
 
 export type ProjectWithMembers = Project & {
+  vendor_companies_available: boolean
+  vendor_companies: ProjectVendorCompany[]
   project_members: (ProjectMember & { profiles: Profile })[]
 }
 

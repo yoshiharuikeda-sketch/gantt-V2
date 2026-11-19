@@ -1,7 +1,10 @@
+import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 
 export async function GET() {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
@@ -29,6 +32,8 @@ export async function GET() {
 }
 
 export async function PATCH(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 

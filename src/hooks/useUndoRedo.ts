@@ -1,12 +1,16 @@
 'use client'
 
 import { useRef, useEffect, useCallback, useState } from 'react'
+import { useBarAppearanceStore } from '@/store/barAppearanceStore'
+import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
+import { restoreAppearance, type BarAppearanceSnapshot } from '@/lib/utils/bulkBarAppearance'
 import { useTaskStore } from '@/store/taskStore'
 import { saveHierarchy } from '@/lib/taskHierarchyClient'
 import type { HierarchyPosition } from '@/lib/utils/taskHierarchy'
 import type { Task, TaskStatus } from '@/types'
 
 export type UndoCommand =
+  | { type: 'bar_appearance'; key: string; before: BarAppearanceSnapshot; after: BarAppearanceSnapshot }
   | { type: 'hierarchy'; projectId: string; before: HierarchyPosition[]; after: HierarchyPosition[] }
   | {
       type?: never
@@ -155,7 +159,11 @@ export function useUndoRedo(isEditing: () => boolean) {
     setBusy(true)
     setError(null)
     try {
-      if (cmd.type === 'hierarchy') {
+      if (cmd.type === 'bar_appearance') {
+        const store = useBarAppearanceStore.getState()
+        store.save(cmd.key, restoreAppearance(store.preferences[cmd.key] ?? DEFAULT_BAR_PREFERENCES,
+          direction === 'undo' ? cmd.before : cmd.after))
+      } else if (cmd.type === 'hierarchy') {
         await saveHierarchy(cmd.projectId, direction === 'undo' ? cmd.before : cmd.after,
           direction === 'undo' ? cmd.after : cmd.before)
       } else if (cmd.type === 'delete_task') {

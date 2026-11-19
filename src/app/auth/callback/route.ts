@@ -1,3 +1,4 @@
+import { appMembershipState } from '@/lib/app-members/state'
 import { NextResponse, type NextRequest } from 'next/server'
 import { classifyInviteResult } from '@/lib/utils/memberInvite'
 import { createClient } from '@/lib/supabase/server'
@@ -44,7 +45,8 @@ export async function GET(request: NextRequest) {
     }
 
     // Process any pending invites for this email
-    if (data.user.email) {
+    const membership = await appMembershipState(supabase)
+    if (data.user.email && membership.active && !membership.error) {
       try {
         const { data: pendingInvites, error: fetchError } = await supabase
           .from('pending_invites')
@@ -78,5 +80,6 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  return NextResponse.redirect(`${origin}/`)
+  const next = searchParams.get('next')
+  return NextResponse.redirect(new URL(next?.startsWith('/join/') && !next.startsWith('//') ? next : '/', origin))
 }

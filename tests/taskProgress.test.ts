@@ -1,0 +1,47 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createClient } from '@supabase/supabase-js'
+import type { Database } from '../src/types/database.ts'
+import { updateTask } from '../src/lib/repositories/taskRepository.ts'
+
+function fixture(hasChildren: boolean, queryFails = false) {
+  const writes: unknown[] = []
+  const client = createClient<Database>('https://db.example.invalid', 'test-anon', {
+    global: { fetch: async (input, options) => {
+      const url = new URL(String(input))
+      if (options?.method === 'PATCH') {
+        const update: unknown = JSON.parse(String(options.body))
+        writes.push(update)
+        return new Response(JSON.stringify({ id: 'parent', project_id: 'project', ...update as object }), { headers: { 'Content-Type': 'application/json' } })
+      }
+      assert.equal(url.searchParams.get('parent_task_id'), 'eq.parent')
+      return new Response(JSON.stringify(queryFails ? { message: 'DB unavailable' } : hasChildren ? [{ id: 'child' }] : []), {
+        status: queryFails ? 500 : 200, headers: { 'Content-Type': 'application/json' },
+      })
+    } },
+  })
+  return { client, writes }
+}
+
+test('phase progress updates are rejected before any write, including zero', async () => {
+  for (const progress of [0, 50, 100]) {
+    const { client, writes } = fixture(true)
+    await assert.rejects(updateTask(client, 'parent', { progress }, 3), /フェーズタスク/)
+    assert.equal(writes.length, 0)
+  }
+})
+
+test('leaf progress and unrelated phase fields remain editable', async () => {
+  const leaf = fixture(false)
+  await updateTask(leaf.client, 'parent', { progress: 40 }, 3)
+  assert.deepEqual(leaf.writes, [{ progress: 40, version: 4 }])
+  const phase = fixture(true)
+  await updateTask(phase.client, 'parent', { name: '変更した名前' }, 3)
+  assert.deepEqual(phase.writes, [{ name: '変更した名前', version: 4 }])
+})
+
+test('a failed phase check does not allow progress writes', async () => {
+  const { client, writes } = fixture(false, true)
+  await assert.rejects(updateTask(client, 'parent', { progress: 40 }, 3), /DB unavailable/)
+  assert.equal(writes.length, 0)
+})

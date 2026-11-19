@@ -13,23 +13,16 @@ import type {
   Task,
   Phase,
   Snapshot,
-  UpdateRequest,
 } from '@/types'
 import { useRealtimeProject } from '@/hooks/useRealtimeProject'
 import GanttChart from '@/components/gantt/GanttChart'
 import { ReportView } from '@/components/snapshot/ReportView'
 import { TaskSheet } from '@/components/sheet/TaskSheet'
 import { GanttChartSquare, Settings, Table2 } from 'lucide-react'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
-import { UpdateRequestList } from '@/components/update-request/UpdateRequestList'
+import { VendorUpdateControl } from '@/components/update-request/VendorUpdateControl'
 import Link from 'next/link'
+import { BaselineToggle } from '@/components/gantt/BaselineToggle'
+import { PdfExportDialog } from '@/components/pdf/PdfExportDialog'
 
 interface ProjectViewProps {
   project: ProjectWithMembers
@@ -61,12 +54,12 @@ export function ProjectView({
   const setSnapshots = useSnapshotStore((s) => s.setSnapshots)
   const viewMode = useUiStore((s) => s.viewMode)
   const setViewMode = useUiStore((s) => s.setViewMode)
+  const loadCollapsedPhases = useUiStore(s => s.loadCollapsedPhases)
+  useEffect(() => { loadCollapsedPhases(currentUser.id, project.id) }, [currentUser.id, project.id, loadCollapsedPhases])
   const permissions = useProjectStore((s) => s.permissions)
   const [reportMode, setReportMode] = useState(!!initialBaselineId)
   const savedReports = useSnapshotStore(s => s.snapshots)
   const canReport = members.some(member => member.user_id === currentUser.id && ['owner', 'editor'].includes(member.role))
-  const [requestListOpen, setRequestListOpen] = useState(false)
-  const [pendingCount, setPendingCount] = useState(0)
 
   useEffect(() => {
     setTasks(tasks)
@@ -78,6 +71,7 @@ export function ProjectView({
     const role = currentMember?.role ?? 'viewer'
     const vendorPhaseIds = currentMember?.vendor_phase_ids ?? null
 
+    useProjectStore.getState().setVendorCompanies(project.vendor_companies)
     setCurrentProject(project)
     setMembers(members)
     setCurrentUserRole(role)
@@ -108,71 +102,29 @@ export function ProjectView({
       liveTasks.filter(t => t.project_id === project.id), currentUser.id))
   }, [liveTasks, members, currentUser.id, project.id, setPermissions])
 
-  const fetchPendingCount = async () => {
-    const res = await fetch(`/api/update-requests?projectId=${project.id}`)
-    if (!res.ok) return
-    const body = await res.json() as { data: UpdateRequest[] }
-    const count = body.data.filter((r) => r.status === 'pending').length
-    setPendingCount(count)
-  }
-
-  useEffect(() => {
-    if (!permissions?.canManageMembers) return
-    void fetchPendingCount()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, permissions?.canManageMembers])
-
   return (
-    <div className="flex flex-col h-full">
-      <div className="p-4 border-b flex items-center gap-4 flex-shrink-0">
-        <h2 className="text-sm font-semibold text-slate-900">{project.name}</h2>
+    <div className="flex min-h-0 flex-col h-full">
+      <div className="workspace-surface workspace-border flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 sm:px-4">
+        <div className="mr-auto min-w-0">
+          <div className="flex items-center gap-2"><h2 className="truncate text-lg font-semibold text-slate-900">{project.name}</h2>
+            {project.project_number && <span className="workspace-muted rounded bg-accent px-2 py-0.5 text-xs">{project.project_number}</span>}
+          </div>
+          {project.client_name && <p className="workspace-muted mt-1 text-xs">クライアント：{project.client_name}</p>}
+        </div>
         {canReport && <div className="inline-flex rounded-lg bg-slate-100 p-1" role="group" aria-label="工程表の表示モード">
           <button type="button" aria-pressed={!reportMode} onClick={() => setReportMode(false)} className={`rounded-md px-3 py-1 text-xs ${!reportMode ? 'bg-white font-semibold shadow-sm' : 'text-slate-500'}`}>編集</button>
           <button type="button" aria-pressed={reportMode} onClick={() => setReportMode(true)} className={`rounded-md px-3 py-1 text-xs ${reportMode ? 'bg-white font-semibold shadow-sm' : 'text-slate-500'}`}>報告</button>
         </div>}
-        <div className="ml-auto flex items-center gap-2">
-          {permissions?.canManageMembers && (
-            <Dialog
-              open={requestListOpen}
-              onOpenChange={(open) => {
-                setRequestListOpen(open)
-                if (!open) void fetchPendingCount()
-              }}
-            >
-              <DialogTrigger
-                render={
-                  <Button variant="outline" size="sm">
-                    申請{pendingCount > 0 ? ` (${pendingCount}件)` : ''}
-                  </Button>
-                }
-              />
-              <DialogContent className="sm:max-w-lg max-h-[80vh] flex flex-col">
-                <DialogHeader>
-                  <DialogTitle>変更申請一覧</DialogTitle>
-                </DialogHeader>
-                <div className="flex-1 overflow-hidden min-h-0">
-                  <UpdateRequestList projectId={project.id} />
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
-          {!reportMode && <button
-            onClick={() => setViewMode(viewMode === 'gantt' ? 'sheet' : 'gantt')}
-            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors"
-            aria-label={viewMode === 'gantt' ? 'シートビューに切替' : 'ガントビューに切替'}
-          >
-            {viewMode === 'gantt' ? (
-              <>
-                <Table2 className="h-4 w-4" />
-                シートビュー
-              </>
-            ) : (
-              <>
-                <GanttChartSquare className="h-4 w-4" />
-                ガントビュー
-              </>
-            )}
+        <div className="flex w-full flex-wrap items-start gap-2">
+          {!reportMode && <button type="button" onClick={() => setViewMode(viewMode === 'gantt' ? 'sheet' : 'gantt')}
+            aria-label={viewMode === 'gantt' ? 'シートビューに切替' : 'ガントチャートに切替'}
+            className="inline-flex h-8 w-36 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500">
+            {viewMode === 'gantt' ? <><Table2 aria-hidden="true" className="h-4 w-4 shrink-0" />シートビュー</> : <><GanttChartSquare aria-hidden="true" className="h-4 w-4 shrink-0" />ガントチャート</>}
           </button>}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+          {project.vendor_companies_available ? <VendorUpdateControl key={project.id} projectId={project.id} userId={currentUser.id}
+            role={members.find(member => member.user_id === currentUser.id)?.role ?? 'viewer'} members={members} />
+            : <span className="text-xs text-slate-500">会社単位の設定はDB反映待ちです</span>}
           {permissions?.canAccessSettings && (
             <Link
               href={`/projects/${project.id}/settings`}
@@ -183,15 +135,18 @@ export function ProjectView({
               設定
             </Link>
           )}
+          <PdfExportDialog />
+          {!reportMode && viewMode === 'gantt' && <BaselineToggle />}
+          </div>
         </div>
       </div>
-      <div className="flex-1 overflow-hidden">
+      <div className="min-h-0 flex-1 overflow-hidden">
         {reportMode && canReport ? (
           <ReportView key={project.id} projectId={project.id} tasks={liveTasks} snapshots={savedReports} initialBaselineId={initialBaselineId} />
         ) : viewMode === 'gantt' ? (
-          <GanttChart />
+          <GanttChart key={project.id} />
         ) : (
-          <TaskSheet />
+          <TaskSheet key={project.id} />
         )}
       </div>
     </div>

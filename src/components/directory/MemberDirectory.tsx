@@ -1,0 +1,166 @@
+'use client'
+
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { DIRECTORY_FIELDS, csvFieldsForKind, previewDirectoryCsv, parseCsv, type DirectoryField } from '@/lib/utils/directoryCsv'
+import type { DirectoryContact } from '@/lib/vendor/types'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { DIRECTORY_COLUMNS, type DirectoryColumn } from '@/lib/utils/directoryColumns'
+import { Plus, Upload, Columns3 } from 'lucide-react'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+
+const labels = { name: '氏名', email: 'メールアドレス', company_name: '会社名', kind: '社内／社外', name_kana: '名前（カナ）', employee_number: '職番', employee_category: '社員区分', primary_department: '所属１（主務）' }
+const empty = { name_kana: '', employee_number: '', employee_category: '', primary_department: '', name: '', email: '', company_name: '', kind: 'external' as 'internal' | 'external' }
+export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenColumns?: DirectoryColumn[] }) {
+  const [hiddenColumns, setHiddenColumns] = useState(initialHiddenColumns)
+  const [columnsOpen, setColumnsOpen] = useState(false)
+  const [columnsSaving, setColumnsSaving] = useState(false)
+  const [columnsError, setColumnsError] = useState('')
+  const visibleColumns = DIRECTORY_COLUMNS.filter(column => !hiddenColumns.includes(column.key))
+  async function saveColumns(next: DirectoryColumn[]) {
+    setColumnsSaving(true); setColumnsError('')
+    try {
+      const res = await fetch('/api/directory/preferences', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hiddenColumns: next }) })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error)
+      setHiddenColumns(json.hiddenColumns)
+    } catch (err) { setColumnsError(err instanceof Error ? err.message : '保存できませんでした。') }
+    finally { setColumnsSaving(false) }
+  }
+  const [formOpen, setFormOpen] = useState(false)
+  const [csvOpen, setCsvOpen] = useState(false)
+  const [employeeFieldsAvailable, setEmployeeFieldsAvailable] = useState(false)
+  const [contacts, setContacts] = useState<DirectoryContact[]>([])
+  const [membershipReady, setMembershipReady] = useState(true)
+  const [people, setPeople] = useState<{ email: string; status: string }[]>([])
+  const [query, setQuery] = useState('')
+  const [kind, setKind] = useState('all')
+  const [draft, setDraft] = useState(empty)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [skipInvalid, setSkipInvalid] = useState(false)
+  const [errorsOnly, setErrorsOnly] = useState(false)
+  const [csvKind, setCsvKind] = useState<'internal' | 'external'>('internal')
+  const csvFields = csvFieldsForKind(csvKind)
+  const csvLabel = (field: DirectoryField) => csvKind === 'external' && field === 'primary_department' ? '部署' : labels[field]
+  const [csv, setCsv] = useState<string[][]>([])
+  const [mapping, setMapping] = useState<Record<DirectoryField, number>>({ name: 0, email: 1, company_name: 2, kind: 3, name_kana: -1, employee_number: -1, employee_category: -1, primary_department: -1 })
+  const [duplicates, setDuplicates] = useState('skip')
+  const [encoding, setEncoding] = useState('utf-8')
+  const load = useCallback(async () => {
+    const res = await fetch('/api/directory')
+    const json = await res.json()
+    if (!res.ok) throw new Error(json.error)
+    setEmployeeFieldsAvailable(json.employeeFieldsAvailable === true); setContacts(json.data); setPeople(json.people || []); setMembershipReady(json.membershipReady !== false)
+  }, [])
+  useEffect(() => { const timer = window.setTimeout(() => { void load().catch(err => setError(err.message)) }, 0); return () => window.clearTimeout(timer) }, [load])
+  const preview = useMemo(() => previewDirectoryCsv(csv, mapping, csvKind, contacts.map(c => c.email)), [csv, mapping, contacts, csvKind])
+  const invalidRows = preview.filter(row => row.error)
+  const importRows = preview.filter(row => !row.error)
+  const schemaBlocked = !employeeFieldsAvailable && csvFields.some(field => ['name_kana', 'employee_number', 'employee_category', 'primary_department'].includes(field) && mapping[field] >= 0)
+  const importBlocked = busy || !importRows.length || schemaBlocked || (!skipInvalid && invalidRows.length > 0) || mapping.name < 0 || mapping.email < 0
+  async function mutate(method: string, body: unknown) {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const res = await fetch('/api/directory', { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      const json = await res.json()
+      if (!res.ok) throw new Error(json.error)
+      await load()
+      return json
+    } catch (err) { setError(err instanceof Error ? err.message : '保存できませんでした。'); return null }
+    finally { setBusy(false) }
+  }
+  return <div className="mx-auto max-w-6xl space-y-6 p-6">
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="max-w-2xl"><h1 className="text-xl font-semibold">メンバー管理</h1><p className="mt-2 text-sm text-muted-foreground">社内全員で閲覧・登録・編集できる共通の連絡先台帳です。プロジェクトへの参加状況に関係なく利用できます。</p></div>
+      <div className="flex shrink-0 flex-wrap gap-2">
+        <Dialog open={formOpen} onOpenChange={next => { if (!busy) setFormOpen(next) }}>
+          <DialogTrigger render={<Button disabled={busy} onClick={() => { setEditing(null); setDraft(empty); setError('') }} />}><Plus className="size-4" />メンバーを登録</DialogTrigger>
+          <DialogContent showCloseButton={!busy} className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
+            <DialogHeader className="pr-8"><DialogTitle>{editing ? '連絡先の編集' : 'メンバーを登録'}</DialogTitle><DialogDescription>連絡先を台帳に登録します。アプリへの招待やプロジェクトへの共有は別途設定します。</DialogDescription></DialogHeader>
+<form className="space-y-4" onSubmit={async e => {
+      e.preventDefault()
+      if (await mutate(editing ? 'PATCH' : 'POST', { name: draft.name, email: draft.email, company_name: draft.company_name, kind: draft.kind, ...(employeeFieldsAvailable ? { name_kana: draft.name_kana, employee_number: draft.employee_number, employee_category: draft.employee_category, primary_department: draft.primary_department } : {}), ...(editing ? { id: editing } : {}) })) { setDraft(empty); setEditing(null); setNotice('連絡先を保存しました。'); setFormOpen(false) }
+    }}>
+      <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">氏名<Input required maxLength={200} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+        <label className="text-sm">メールアドレス<Input required type="email" value={draft.email} onChange={e => setDraft({ ...draft, email: e.target.value })} /></label>
+        <label className="text-sm">会社名<Input maxLength={200} value={draft.company_name} onChange={e => setDraft({ ...draft, company_name: e.target.value })} /></label>
+        <label className="text-sm">区分<select className="mt-1 block w-full rounded border p-2" value={draft.kind} onChange={e => setDraft({ ...draft, kind: e.target.value as 'internal' | 'external' })}><option value="internal">社内</option><option value="external">社外</option></select></label>
+        {(draft.kind === 'internal' ? ['name_kana', 'employee_number', 'employee_category', 'primary_department'] as const : ['primary_department'] as const).map(field => <label className="text-sm" key={field}>{draft.kind === 'external' && field === 'primary_department' ? '部署' : labels[field]}<Input disabled={!employeeFieldsAvailable} maxLength={200} value={draft[field]} onChange={e => setDraft({ ...draft, [field]: e.target.value })} /></label>)}
+        {!employeeFieldsAvailable && <p className="text-xs text-muted-foreground sm:col-span-2">追加4項目はデータベースへの反映後に保存できます。</p>}
+      </fieldset>
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      <Button disabled={busy}>{editing ? '変更を保存' : '登録する'}</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setFormOpen(false)}>キャンセル</Button>
+    </form>
+          </DialogContent>
+        </Dialog>
+        <Dialog open={csvOpen} onOpenChange={next => { if (!busy) setCsvOpen(next) }}>
+          <DialogTrigger render={<Button variant="outline" disabled={busy} onClick={() => setError('')} />}><Upload className="size-4" />CSVから取り込む</DialogTrigger>
+          <DialogContent showCloseButton={!busy} className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+            <DialogHeader className="pr-8"><DialogTitle>CSVから取り込む</DialogTitle><DialogDescription>ファイルを選び、列の対応と取り込み内容を確認してください。</DialogDescription></DialogHeader>
+
+      <fieldset disabled={busy} className="min-w-0 space-y-4">
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+        <p className="text-sm text-muted-foreground">先頭行は見出しにしてください。最大1,000件。任意列は「使用しない」を選択できます。選択した対象に合わせて社内／社外を一括設定します。区分列は不要です。更新時はCSVの値で上書きし、空の会社名は既存の会社名を消去します。無効状態は維持します。</p>
+        <label className="block text-sm">取り込み対象<select className="ml-2 rounded border p-2" value={csvKind} onChange={e => { setCsvKind(e.target.value as 'internal' | 'external'); setCsv([]); setSkipInvalid(false); setErrorsOnly(false); setError('') }}><option value="internal">社内メンバー</option><option value="external">社外メンバー・ベンダー</option></select></label>
+        <p className="rounded border bg-muted/40 p-3 text-sm">見出しの例：<span className="block mt-1 select-all font-mono text-xs">{csvKind === 'internal' ? '氏名,メール,名前（カナ）,職番,社員区分,所属１（主務）' : '氏名,メール,会社名,部署'}</span><span className="mt-2 block text-xs text-muted-foreground">氏名とメールは必須です。その他の項目は省略できます。</span></p>
+        <label className="block text-sm">文字コード<select className="ml-2 rounded border p-2" value={encoding} onChange={e => { setEncoding(e.target.value); setCsv([]) }}><option value="utf-8">UTF-8</option><option value="shift_jis">Shift_JIS（日本語Excel）</option></select></label>
+        <input key={`${csvKind}-${encoding}`} aria-label="CSVファイル" type="file" accept=".csv,text/csv" disabled={busy} onChange={async e => {
+          setError(''); setCsv([]); setSkipInvalid(false); setErrorsOnly(false)
+          const file = e.target.files?.[0]
+          if (!file) return
+          try {
+            if (file.size > 2 * 1024 * 1024) throw new Error('CSVは2MB以下にしてください。')
+            const rows = parseCsv(new TextDecoder(encoding, { fatal: true }).decode(await file.arrayBuffer()))
+            setCsv(rows)
+            const aliases: Record<DirectoryField, string[]> = { name: ['氏名', '名前', 'name'], email: ['メールアドレス', 'メール', 'email'], company_name: ['会社名', '会社', 'company', 'company_name'], kind: ['区分', '社内／社外', 'kind'], name_kana: ['名前（カナ）', '名前(カナ)', '氏名（カナ）', 'name_kana'], employee_number: ['職番', '社員番号', 'employee_number'], employee_category: ['社員区分', 'employee_category'], primary_department: ['部署', '部署名', '所属', 'department', '所属１（主務）', '所属1（主務）', '所属１(主務)', '所属1(主務)', 'primary_department'] }
+            setMapping(Object.fromEntries(DIRECTORY_FIELDS.map(field => [field, rows[0].findIndex(header => aliases[field].includes(header.trim().toLowerCase()))])) as Record<DirectoryField, number>)
+          } catch (err) { setError(err instanceof Error ? err.message : 'CSVを読み取れませんでした。') }
+        }} />
+        {csv.length > 0 && <>
+          <div className="grid gap-3 sm:grid-cols-4">{csvFields.map(field => <label key={field} className="text-sm">{csvLabel(field)}<select className="mt-1 block w-full rounded border p-2" value={mapping[field]} onChange={e => setMapping({ ...mapping, [field]: Number(e.target.value) })}><option value={-1}>{field === 'name' || field === 'email' ? '列を選択' : '使用しない'}</option>{csv[0].map((header, i) => <option key={i} value={i}>{header || `列${i + 1}`}</option>)}</select></label>)}</div>
+          <label className="block text-sm">登録済みメールアドレス<select className="ml-2 rounded border p-2" value={duplicates} onChange={e => setDuplicates(e.target.value)}><option value="skip">スキップ</option><option value="update">CSVの値で更新</option></select></label>
+          <p className="text-sm">{preview.length}件 ／ 登録済み {preview.filter(row => row.duplicate).length}件 ／ 不備 {preview.filter(row => row.error).length}件</p>
+          {invalidRows.length > 0 && <div className="space-y-3 rounded-lg border p-3 text-sm [background-color:light-dark(#fffbeb,#302414)] [color:light-dark(#78350f,#fde68a)] [border-color:light-dark(#fcd34d,#805c22)]">
+            <p role="alert">{invalidRows.length}行に不備があります。CSVの該当行を修正して読み込み直すか、下のチェックで不備の行を除外してください。</p>
+            <p>該当行：{invalidRows.map(row => row.line).join('、')}</p>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={errorsOnly} onChange={e => setErrorsOnly(e.target.checked)} />不備のある行だけ表示</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={skipInvalid} onChange={e => setSkipInvalid(e.target.checked)} />不備のある{invalidRows.length}行を除外して取り込む（{importRows.length}件を確認）</label>
+            <p className="text-xs text-inherit">CSV内の重複は先に出現した行を残し、後の重複行を除外します。登録済みデータの扱いは上の選択に従います。</p>
+          </div>}
+          <div className="max-h-64 overflow-auto"><table className="w-full whitespace-nowrap text-left text-sm"><thead><tr><th>行</th>{csvFields.map(field => <th className="px-2" key={field}>{csvLabel(field)}</th>)}<th>確認</th></tr></thead><tbody>{preview.filter(row => !errorsOnly || row.error).map(row => <tr key={row.line} className="border-t"><td>{row.line}</td>{csvFields.map(field => <td className="px-2" key={field}>{row.value?.[field] ?? csv[row.line - 1]?.[mapping[field]]}</td>)}<td className={row.error ? '[color:light-dark(#b91c1c,#fca5a5)]' : ''}>{row.error || (row.duplicate ? duplicates === 'skip' ? 'スキップ' : '更新' : '新規')}</td></tr>)}</tbody></table></div>
+          {!employeeFieldsAvailable && csvFields.some(field => ['name_kana', 'employee_number', 'employee_category', 'primary_department'].includes(field) && mapping[field] >= 0) && <p role="alert" className="text-sm text-amber-700">追加4項目の保存にはデータベースへの反映が必要です。反映前の取り込みは実行できません。</p>}
+          <Button disabled={importBlocked} onClick={async () => {
+            if (importBlocked) return
+            const result = await mutate('POST', { action: 'import', rows: importRows.map(row => row.value), duplicates })
+            if (result) { setCsv([]); setCsvOpen(false); setNotice(`${result.count}件を取り込み、登録済み${result.skipped}件をスキップしました。${skipInvalid && invalidRows.length ? ` 不備のある${invalidRows.length}行は除外しました。` : ''}`) }
+          }}>{skipInvalid && invalidRows.length ? `不備の${invalidRows.length}行を除外して取り込む` : '確認した内容で取り込む'}</Button>
+        </>}
+      </fieldset>
+    
+          </DialogContent>
+        </Dialog>
+      </div>
+    </div>
+    {error && !formOpen && !csvOpen && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}
+    <div className="flex flex-wrap gap-3"><Input className="max-w-md" aria-label="氏名・メール・会社を検索" placeholder="氏名・メール・会社を検索" value={query} onChange={e => setQuery(e.target.value)} /><select aria-label="区分で絞り込む" className="rounded border p-2" value={kind} onChange={e => setKind(e.target.value)}><option value="all">社内・社外すべて</option><option value="internal">社内</option><option value="external">社外</option></select>
+      <Dialog open={columnsOpen} onOpenChange={next => { if (!columnsSaving) setColumnsOpen(next) }}>
+        <DialogTrigger render={<Button variant="outline" className="sm:ml-auto" />}><Columns3 className="size-4" />表示する列</DialogTrigger>
+        <DialogContent showCloseButton={!columnsSaving} className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+          <DialogHeader><DialogTitle>表示する列</DialogTitle><DialogDescription>この設定はあなたのアカウントだけに保存されます。他のユーザーの表示は変わりません。</DialogDescription></DialogHeader>
+          <fieldset disabled={columnsSaving} className="grid gap-3 sm:grid-cols-2">{DIRECTORY_COLUMNS.map(column => <label key={column.key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!hiddenColumns.includes(column.key)} disabled={visibleColumns.length === 1 && !hiddenColumns.includes(column.key)} onChange={e => { void saveColumns(e.target.checked ? hiddenColumns.filter(key => key !== column.key) : [...hiddenColumns, column.key]) }} />{column.label}</label>)}</fieldset>
+          {columnsError && <p role="alert" className="text-sm text-red-700">{columnsError}</p>}
+          <div className="flex items-center justify-between gap-3"><Button variant="outline" disabled={columnsSaving || !hiddenColumns.length} onClick={() => { void saveColumns([]) }}>すべて表示</Button><span className="text-xs text-muted-foreground" role="status">{columnsSaving ? '保存中…' : '変更は自動保存されます'}</span></div>
+        </DialogContent>
+      </Dialog>
+    </div>
+    <div className="overflow-auto rounded-lg border"><table className="w-full whitespace-nowrap text-left text-sm"><thead className="bg-muted"><tr>{visibleColumns.map(column => <th className="p-3" key={column.key}>{column.label}</th>)}</tr></thead><tbody>
+      {contacts.filter(c => (kind === 'all' || c.kind === kind) && `${c.name} ${c.email} ${c.company_name}`.toLowerCase().includes(query.toLowerCase())).map(c => <tr key={c.id} className="border-t">{visibleColumns.map(column => <td className={column.key === 'actions' ? 'space-x-2 p-3' : 'p-3'} key={column.key}>{column.key === 'actions' ? <><Button variant="outline" size="sm" disabled={busy} onClick={() => { setError(''); setFormOpen(true); setEditing(c.id); setDraft({ name_kana: c.name_kana || '', employee_number: c.employee_number || '', employee_category: c.employee_category || '', primary_department: c.primary_department || '', name: c.name, email: c.email, company_name: c.company_name, kind: c.kind }) }}>編集</Button><Button variant="ghost" size="sm" disabled={busy} onClick={async () => { if (await mutate('PATCH', { id: c.id, active: !c.active })) setNotice(c.active ? '無効化しました。関連リンクからはアクセスできません。' : '有効にしました。') }}>{c.active ? '無効化' : '有効化'}</Button></> : column.key === 'membership' ? c.kind === 'external' ? '—' : !membershipReady ? '移行前' : people.find(p => p.email === c.email)?.status === 'active' ? '参加中' : people.find(p => p.email === c.email)?.status === 'suspended' ? '停止中' : '未参加' : column.key === 'kind' ? c.kind === 'internal' ? '社内' : '社外' : column.key === 'active' ? c.active ? '有効' : '無効' : c[column.key] || '—'}</td>)}</tr>)}
+      {!contacts.length && <tr><td colSpan={visibleColumns.length} className="p-6 text-center text-muted-foreground">連絡先はまだ登録されていません。</td></tr>}
+    </tbody></table></div>
+  </div>
+}

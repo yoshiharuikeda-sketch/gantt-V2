@@ -1,21 +1,28 @@
 'use client'
 
-import { confirmParentDates } from '@/lib/confirmParentDates'
+import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
+import { buildEmptyTaskPaste } from '@/lib/utils/taskClipboard'
+import { clearCellsOptimistically, settleCellClear } from '@/lib/utils/optimisticCellClear'
+import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
+
 import { GanttColumnMenu } from './GanttColumnMenu'
 
 import React, { useState, useCallback, useRef, useEffect, useMemo } from 'react'
+import { flushSync } from 'react-dom'
 import { ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
-import { canEditAssignedTask, inAssignedScope } from '@/lib/utils/taskResponsibility'
+import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import { PhaseAssigneeCell } from './PhaseAssigneeCell'
 import { TaskDetailModal } from '@/components/task/TaskDetailModal'
 import type { UndoCommand } from '@/hooks/useUndoRedo'
 import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { collapsedRows } from '@/lib/utils/collapsedTasks'
-import { buildWbsNumberMap } from '@/lib/utils/taskTree'
+import { interleaveGanttSeparators, type GanttSeparator } from '@/lib/utils/ganttSeparators'
+import { GanttSeparatorRow } from './GanttSeparatorRow'
+import { buildTaskPanelWbs } from '@/lib/utils/taskRowWbs'
 import type { TaskWithBaseline, GanttColKey, UserPermissions, MemberWithProfile } from '@/types'
 import type { Task } from '@/types'
 import { normalizeDateInput, getRawValue, getDisplayValue, getDefaultRawValue } from './left-panel/cellValues'
@@ -79,6 +86,10 @@ type CellId = { taskId: string; col: GanttColKey }
 type ActiveCell = CellId & { fromKey: boolean }
 
 interface GanttLeftPanelProps {
+  separators: GanttSeparator[]
+  onAddSeparator: (taskId: string, position: 'before' | 'after') => void
+  onChangeSeparator: (separator: GanttSeparator) => void
+  onDeleteSeparator: (id: string) => void
   columnMenuDisabled: boolean
   tasks: TaskWithBaseline[]
   rowHeight: number
@@ -96,6 +107,7 @@ interface GanttLeftPanelProps {
   members?: MemberWithProfile[]
   /** Parent ref to also attach to the inner scroll grid so the parent can sync scrollTop */
   outerScrollRef?: React.RefObject<HTMLDivElement | null>
+  onRowCountChange?: (count: number) => void
 }
 
 // ─── TaskRow ──────────────────────────────────────────────────────────────────
@@ -245,6 +257,7 @@ function TaskRow({
         return (
           <div
             key={col}
+            data-gantt-col={col}
             className={[
               'flex-shrink-0 flex items-center border-r border-slate-200 overflow-hidden',
               isEditing
@@ -355,13 +368,13 @@ function TaskRow({
                   </button>
                 </>}
                 {/* 表示span（isSelected時は合成テキストを重ねて表示） */}
-                {col === 'assignee' ? <PhaseAssigneeCell task={task} /> : <span
+                {col === 'assignee' ? <PhaseAssigneeCell task={task} emptyLabel={wbsNumber ? undefined : ''} /> : <span
                   className={`text-xs w-full ${wrapText ? 'whitespace-normal break-words' : 'truncate'}`}
                   style={{ color: cellCutCols?.has(col) ? '#94a3b8' : undefined }}
                 >
                   {col === 'name' && isSelected_ && (confirmedText !== undefined || compositionText !== undefined)
                     ? <>{confirmedText ?? getDisplayValue(task, col)}<u>{compositionText}</u></>
-                    : getDisplayValue(task, col)
+                    : !wbsNumber ? '' : col === 'progress' && isPhase ? '—' : getDisplayValue(task, col)
                   }
                 </span>}
                 {/* 隠しinput（名前列・選択時のみ）: IMEフォーカス管理用 */}
@@ -490,14 +503,14 @@ function EmptyRow({
 
   return (
     <div
-      className={`flex items-center ${baseRowBg} hover:bg-blue-50 transition-colors`}
+      className={`flex items-center border-b border-slate-200 ${baseRowBg} hover:bg-blue-50 transition-colors`}
       style={{ height: rowHeight }}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
 
       <div
-        className="flex-shrink-0 flex items-center justify-center border-r border-dashed border-slate-300"
+        className="flex-shrink-0 flex items-center justify-center border-r border-slate-200"
         data-wbs-column
         style={{ width: 36, height: '100%' }}
       >
@@ -510,7 +523,7 @@ function EmptyRow({
           <div
             key={col}
             className={[
-              'flex-shrink-0 flex items-center border-r border-dashed border-slate-300 overflow-hidden cursor-default',
+              'flex-shrink-0 flex items-center border-r border-slate-200 overflow-hidden cursor-default',
               isEditingThisCell
                 ? 'ring-2 ring-inset ring-indigo-500 bg-white'
                 : isSelected
@@ -522,7 +535,6 @@ function EmptyRow({
               height: '100%',
               paddingLeft: 8,
               paddingRight: 8,
-              borderBottom: '1px dashed #cbd5e1',
               position: col === 'name' ? 'relative' : undefined,
             }}
             onClick={(e) => {
@@ -612,12 +624,13 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange }: GanttLeftPanelProps) {
   const collapsedPhaseIds = useUiStore(s => s.collapsedPhaseIds)
   const togglePhaseCollapse = useUiStore(s => s.togglePhaseCollapse)
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const upsertTask = useTaskStore((s) => s.upsertTask)
+  const upsertTasks = useTaskStore(s => s.upsertTasks)
   const removeTask = useTaskStore((s) => s.removeTask)
   const storeTasks = useTaskStore((s) => s.tasks)
   const phases = useTaskStore((s) => s.phases)
@@ -673,7 +686,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
   const cellCutRectRef = useRef<{ rowIds: string[]; cols: GanttColKey[] } | null>(null)
 
   // Context menu for task rows
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; taskId: string } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; taskId: string; rect: { rowIds: string[]; cols: GanttColKey[] } } | null>(null)
   // Context menu for empty rows (shows "タスクを追加" only)
   const [emptyRowContextMenu, setEmptyRowContextMenu] = useState<{ x: number; y: number; rowIndex: number } | null>(null)
 
@@ -767,12 +780,16 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
   // Tasks with no phase go into an "未分類" group at the end.
   // Each entry carries a WBS number reflecting the phase/task hierarchy.
   const rows: RowEntry[] = useMemo(() => {
-    const wbs = buildWbsNumberMap(tasks, [])
+    const wbs = buildTaskPanelWbs(tasks)
     return collapsedRows(tasks, collapsedPhaseIds).map(({ task }, visualIndex) => ({
       kind: 'task' as const, task, visualIndex, wbsNumber: wbs.get(task.id) ?? '',
     }))
   }, [tasks, collapsedPhaseIds])
   const visibleRows = rows
+  const renderedRows = useMemo(() => interleaveGanttSeparators(visibleRows, separators), [visibleRows, separators])
+  const emptyCount = permissions?.role === 'owner' || permissions?.role === 'editor'
+    ? Math.max(MIN_GANTT_ROWS - visibleRows.length, 0) + extraEmptyRows : 0
+  useEffect(() => { onRowCountChange?.(renderedRows.length + emptyCount) }, [onRowCountChange, renderedRows.length, emptyCount])
 
   const handleToggleCollapse = (id: string) => {
     if (activeCell) return
@@ -867,7 +884,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
   // fromKey=true のとき input の onFocus で全選択をスキップする（バグ1対策）
   const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string) => {
     if (!canEditTask(task) || NON_EDITABLE_COLS.has(col)) return
-    if ((col === 'start_date' || col === 'end_date') && task.children.length) return
+    if ((col === 'start_date' || col === 'end_date' || col === 'progress') && task.children.length) return
     const fromKey = initialValue !== undefined
     setSelectedCell(null)
     setSelectionAnchor(null)
@@ -991,7 +1008,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
     currentValue: string,
     task: TaskWithBaseline,
   ) => {
-    if ((cell.col === 'start_date' || cell.col === 'end_date') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
+    if ((cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'progress') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
     const latestTask = useTaskStore.getState().tasks.find(t => t.id === task.id)
     const projectState = useProjectStore.getState()
     if (!latestTask || !projectState.permissions || !canEditAssignedTask(
@@ -1631,6 +1648,8 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
 
       if (!isDraggingCellsRef.current) return
       isDraggingCellsRef.current = false
+      // The previous hidden input may unmount during a drag, leaving clipboard shortcuts on body.
+      gridRef.current?.focus({ preventScroll: true })
       const anchor = selectionAnchorRef.current
       const head = selectionHeadRef.current
       // If anchor === head (no drag distance), treat as single-cell selection
@@ -1652,6 +1671,21 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
   // Operates on selectedRowIds (WBS-click or row-click selected rows).
   // Uses React state: rowClipboard.
   // ═══════════════════════════════════════════════════════
+
+  const savePastedTasks = useCallback(async (rows: Task[]): Promise<Task[]> => {
+    const res = await fetch('/api/tasks', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tasks: rows }),
+    })
+    const json = await res.json() as { data: Task[]; error?: string }
+    if (!res.ok) throw new Error(json.error ?? '貼り付けを保存できませんでした。')
+    return json.data
+  }, [])
+
+  const rollbackPastedTasks = useCallback((ids: string[]) => {
+    const removed = new Set(ids)
+    useTaskStore.setState(state => ({ tasks: state.tasks.filter(task => !removed.has(task.id)) }))
+  }, [])
 
   const pasteRows = useCallback(async (targetTaskId: string, position: 'above' | 'below') => {
     if (!rowClipboard || !currentProject) return
@@ -1678,59 +1712,36 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
       : (targetIdx >= 0 ? targetIdx + 1 : visualIds.length)
 
     if (mode === 'copy') {
-      // POST new tasks for each row (in order)
-      const createdIds: string[] = []
-      for (const srcTask of taskRows) {
-        try {
-          const res = await fetch('/api/tasks', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              project_id: currentProject.id,
-              phase_id: targetPhaseId,
-              name: `${srcTask.name} のコピー`,
-              status: srcTask.status,
-              start_date: srcTask.start_date,
-              end_date: srcTask.end_date,
-              progress: srcTask.progress,
-              display_order: tasks.length + createdIds.length,
-              dependencies: [],
-            }),
-          })
-          if (res.ok) {
-            const json = await res.json() as { data: Task }
-            upsertTask(json.data)
-            createdIds.push(json.data.id)
-          } else {
-            const json = await res.json() as { error?: string }
-            console.error('Failed to copy task:', json.error)
-          }
-        } catch (err) {
-          console.error('Failed to copy task:', err)
-        }
-      }
-
-      if (createdIds.length === 0) return
-
-      // Splice all new tasks at insertAt position using the visual order
-      const orderedIds = [...visualIds]
-      orderedIds.splice(insertAt, 0, ...createdIds)
-      const items = orderedIds.map((id, index) => ({ id, display_order: index }))
-
+      let pastedIds: string[] = []
+      let orderedIds: string[] = []
       try {
-        await fetch('/api/tasks/reorder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId: currentProject.id, items }),
+        await pasteTasksOptimistically(taskRows.map((task, index) => ({
+          project_id: currentProject.id, phase_id: targetPhaseId,
+          name: `${task.name} のコピー`, status: task.status,
+          start_date: task.start_date, end_date: task.end_date, progress: task.progress,
+          display_order: tasks.length + index, dependencies: [],
+        })), {
+          apply: rows => {
+            if (!pastedIds.length) pastedIds = rows.map(task => task.id)
+            orderedIds = [...visualIds]
+            orderedIds.splice(insertAt, 0, ...pastedIds)
+            flushSync(() => {
+              upsertTasks(rows)
+              reorderTasks(orderedIds)
+            })
+          },
+          save: savePastedTasks,
+          rollback: rollbackPastedTasks,
         })
+        const response = await fetch('/api/tasks/reorder', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId: currentProject.id, items: orderedIds.map((id, display_order) => ({ id, display_order })) }),
+        })
+        if (!response.ok) throw new Error('貼り付けた行の並び順を保存できませんでした。')
+        setRowClipboard(null)
       } catch (err) {
-        console.error('Failed to reorder after paste:', err)
+        window.alert(err instanceof Error ? err.message : '貼り付けを保存できませんでした。')
       }
-
-      reorderTasks(orderedIds)
-      // Clear row clipboard after copy-paste (matches Excel behaviour)
-      setRowClipboard(null)
-
     } else {
       // Cut mode: move tasks by updating phase_id and display_order
       const srcIds = taskRows.map((t) => t.id)
@@ -1794,14 +1805,15 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
       setSelectedRowIds(new Set(srcIds))
       setSelectedRowId(srcIds[0] ?? null)
     }
-  }, [rowClipboard, currentProject, tasks, upsertTask, reorderTasks])
+  }, [rowClipboard, currentProject, tasks, upsertTask, upsertTasks, reorderTasks, savePastedTasks, rollbackPastedTasks])
 
   const deleteSingleRow = useCallback(async (taskId: string): Promise<boolean> => {
     const task = storeTasks.find((t) => t.id === taskId)
     if (!task) return false
     if (!permissions || !canEditAssignedTask(permissions.role, currentUserId, task, storeTasks)) return false
     // 楽観更新: fetch を待たずにクリア後の値を即時反映する
-    const clearedTask = { ...task, name: '', start_date: null, end_date: null, progress: 0 } as Task
+    const isPhase = storeTasks.some(child => child.parent_task_id === taskId)
+    const clearedTask = { ...task, name: '', start_date: null, end_date: null, ...(!isPhase ? { progress: 0 } : {}) } as Task
     upsertTask(clearedTask)
     try {
       const res = await fetch('/api/tasks', {
@@ -1813,7 +1825,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
           name: '',
           start_date: null,
           end_date: null,
-          progress: 0,
+          ...(!isPhase ? { progress: 0 } : {}),
         }),
       })
       if (res.ok) {
@@ -1915,30 +1927,6 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
     setSelectionAnchor(null)
     setSelectionHead(null)
   }, [currentProject, tasks, removeTask, reorderTasks, pushCommand, canEditTask, permissions])
-
-  const addChildTask = async (parentId: string) => {
-    const parent = storeTasks.find(t => t.id === parentId)
-    if (!parent) return
-    const admin = permissions?.role === 'owner' || permissions?.role === 'editor'
-    if (!admin && (!currentUserId || !inAssignedScope(parentId, currentUserId, storeTasks))) return
-    if (!await confirmParentDates(storeTasks, [parentId])) return
-    try {
-      const res = await fetch('/api/tasks', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: parent.project_id, parent_task_id: parent.id,
-          phase_id: parent.phase_id, name: '新しいサブタスク',
-          display_order: Math.max(0, ...storeTasks.map(t => t.display_order)) + 1 }),
-      })
-      const json = await res.json()
-      if (!res.ok) throw new Error(json.error ?? 'サブタスクを追加できませんでした。')
-      upsertTask(json.data)
-      const ui = useUiStore.getState()
-      if (ui.collapsedPhaseIds.has(parentId)) ui.togglePhaseCollapse(parentId)
-      setSelectedRowId(json.data.id)
-      setSelectedRowIds(new Set([json.data.id]))
-      setFocusInsertedTaskId(json.data.id)
-    } catch (err) { window.alert(err instanceof Error ? err.message : '追加に失敗しました。') }
-  }
 
   const insertRow = useCallback(async (relativeToTaskId: string, position: 'above' | 'below') => {
     if (!currentProject) return
@@ -2054,6 +2042,21 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
   }, [selectedCell, displayedTaskIds, editableCols])
 
   const localCellClipboard = useRef<string | null>(null)
+  useEffect(() => {
+    const clear = () => { localCellClipboard.current = null }
+    const onVisibility = () => { if (document.hidden) clear() }
+    const onExternalCopy = (event: ClipboardEvent) => {
+      if (event.target instanceof Node && !gridRef.current?.contains(event.target)) clear()
+    }
+    window.addEventListener('blur', clear)
+    document.addEventListener('visibilitychange', onVisibility)
+    document.addEventListener('copy', onExternalCopy)
+    return () => {
+      window.removeEventListener('blur', clear)
+      document.removeEventListener('visibilitychange', onVisibility)
+      document.removeEventListener('copy', onExternalCopy)
+    }
+  }, [])
   const copyCellsToClipboard = useCallback(async (rect: { rowIds: string[]; cols: GanttColKey[] }, clipboardData?: DataTransfer) => {
     // Read from tasksRef so that the latest task state (e.g. after a name edit) is always used,
     // even when this callback was created before the most recent render.
@@ -2137,7 +2140,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
 
     let text: string
     try {
-      text = pastedText ?? await navigator.clipboard.readText()
+      text = localCellClipboard.current ?? pastedText ?? await navigator.clipboard.readText()
     } catch {
       // navigator.clipboard.readText is unavailable (non-secure context or permission denied)
       if (localCellClipboard.current === null) {
@@ -2170,6 +2173,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
         const targetColIdx = originColIdx + c
         if (targetColIdx >= editableCols.length) break
         const col = editableCols[targetColIdx]
+        if (col === 'progress' && task.children.length) continue
         if (NON_EDITABLE_COLS.has(col)) continue
         const rawVal = cellPasteRows[r][c] ?? ''
         if (col === 'name') {
@@ -2201,7 +2205,9 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
           pushCommand({ taskId: task.id, field: col, before: beforeValues[col], after: payload[col] })
         }
       }
-      upsertTask({ ...task, ...payload } as Task)
+    }
+    flushSync(() => upsertTasks(patches.map(({ task, payload }) => ({ ...task, ...payload } as Task))))
+    await Promise.all(patches.map(async ({ task, payload }) => {
       try {
         const res = await fetch('/api/tasks', {
           method: 'PATCH',
@@ -2219,7 +2225,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
         pasteSucceeded = false
         upsertTask(task as Task)
       }
-    }
+    }))
 
     // Deferred cut: clear the source cells now that paste has succeeded.
     // Read cellCutRect from the ref (not the closure) so we always see the
@@ -2247,6 +2253,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
           : baseTask
         const payload: Record<string, string | number | null> = {}
         for (const col of liveCutRect.cols) {
+          if (col === 'progress' && task.children.length) continue
           // Preserve destination cells when source and destination overlap.
           if (patches.some(patch => patch.task.id === rowId && col in patch.payload)) continue
           const defaultVal = getDefaultRawValue(col)
@@ -2301,20 +2308,20 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
     tasks,
     canEditTask,
     upsertTask,
+    upsertTasks,
     pushCommand,
   ])
 
   // Clear the selected cell range (Delete/Backspace key, no modifier)
-  // name column is skipped; other columns reset to their default empty value.
-  const handleCellDelete = useCallback(async () => {
+  const handleCellDelete = useCallback(async (target?: { rowIds: string[]; cols: GanttColKey[] }) => {
     if (!permissions?.canEdit) return
-    const rect = resolveSelectionRect()
+    const rect = target ?? resolveSelectionRect()
     if (!rect) return
 
     type ClearPayload = {
       id: string
       version: number
-      status?: 'not_started'
+      name?: string
       start_date?: null
       end_date?: null
       progress?: number
@@ -2326,8 +2333,11 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
       if (!task || !canEditTask(task)) continue
       const payload: ClearPayload = { id: task.id, version: task.version }
       for (const col of rect.cols) {
-        if (col === 'name') continue
-        if (col === 'start_date') {
+        if (col === 'progress' && task.children.length) continue
+        if (col === 'name') {
+          pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
+          payload.name = ''
+        } else if (col === 'start_date') {
           // Record one undo command per cell cleared
           pushCommand({ taskId: task.id, field: 'start_date', before: task.start_date, after: null })
           payload.start_date = null
@@ -2344,63 +2354,49 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
       if (Object.keys(payload).length > 2) patches.push({ task, payload })
     }
 
-    for (const { task, payload } of patches) {
-      upsertTask({ ...task, ...payload } as Task)
-      try {
+    const failures = await clearCellsOptimistically(patches.map(({ task, payload }) => ({ task, changes: {
+      ...('name' in payload ? { name: payload.name } : {}),
+      ...('start_date' in payload ? { start_date: payload.start_date } : {}),
+      ...('end_date' in payload ? { end_date: payload.end_date } : {}),
+      ...('progress' in payload ? { progress: payload.progress } : {}),
+    } })), {
+      apply: rows => flushSync(() => upsertTasks(rows)),
+      save: async ({ task, changes }) => {
         const res = await fetch('/api/tasks', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({ id: task.id, version: task.version, ...changes }),
         })
-        if (res.ok) {
-          const json = await res.json() as { data: Task }
-          upsertTask(json.data)
-        } else {
-          upsertTask(task as Task)
-        }
-      } catch {
-        upsertTask(task as Task)
-      }
-    }
-  }, [permissions, resolveSelectionRect, tasks, canEditTask, upsertTask, pushCommand])
+        if (!res.ok) throw new Error('保存に失敗しました。')
+        const json = await res.json() as { data: Task }
+        return json.data
+      },
+      settle: (patch, saved) => {
+        const current = useTaskStore.getState().tasks.find(task => task.id === patch.task.id)
+        if (current) upsertTask(settleCellClear(current, patch, saved))
+      },
+    })
+    if (failures) window.alert(`${failures}行の削除を保存できませんでした。保存できなかったセルを元に戻しました。`)
+  }, [permissions, resolveSelectionRect, tasks, canEditTask, upsertTask, upsertTasks, pushCommand])
 
   // Paste TSV text into empty rows starting at emptyRowIndex.
   // Used by both the keyboard shortcut (Cmd+V on empty row) and the empty-row context menu.
   const doPasteIntoEmpty = useCallback(async (text: string, rowIndex: number) => {
     if (!currentProject) return
-    const lines = text.split('\n')
-    const available = emptyRowCountRef.current - rowIndex
-    const limit = Math.min(lines.length, available)
     const lastPhase = phases.length > 0
       ? [...phases].sort((a, b) => a.display_order - b.display_order).at(-1)
       : null
-    for (let i = 0; i < limit; i++) {
-      const cols = lines[i].split('\t')
-      const name = cols[0]?.trim() ?? ''
-      if (!name) continue
-      try {
-        const res = await fetch('/api/tasks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            project_id: currentProject.id,
-            phase_id: lastPhase?.id ?? null,
-            name,
-            status: 'not_started',
-            progress: 0,
-            display_order: storeTasks.length + i,
-          }),
-        })
-        if (res.ok) {
-          const json = await res.json() as { data: Task }
-          upsertTask(json.data)
-        }
-      } catch {
-        // ignore individual row failures
-      }
-    }
+    const rows = buildEmptyTaskPaste(text, currentProject.id, lastPhase?.id ?? null, storeTasks.length + rowIndex, editableCols)
+    if (!rows.length) return
     setSelectedEmptyRow(null)
-  }, [currentProject, phases, storeTasks.length, upsertTask])
+    try {
+      await pasteTasksOptimistically(rows, {
+        apply: rows => flushSync(() => upsertTasks(rows)), save: savePastedTasks, rollback: rollbackPastedTasks,
+      })
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : '貼り付けを保存できませんでした。')
+    }
+  }, [currentProject, phases, storeTasks.length, upsertTasks, editableCols, savePastedTasks, rollbackPastedTasks])
 
   // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
@@ -2447,8 +2443,16 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
       setSelectionAnchor(null)
       setSelectionHead(null)
     }
-    setContextMenu({ x: e.clientX, y: e.clientY, taskId })
-  }, [effectiveSelectedIds])
+    const cell = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-gantt-col]') : null
+    const col = columns.find(col => col === cell?.dataset.ganttCol)
+    const selected = resolveSelectionRect()
+    const rect = col
+      ? selected?.rowIds.includes(taskId) && selected.cols.includes(col)
+        ? selected
+        : { rowIds: [taskId], cols: [col] }
+      : { rowIds: effectiveSelectedIds.has(taskId) ? [...effectiveSelectedIds] : [taskId], cols: editableCols }
+    setContextMenu({ x: e.clientX, y: e.clientY, taskId, rect })
+  }, [effectiveSelectedIds, columns, resolveSelectionRect, editableCols])
 
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
   const closeEmptyRowContextMenu = useCallback(() => setEmptyRowContextMenu(null), [])
@@ -2510,6 +2514,10 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
     // Cmd+V fallback: paste even when no explicit cell/range selection
     if (isMod && e.key === 'v') {
       e.preventDefault()
+      if (rowClipboard && selectedRowId) {
+        void pasteRows(selectedRowId, 'below')
+        return
+      }
       console.log('[kbd] Cmd+V → handleCellPaste (fallback, no cell/range selection)')
       void handleCellPaste()
       return
@@ -2594,6 +2602,13 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
         setEmptyRowValue(e.key)
         return
       }
+      return
+    }
+
+    if (selectionRange && !isMod && (e.key === 'Delete' || e.key === 'Backspace')) {
+      e.preventDefault()
+      void handleCellDelete()
+      gridRef.current?.focus({ preventScroll: true })
       return
     }
 
@@ -2945,6 +2960,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
     deleteRow,
     doPasteIntoEmpty,
     rowClipboard,
+    pasteRows,
     cellCutRect,
   ])
 
@@ -3043,7 +3059,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
             if (activeCell || editingEmptyRowIndex !== null) return
             if (!selectedCell && !selectionRange && !selectedEmptyRow) return
             e.preventDefault()
-            const text = e.clipboardData.getData('text/plain')
+            const text = localCellClipboard.current ?? e.clipboardData.getData('text/plain')
             if (selectedEmptyRow && !selectedCell && !selectionRange) {
               if (permissions?.canEdit) void doPasteIntoEmpty(text, selectedEmptyRow.rowIndex)
             } else {
@@ -3062,8 +3078,10 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
             if (editingTask) void commitEditWithValues(cell, editValueRef.current, editingTask)
           }}
         >
-          {visibleRows.map((row) => {
-            const { task, visualIndex, wbsNumber } = row
+          {renderedRows.map((entry, visualIndex) => {
+            if (entry.kind === 'separator') return <GanttSeparatorRow key={`separator-${entry.separator.id}`} separator={entry.separator}
+              height={rowHeight} onChange={onChangeSeparator} onDelete={() => onDeleteSeparator(entry.separator.id)} />
+            const { task, wbsNumber } = entry.row
 
             const cutCols = cellCutRect && cellCutRect.rowIds.includes(task.id)
               ? new Set(cellCutRect.cols)
@@ -3119,7 +3137,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
           })}
 
           {(permissions?.role === 'owner' || permissions?.role === 'editor') && (() => {
-            const MIN_TOTAL_ROWS = 20
+            const MIN_TOTAL_ROWS = MIN_GANTT_ROWS
             const visibleTaskCount = visibleRows.filter((r) => r.kind === 'task').length
             const emptyRowCount = Math.max(MIN_TOTAL_ROWS - visibleTaskCount, 0) + extraEmptyRows
             // Keep ref in sync so handleGridKeyDown can read the latest count without stale closures
@@ -3130,7 +3148,7 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
                 rowHeight={rowHeight}
                 columns={columns}
                 colWidths={effectiveColWidths}
-                rowIndex={visibleTaskCount + i}
+                rowIndex={renderedRows.length + i}
                 isEditing={editingEmptyRowIndex === i}
                 editValue={emptyRowValue}
                 selectedCol={selectedEmptyRow?.rowIndex === i ? selectedEmptyRow.col : null}
@@ -3194,11 +3212,10 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
 
       {contextMenu != null && (
         <ContextMenu
-          onAddChild={tasks.some(t => t.id === contextMenu.taskId &&
-            (permissions?.role === 'owner' || permissions?.role === 'editor' ||
-              (!!currentUserId && inAssignedScope(t.id, currentUserId, storeTasks))))
-            ? () => { const id = contextMenu.taskId; closeContextMenu(); void addChildTask(id) }
-            : undefined}
+          onInsertSeparatorAbove={!separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'before')
+            ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'before') } : undefined}
+          onInsertSeparatorBelow={!separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'after')
+            ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'after') } : undefined}
           x={contextMenu.x}
           y={contextMenu.y}
           canEdit={tasks.some(t => t.id === contextMenu.taskId && canEditTask(t))}
@@ -3256,34 +3273,9 @@ export function GanttLeftPanel({ columnMenuDisabled, tasks, rowHeight, columns, 
             void pasteRows(contextMenu.taskId, 'below')
           }}
           onDelete={() => {
-            const taskId = contextMenu.taskId
+            const rect = contextMenu.rect
             closeContextMenu()
-            // If the right-clicked task is part of a multi-selection, delete all selected rows.
-            // effectiveSelectedIds covers both row-click and cell-drag selections.
-            // Otherwise delete just the right-clicked task.
-            if (effectiveSelectedIds.has(taskId) && effectiveSelectedIds.size > 1) {
-              const idsToDelete = [...effectiveSelectedIds].filter(id => tasks.some(t => t.id === id && canEditTask(t)))
-              // Optimistically remove all tasks from store immediately
-              setSelectedRowIds(new Set())
-              setSelectedRowId(null)
-              setSelectionAnchor(null)
-              setSelectionHead(null)
-              // Fire API deletes in parallel (removeTask calls inside deleteRowWithReorder are idempotent)
-              void (async () => { for (const id of idsToDelete) await deleteRowWithReorder(id) })()
-            } else {
-              void deleteSingleRow(taskId).then((success) => {
-                if (success) {
-                  setSelectedRowId((prev) => prev === taskId ? null : prev)
-                  setSelectedRowIds((prev) => {
-                    const next = new Set(prev)
-                    next.delete(taskId)
-                    return next
-                  })
-                  setSelectionAnchor(null)
-                  setSelectionHead(null)
-                }
-              })
-            }
+            void handleCellDelete(rect)
           }}
           onDeleteRow={() => {
             const taskId = contextMenu.taskId

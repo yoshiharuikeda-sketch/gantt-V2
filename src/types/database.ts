@@ -1,3 +1,4 @@
+import type { DirectoryContact } from '@/lib/vendor/types'
 export type Json =
   | string
   | number
@@ -31,6 +32,7 @@ export type Profile = {
 export type Project = {
   id: string
   name: string
+  title?: string | null
   description: string | null
   owner_id: string
   status: ProjectStatus
@@ -49,9 +51,18 @@ export type ProjectMember = {
   user_id: string
   role: UserRole
   vendor_phase_ids: string[] | null
+  vendor_company_id?: string | null
   vendor_view_task_ids?: string[] | null
   invited_by: string | null
   joined_at: string
+}
+
+export type ProjectVendorCompany = {
+  id: string
+  project_id: string
+  name: string
+  view_task_ids: string[] | null
+  created_at: string
 }
 
 export type Phase = {
@@ -65,7 +76,7 @@ export type Phase = {
 }
 
 export type Task = {
-  access?: { user_id: string; edit: boolean; create: boolean }
+  access?: { user_id: string; edit: boolean; create: boolean; scope?: boolean }
   id: string
   project_id: string
   phase_id: string | null
@@ -73,6 +84,7 @@ export type Task = {
   name: string
   description: string | null
   assignee_id: string | null
+  assigned_company_id?: string | null
   vendor_id: string | null
   start_date: string | null
   end_date: string | null
@@ -161,6 +173,32 @@ export type UpdateRequest = {
   created_at: string
 }
 
+export type VendorUpdateRequest = {
+  id: string
+  project_id: string
+  name: string
+  message: string | null
+  due_date: string | null
+  requester_id: string
+  created_at: string
+}
+
+export type VendorUpdateRecipient = {
+  id: string
+  request_id: string
+  project_id: string
+  vendor_id: string | null
+  company_id: string | null
+  responded_by: string | null
+  responded_email?: string | null
+  status: 'pending' | 'completed' | 'cancelled'
+  responded_at: string | null
+}
+
+export type VendorUpdateRequestWithRecipients = VendorUpdateRequest & {
+  recipients: VendorUpdateRecipient[]
+}
+
 export type AppNotification = {
   id: string
   user_id: string
@@ -186,6 +224,19 @@ export type TaskHistory = {
 export type Database = {
   public: {
     Tables: {
+      contacts: { Row: { name: string; email: string; department: string }; Insert: never; Update: never; Relationships: [] }
+      app_members: {
+        Row: { user_id: string; kind: 'internal' | 'external'; role: 'admin' | 'member'; status: 'active' | 'suspended'; joined_at: string; suspended_at: string | null; changed_by: string | null }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
+      member_directory: {
+        Row: DirectoryContact
+        Insert: Omit<DirectoryContact, 'id' | 'created_at'>
+        Update: Partial<Pick<DirectoryContact, 'name' | 'email' | 'company_name' | 'kind' | 'active' | 'name_kana' | 'employee_number' | 'employee_category' | 'primary_department'>>
+        Relationships: []
+      }
       profiles: {
         Row: Profile
         Insert: Omit<Profile, 'created_at'>
@@ -201,7 +252,13 @@ export type Database = {
       project_members: {
         Row: ProjectMember
         Insert: Omit<ProjectMember, 'id' | 'joined_at'>
-        Update: Pick<ProjectMember, 'role' | 'vendor_phase_ids' | 'vendor_view_task_ids'>
+        Update: Partial<Pick<ProjectMember, 'role' | 'vendor_phase_ids' | 'vendor_view_task_ids' | 'vendor_company_id'>>
+        Relationships: []
+      }
+      project_vendor_companies: {
+        Row: ProjectVendorCompany
+        Insert: Pick<ProjectVendorCompany, 'project_id' | 'name'>
+        Update: Partial<Pick<ProjectVendorCompany, 'name' | 'view_task_ids'>>
         Relationships: []
       }
       phases: {
@@ -234,6 +291,18 @@ export type Database = {
         Update: Partial<Pick<UpdateRequest, 'status' | 'response_data' | 'responded_at' | 'approved_at' | 'rejection_reason'>>
         Relationships: []
       }
+      vendor_update_requests: {
+        Row: VendorUpdateRequest
+        Insert: Omit<VendorUpdateRequest, 'id' | 'created_at'>
+        Update: Record<string, never>
+        Relationships: []
+      }
+      vendor_update_recipients: {
+        Row: VendorUpdateRecipient
+        Insert: Omit<VendorUpdateRecipient, 'id'>
+        Update: Record<string, never>
+        Relationships: []
+      }
       notifications: {
         Row: AppNotification
         Insert: Omit<AppNotification, 'id' | 'created_at'>
@@ -257,9 +326,32 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      delete_project_vendor_company: { Args: { p_project_id: string; p_company_id: string }; Returns: boolean }
+      is_app_member_active: { Args: { p_user_id?: string }; Returns: boolean }
+      is_internal_app_member: { Args: { p_user_id?: string }; Returns: boolean }
+      is_app_admin: { Args: { p_user_id?: string }; Returns: boolean }
+      app_people: { Args: Record<string, never>; Returns: Json }
+      manage_app_members: { Args: { p_action: string; p_data?: Json }; Returns: Json }
+      accept_app_invitation: { Args: { p_token_hash: string }; Returns: Json }
+      is_directory_staff: { Args: { p_user_id?: string }; Returns: boolean }
+      save_member_directory: { Args: { p_data: Json }; Returns: Json }
+      import_member_directory: { Args: { p_rows: Json; p_duplicates: string }; Returns: Json }
+      vendor_guest_company_ids: { Args: { p_project: string }; Returns: string[] }
+      manage_vendor_links: { Args: { p_project: string; p_action: string; p_data?: Json }; Returns: Json }
+      open_vendor_guest: { Args: { p_link_hash: string; p_email: string; p_session_hash: string }; Returns: Json }
+      vendor_guest_action: { Args: { p_session_hash: string; p_action: string; p_data?: Json }; Returns: Json }
+
+      create_vendor_update_request: {
+        Args: { p_project_id: string; p_name: string; p_company_ids: string[]; p_message?: string; p_due_date?: string }
+        Returns: string
+      }
+      finish_vendor_update_request: {
+        Args: { p_recipient_id: string; p_action: string }
+        Returns: undefined
+      }
       vendor_task_access: {
         Args: { p_project_id: string }
-        Returns: { id: string; edit: boolean; create: boolean }[]
+        Returns: { id: string; edit: boolean; create: boolean; scope?: boolean }[]
       }
       delete_owned_project: {
         Args: { p_project_id: string }

@@ -1,9 +1,12 @@
 import { create } from 'zustand'
-import type { Project, UserRole, UserPermissions, MemberWithProfile } from '@/types'
+import type { Project, ProjectVendorCompany, UserRole, UserPermissions, MemberWithProfile } from '@/types'
 
 interface ProjectStore {
   projects: Project[]
+  projectsLoaded: boolean
   currentProject: Project | null
+  vendorCompanies: ProjectVendorCompany[]
+  setVendorCompanies: (companies: ProjectVendorCompany[]) => void
   members: MemberWithProfile[]
   currentUserRole: UserRole | null
   currentUserId: string | null
@@ -19,13 +22,16 @@ interface ProjectStore {
 
 export const useProjectStore = create<ProjectStore>((set) => ({
   projects: [],
+  projectsLoaded: false,
   currentProject: null,
   members: [],
+  vendorCompanies: [],
+  setVendorCompanies: (vendorCompanies) => set({ vendorCompanies }),
   currentUserRole: null,
   currentUserId: null,
   permissions: null,
 
-  setProjects: (projects) => set({ projects }),
+  setProjects: (projects) => set({ projects, projectsLoaded: true }),
   setCurrentProject: (currentProject) => set({ currentProject }),
   setMembers: (members) => set({ members }),
   setCurrentUserRole: (currentUserRole) => set({ currentUserRole }),

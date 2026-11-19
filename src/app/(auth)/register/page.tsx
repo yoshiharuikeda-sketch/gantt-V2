@@ -1,13 +1,17 @@
 'use client'
 
-import { useState } from 'react'
+import { Suspense, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
-export default function RegisterPage() {
+function RegisterForm() {
+  const searchParams = useSearchParams()
+  const requested = searchParams.get('next') || '/'
+  const next = requested.startsWith('/join/') && !requested.startsWith('//') ? requested : '/'
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -29,7 +33,7 @@ export default function RegisterPage() {
         // メール確認後に callback が走りセッションが確立されるまで profiles は upsert できないため、
         // display_name は auth metadata として持ち、callback 後に profiles へ insert するのが安全。
         // ただしここでは確認メールなしの即時登録も考慮し、signUp 直後に user が返れば insert を試みる。
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
+        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`,
         data: { display_name: displayName },
       },
     })
@@ -59,6 +63,7 @@ export default function RegisterPage() {
       }
     }
 
+    if (data.session) { window.location.href = next; return }
     setSuccess(true)
     setLoading(false)
   }
@@ -71,7 +76,7 @@ export default function RegisterPage() {
         <p className="text-sm text-slate-500 mb-6">
           {email} に確認メールを送りました。メール内のリンクをクリックしてアカウントを有効化してください。
         </p>
-        <Link href="/login" className="text-indigo-600 hover:underline text-sm font-medium">
+        <Link href={`/login?next=${encodeURIComponent(next)}`} className="text-indigo-600 hover:underline text-sm font-medium">
           ログインページへ戻る
         </Link>
       </div>
@@ -136,10 +141,12 @@ export default function RegisterPage() {
 
       <p className="mt-6 text-center text-sm text-slate-500">
         すでにアカウントをお持ちの方は{' '}
-        <Link href="/login" className="text-indigo-600 hover:underline font-medium">
+        <Link href={`/login?next=${encodeURIComponent(next)}`} className="text-indigo-600 hover:underline font-medium">
           ログインはこちら
         </Link>
       </p>
     </div>
   )
 }
+
+export default function RegisterPage() { return <Suspense><RegisterForm /></Suspense> }

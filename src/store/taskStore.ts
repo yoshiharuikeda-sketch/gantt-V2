@@ -11,6 +11,7 @@ interface TaskStore {
   addTask: (task: Task) => void
   removeTask: (id: string) => void
   upsertTask: (task: Task) => void
+  upsertTasks: (tasks: Task[]) => void
   reorderTasks: (orderedIds: string[]) => void
   addPhase: (phase: Phase) => void
   upsertPhase: (phase: Phase) => void
@@ -56,6 +57,12 @@ export const useTaskStore = create<TaskStore>((set) => ({
           : [...state.tasks, task],
       }
     }),
+
+  upsertTasks: (tasks) => set(state => {
+    const merged = new Map(state.tasks.map(task => [task.id, task]))
+    for (const task of tasks) merged.set(task.id, { ...task, access: task.access ?? merged.get(task.id)?.access })
+    return { tasks: [...merged.values()] }
+  }),
 
   reorderTasks: (orderedIds) =>
     set((state) => {

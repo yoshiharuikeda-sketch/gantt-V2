@@ -1,7 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 
-const PUBLIC_PATHS = ['/login', '/register', '/auth/callback', '/auth/reset-password']
+const PUBLIC_PATHS = ['/login', '/register', '/auth/callback', '/auth/reset-password', '/vendor', '/api/guest', '/join', '/membership', '/api/app-members/accept', '/api/app-members/status']
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl

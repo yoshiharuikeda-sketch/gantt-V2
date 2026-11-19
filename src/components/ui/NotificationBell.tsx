@@ -20,15 +20,28 @@ export function NotificationBell() {
     useNotificationStore()
 
   useEffect(() => {
-    fetch('/api/notifications')
-      .then((res) => {
-        if (!res.ok) throw new Error(`${res.status}`)
-        return res.json()
-      })
-      .then((json: { data?: AppNotification[]; error?: string }) => {
-        if (Array.isArray(json.data)) setNotifications(json.data)
-      })
-      .catch(() => {})
+    const controller = new AbortController()
+    const refresh = () => {
+      void fetch('/api/notifications', { signal: controller.signal })
+        .then(res => {
+          if (!res.ok) throw new Error(`${res.status}`)
+          return res.json()
+        })
+        .then((json: { data?: AppNotification[] }) => {
+          if (!controller.signal.aborted && Array.isArray(json.data)) setNotifications(json.data)
+        })
+        .catch(() => {})
+    }
+    refresh()
+    const timer = window.setInterval(refresh, 30000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('vendor-update-change', refresh)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('vendor-update-change', refresh)
+    }
   }, [setNotifications])
 
   const unreadCount = notifications.filter((n) => !n.is_read).length

@@ -1,124 +1,77 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { LogOut, ChevronLeft, ChevronRight } from 'lucide-react'
+import { usePathname } from 'next/navigation'
+import { Users, LogOut, PanelLeftClose, PanelLeftOpen, LayoutGrid, ChartNoAxesGantt } from 'lucide-react'
 import { useSignOut } from '@/hooks/useSignOut'
 import { useProjectStore } from '@/store/projectStore'
 import { cn } from '@/lib/utils'
 import type { Project } from '@/types/database'
 
 const STORAGE_KEY = 'sidebar-open'
+function subscribeToSidebar(callback: () => void) {
+  window.addEventListener('storage', callback)
+  return () => window.removeEventListener('storage', callback)
+}
+function readSidebar() {
+  try { return localStorage.getItem(STORAGE_KEY) === 'true' }
+  catch { return false }
+}
 
-export function Sidebar() {
-  const router = useRouter()
+
+export function Sidebar({ initialProjects, canAccessDirectory, isAppAdmin }: { initialProjects: Project[]; canAccessDirectory: boolean; isAppAdmin: boolean }) {
+  const pathname = usePathname()
   const handleSignOut = useSignOut()
-  const projects = useProjectStore((s) => s.projects)
-  const currentProject = useProjectStore((s) => s.currentProject)
-  const setCurrentProject = useProjectStore((s) => s.setCurrentProject)
-
-  // Start closed; hydrate from localStorage on mount to avoid SSR mismatch
-  const [isOpen, setIsOpen] = useState(false)
-
-  useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY)
-    // Default is closed, so only open if explicitly stored as 'true'
-    if (stored === 'true') {
-      setIsOpen(true)
-    }
-  }, [])
+  const projects = useProjectStore(s => s.projectsLoaded ? s.projects : initialProjects)
+  const currentProject = useProjectStore(s => s.currentProject)
+  const storedOpen = useSyncExternalStore(subscribeToSidebar, readSidebar, () => false)
+  const [localOpen, setLocalOpen] = useState<boolean | null>(null)
+  const isOpen = localOpen ?? storedOpen
 
   function toggle() {
-    setIsOpen((prev) => {
-      const next = !prev
-      localStorage.setItem(STORAGE_KEY, String(next))
-      return next
-    })
+    const next = !isOpen
+    setLocalOpen(next)
+    try { localStorage.setItem(STORAGE_KEY, String(next)) }
+    catch { /* Keep the current navigation state for this session. */ }
   }
-
   function handleProjectClick(project: Project) {
-    setCurrentProject(project)
-    router.push(`/projects/${project.id}`)
+    window.location.assign(`/projects/${project.id}`)
   }
-
-  return (
-    <>
-      {/* Toggle button — always visible at the left edge */}
-      <button
-        onClick={toggle}
-        aria-label={isOpen ? 'サイドバーを閉じる' : 'サイドバーを開く'}
-        className={cn(
-          'fixed top-4 z-50 flex items-center justify-center w-6 h-8 rounded-r-md bg-slate-700 text-white shadow-md transition-[left] duration-300 hover:bg-slate-600',
-          isOpen ? 'left-60' : 'left-0'
-        )}
-      >
-        {isOpen ? (
-          <ChevronLeft className="size-4" />
-        ) : (
-          <ChevronRight className="size-4" />
-        )}
-      </button>
-
-      {/* Sidebar panel */}
-      <aside
-        className={cn(
-          'flex flex-col shrink-0 h-screen bg-slate-900 overflow-hidden transition-[width] duration-300',
-          isOpen ? 'w-60' : 'w-0'
-        )}
-      >
-        {/* ロゴ */}
-        <div className="px-5 py-5 border-b border-white/10 shrink-0">
-          <Link href="/" className="text-white font-bold text-lg tracking-tight whitespace-nowrap">
-            GanttV2
-          </Link>
-        </div>
-
-        {/* プロジェクト一覧 */}
-        <nav className="flex-1 overflow-y-auto py-4 min-w-60">
-          <p className="px-5 mb-2 text-xs font-semibold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-            プロジェクト
-          </p>
-          {projects.length === 0 ? (
-            <p className="px-5 text-sm text-slate-500 whitespace-nowrap">プロジェクトなし</p>
-          ) : (
-            <ul>
-              {projects.map((project) => (
-                <li key={project.id}>
-                  <button
-                    onClick={() => handleProjectClick(project)}
-                    className={cn(
-                      'w-full flex items-center gap-3 px-5 py-2.5 text-sm text-left transition-colors',
-                      currentProject?.id === project.id
-                        ? 'bg-indigo-600 text-white'
-                        : 'text-slate-300 hover:bg-white/5 hover:text-white'
-                    )}
-                  >
-                    {/* Project color dot as icon */}
-                    <span
-                      className="size-3 rounded-full shrink-0"
-                      style={{ backgroundColor: project.color }}
-                    />
-                    <span className="truncate">{project.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-        </nav>
-
-        {/* ログアウトボタン */}
-        <div className="px-4 py-4 border-t border-white/10 shrink-0 min-w-60">
-          <button
-            onClick={handleSignOut}
-            className="w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm text-slate-400 hover:bg-white/5 hover:text-white transition-colors"
-          >
-            <LogOut className="size-4 shrink-0" />
-            <span className="whitespace-nowrap">ログアウト</span>
-          </button>
-        </div>
-      </aside>
-    </>
-  )
+  const projectPath = pathname.startsWith('/projects/')
+  return <aside className={cn('workspace-surface workspace-border flex h-full shrink-0 flex-col border-r transition-[width] duration-200', isOpen ? 'w-60' : 'w-14 sm:w-16')}>
+    <div className="flex h-[58px] shrink-0 items-center border-b border-inherit">
+      <div className="flex w-14 shrink-0 items-center justify-center sm:w-16">
+        <button type="button" onClick={toggle} aria-label={isOpen ? 'サイドバーを閉じる' : 'サイドバーを開く'} aria-expanded={isOpen}
+          className="workspace-muted rounded-lg p-2 hover:bg-accent focus-visible:outline-2 focus-visible:outline-indigo-500">
+          {isOpen ? <PanelLeftClose className="size-5" /> : <PanelLeftOpen className="size-5" />}
+        </button>
+      </div>
+      {isOpen && <span className="whitespace-nowrap text-sm font-semibold">ワークスペース</span>}
+    </div>
+    <nav aria-label="メインナビゲーション" className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pt-4">
+      <Link href="/" aria-current={pathname === '/' ? 'page' : undefined} className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', pathname === '/' ? 'workspace-selected' : 'workspace-muted')}>
+        <LayoutGrid className="size-4 shrink-0" /><span>{isOpen ? 'プロジェクト一覧' : '一覧'}</span>
+      </Link>
+      {canAccessDirectory && <Link href="/directory" aria-current={pathname === '/directory' ? 'page' : undefined} className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', pathname === '/directory' ? 'workspace-selected' : 'workspace-muted')}>
+        <Users className="size-4 shrink-0" /><span>{isOpen ? 'メンバー管理' : 'メンバー'}</span>
+      </Link>}
+      {isAppAdmin && <Link href="/app-members" className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', pathname === '/app-members' ? 'workspace-selected' : 'workspace-muted')}>
+        <Users className="size-4 shrink-0" /><span>{isOpen ? 'アプリ参加者' : '参加者'}</span>
+      </Link>}
+      {currentProject && <button type="button" onClick={() => handleProjectClick(currentProject)} aria-current={projectPath ? 'page' : undefined}
+        className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', projectPath ? 'workspace-selected' : 'workspace-muted')}>
+        <ChartNoAxesGantt className="size-4 shrink-0" /><span className="truncate">{isOpen ? currentProject.name : '工程表'}</span>
+      </button>}
+      {isOpen && <>
+        <p className="workspace-muted mb-1 mt-5 px-2 text-xs font-medium">プロジェクト</p>
+        {projects.map(project => <button type="button" key={project.id} onClick={() => handleProjectClick(project)}
+          className="flex items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent">
+          <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: project.color }} /><span className="truncate">{project.name}</span>
+        </button>)}
+        {!projects.length && <p className="workspace-muted px-2 text-xs">プロジェクトはありません</p>}
+      </>}
+    </nav>
+    {isOpen && <div className="workspace-border border-t p-3"><button type="button" onClick={handleSignOut} className="workspace-muted flex w-full items-center gap-3 rounded-lg px-2 py-2 text-sm hover:bg-accent"><LogOut className="size-4" />ログアウト</button></div>}
+  </aside>
 }

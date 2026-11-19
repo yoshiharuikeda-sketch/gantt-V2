@@ -23,11 +23,50 @@
 |---|---|---|
 | 階層・WBS | `taskHierarchy.test.ts` | `taskHierarchy.sql` |
 | 折りたたみ | `collapsedTasks.test.ts` | — |
-| 担当・追加閲覧 | `taskResponsibility.test.ts` | `phaseAssignees.sql`（016後）、`vendorViewScope.sql`（021後） |
+| 期間の折りたたみ | `timelineAxis.test.ts`＋`barAppearance.test.ts`・`ganttPeriodViewport.test.ts`。画面でドラッグ／Shift列選択、右クリック、日週月の切替、期間結合、個別／全件再表示、再読込を確認。日付を変更する実ドラッグの検証は別途区別する | — |
+| ガント区切り行 | `ganttSeparators.test.ts`＋`collapsedTasks.test.ts`・`taskHierarchy.test.ts`。画面で上下挿入・左右整列・線表示切替・復元・折りたたみ・削除を確認 | — |
+| 工程切替・期間表示 | `ganttPeriodViewport.test.ts`。左パネルから往復して一覧・タスクを再取得、月間36日（3日前開始）／週間10日（1日前開始）・幅変更追従・全体表示の復帰を画面確認 | — |
+| バー文字・今日列 | `barAppearance.test.ts`。長期間バーを拡大・横スクロールして文字の追従、折りたたみ表示、今日列の罫線が行背景・区切り行で途切れないことを目視確認 | — |
+| 担当・追加閲覧 | `taskResponsibility.test.ts` | `projectVendorCompanies.sql`（024後）。`phaseAssignees.sql`・`vendorViewScope.sql`は個人単位の旧仕様（023まで）の検証 |
 | 招待・メンバー | `memberInvite.test.ts` | `memberInvites.sql`（017後）、`memberMutations.sql` |
+| ベンダー会社・所属 | `projectVendorCompanies.test.ts`・`companyClipboard.test.ts`＋対象Lint・型検査。会社セルの範囲コピー・貼り付け・クリア、Enter/Tab保存、Escape取消、ポップアップを確認。削除は`vendorCompanyDeletion.sql`で参照・追加閲覧ありの拒否、未使用の削除、ブラウザ直接削除不可を確認。会社の追加・改称、所属の変更／解除、owner制限、担当・閲覧の会社共有を確認 | — |
+| ベンダー更新依頼 | `vendorUpdateRequest.test.ts`・`taskResponsibility.test.ts` | `vendorGuestAccess.sql`（026後）。`projectVendorCompanies.sql`は024、`vendorUpdateRequests.sql`は023までの旧ロック仕様の検証 |
 | 報告比較 | `reportComparison.test.ts` | — |
 | 個人用一覧整理 | `dashboardOrganization.test.ts` | — |
+| PDF出力 | `pdfExport.test.ts`。画面で設定保存・再読込・ロゴ・ダウンロード、生成PDFを画像化して日本語・改ページを確認 | — |
 | プロジェクト削除 | — | `deleteProject.sql`（019後） |
 
 SQLは自動接続コマンド未整備。各ファイルのfixture／権限条件を読み、検証用DBを優先する。BEGIN〜ROLLBACK全体を実行し、失敗時も同一セッションでROLLBACKを確認する。本番への移行一括適用を検証の代わりにしない。
 報告には実行コマンド・成功／失敗・未実行と理由を残す。単体成功を画面・実DBの確認済みと扱わない。
+
+会社単位への切替では、[移行手順](vendor-companies-migration.md)も確認する。`projectVendorCompanies.sql`は同一会社2名、追加閲覧と編集の分離、他社／他プロジェクト／非参加者の拒否、所属変更、完了・取消・再依頼、通知、操作記録、プロジェクト削除をBEGIN〜ROLLBACKで検証する。PGliteなどの単一接続検証は、実SupabaseのRealtime・複数接続での競合検証とは区別する。
+
+## メンバー台帳・専用リンク（026）
+
+`directoryCsv.test.ts`、対象Lint・型検査、および`vendorGuestAccess.sql`を実行する。既存の023/024向けSQLは「完了でロック」の旧仕様を含むため、026の受け入れ判定には使用しない。026では依頼完了後も担当配下の編集が可能であることを検証する。実SupabaseではゲストCookie、PostgREST、複数接続の競合、招待メールを追加確認する。設定と適用前提は[vendor-guest-sharing](vendor-guest-sharing.md)を参照。
+
+## 社内共通台帳（027）
+
+`tests/runVendorGuestSql.mjs`は027までの移行と`vendorGuestAccess.sql`・`sharedDirectory.sql`を使い捨てPGliteで検証する。Auth fixtureには確認済みメール列を含める。`sharedDirectory.sql`はプロジェクト未参加の社員による共有閲覧・他社員の登録した連絡先の編集、CSVの共通重複・登録者と無効状態の保持、他社員の連絡先からのゲスト共有、社外／未確認メール／自己登録からの昇格拒否、権限取消をBEGIN〜ROLLBACKで確認する。実Supabaseでも同じSQLを実行し、テスト用Authユーザー・プロジェクトの残存0件を確認済み。最後の社員の保護は他の社員がいない使い捨てDBで検証する。
+
+## アプリ参加登録（028）
+
+[実装・移行手順](app-membership-implementation.md) を参照。`tests/runVendorGuestSql.mjs` は027で旧台帳・ゲストの回帰検証を実施してから、明示したfixture管理者で028を適用し、`appMembership.sql` と028後のゲスト回帰を実行する。PGliteは外部配置の `PGLITE_MODULE` を指定可能。SQLのトランザクションはROLLBACKし、使い捨てDB自体も終了する。実SupabaseのRealtime・複数接続・既存セッション・メール・画面検証は別に行う。
+
+## 社員情報のCSV取り込み（029）
+
+`directoryCsv.test.ts` は氏名・メールと追加4項目の対応、職番の先頭ゼロ、未指定項目の省略、長さ・型の拒否を検証する。`directoryEmployeeFields.sql` は保存・再取得、重複スキップ、列未指定時の既存値維持、明示的な空欄更新、不正行を含む一括処理のロールバックを検証する。
+
+2026-11-19：対象Lint・型検査・CSV単体6件、PGliteで001〜029と027→029（028を適用しない経路）の両方が成功。`DIRECTORY_ONLY=1` をSQLランナーに指定すると後者を検証できる。画面で一覧・登録ポップアップの4項目と未反映時の入力保護を確認。当初029は未適用として準備し、その後のユーザー承認で反映済み（下記）。029は027の共通台帳だけを前提にし、028のアプリ権限切替は実施しない。
+
+2026-11-19 承認後：共有DB `clhhzwfofydvkdgvaanw` に029をトランザクションで適用し、移行台帳1件・追加列4件を確認。適用前後で連絡先・案件・タスク・ゲストリンクの件数および `is_directory_staff` の関数定義ハッシュが一致。RESTでも追加4列を確認し、028の関数が未適用のままであることを確認。実DBで `directoryEmployeeFields.sql`（既存の社内ユーザーIDへ置換）をBEGIN〜ROLLBACKで実行し、成功・テスト連絡先残存0件を確認した。029のソースSHA256は `7a257cb47a0781e8ad91ecb49a9a6624047d001533c8fa217d600134c1655083`。
+
+取り込み対象を社内／社外で分離。社内は `氏名,メール,名前（カナ）,職番,社員区分,所属１（主務）`、社外は `氏名,メール,会社名,部署` を見出し例として案内する。社内／社外の区分は選択した対象を一括設定し、CSVの区分列は使わない。外部CSVに社員項目が含まれていても取り込み対象外とし、所属／部署は共通の `primary_department` に保存する。`directoryCsv.test.ts` 8件・対象Lint・型検査成功。画面で対象切替・見出し例・追加項目の編集可能状態を確認。ユーザーの実CSVファイルは未取得のため取り込んでいない。
+
+## 台帳の個人用列表示設定
+
+`directoryColumns.test.ts` 4件で未設定・不正値・重複・全列非表示の防止を確認。対象Lint・型検査、隔離コピーで本番build成功（2026-11-19）。画面で列の非表示、自動保存、再読込後の維持を確認し、テスト後に全列表示へ戻した。
+
+設定はAuthの本人 `user_metadata.directory_hidden_columns` に保存する。`/api/directory/preferences` は台帳利用権限と同一Originを確認し、本人セッションの `auth.updateUser` だけを使う。対象ユーザーIDを受け付けず、他のユーザーや台帳データは更新しない。DB移行は不要。全Authユーザーのメタデータを比較する読み取りは自動承認が過剰アクセスとして拒否したため未実施。本人の画面での実保存と、本人限定APIのコード確認を根拠とする。
+
+2026-11-19 CSV取り込みの無効理由：ユーザーのプレビュー448件中10件にメール不備またはCSV内重複があり、全件取り込みを停止していた。該当行番号・不備だけの絞り込み・明示的な不備行除外を追加。除外は初期オフで、不備修正または明示選択なしでは保存しない。重複は先行した正常行を残す。不備の行でも元のセル値を表示する。対象Lint・型検査・CSV単体9件成功。取込操作は未実行、DB変更なし。開発画面更新でファイル選択がリセットされたため、再選択が必要。

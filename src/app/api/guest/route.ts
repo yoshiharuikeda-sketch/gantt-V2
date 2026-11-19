@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import { guestCookie, guestFailure, hashSecret, sameOrigin, secret } from '@/lib/vendor/server'
+import type { Json } from '@/types/database'
+
+export async function GET(req: NextRequest) {
+  const session = req.cookies.get(guestCookie)?.value
+  if (!session) return NextResponse.json({ error: 'リンクからメールアドレスを入力してください。' }, { status: 401 })
+  const { data, error } = await createAdminClient().rpc('vendor_guest_action', { p_session_hash: hashSecret(session), p_action: 'read', p_data: { link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
+  return error ? guestFailure(error) : NextResponse.json({ data }, { headers: { 'Cache-Control': 'no-store' } })
+}
+export async function POST(req: NextRequest) {
+  if (!sameOrigin(req)) return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  try {
+    const body = await req.json()
+    if (body.action === 'open') {
+      if (typeof body.token !== 'string' || !/^[a-f0-9]{64}$/.test(body.token) || typeof body.email !== 'string' || body.email.length > 254) return NextResponse.json({ error: 'リンクとメールアドレスを確認してください。' }, { status: 400 })
+      const session = secret()
+      const { data, error } = await createAdminClient().rpc('open_vendor_guest', { p_link_hash: hashSecret(body.token), p_email: body.email, p_session_hash: hashSecret(session) })
+      if (error) return guestFailure(error)
+      const expiry = data as { expires_at: string }
+      const response = NextResponse.json({ data: {} }, { headers: { 'Cache-Control': 'no-store' } })
+      response.cookies.set(guestCookie, session, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'strict', path: '/api/guest', expires: new Date(expiry.expires_at) })
+      return response
+    }
+    if (body.action === 'logout') {
+      const session = req.cookies.get(guestCookie)?.value
+      if (session) await createAdminClient().rpc('vendor_guest_action', { p_session_hash: hashSecret(session), p_action: 'logout', p_data: { link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
+      const response = NextResponse.json({ data: {} })
+      response.cookies.set(guestCookie, '', { path: '/api/guest', maxAge: 0 })
+      return response
+    }
+    const session = req.cookies.get(guestCookie)?.value
+    if (!session) return NextResponse.json({ error: 'リンクから入り直してください。' }, { status: 401 })
+    if (!['create', 'update', 'move', 'delete', 'complete', 'restore'].includes(body.action)) return NextResponse.json({ error: '操作が不正です。' }, { status: 400 })
+    const { data, error } = await createAdminClient().rpc('vendor_guest_action', { p_session_hash: hashSecret(session), p_action: body.action, p_data: { ...(body.data as Record<string, Json>), link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
+    return error ? guestFailure(error) : NextResponse.json({ data }, { headers: { 'Cache-Control': 'no-store' } })
+  } catch { return NextResponse.json({ error: '入力内容を確認してください。' }, { status: 400 }) }
+}

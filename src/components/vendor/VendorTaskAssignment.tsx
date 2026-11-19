@@ -16,25 +16,25 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import type { Task, MemberWithProfile } from '@/types'
+import type { Task, ProjectVendorCompany } from '@/types'
+import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 
 interface VendorTaskAssignmentProps {
   tasks: Task[]
-  vendorMembers: MemberWithProfile[]
-  onAssign: (taskId: string, vendorId: string | null) => Promise<void>
+  companies: ProjectVendorCompany[]
+  onAssign: (taskId: string, companyId: string | null) => Promise<void>
 }
 
 export function VendorTaskAssignment({
   tasks,
-  vendorMembers,
+  companies,
   onAssign,
 }: VendorTaskAssignmentProps) {
   const [loadingTaskIds, setLoadingTaskIds] = useState<Set<string>>(new Set())
   const [errorTaskIds, setErrorTaskIds] = useState<Map<string, string>>(new Map())
 
   async function handleAssign(taskId: string, value: string | null) {
-    const vendorId = value === '__none__' || value === null ? null : value
+    const companyId = value === '__none__' || value === null ? null : value
     setLoadingTaskIds((prev) => new Set(prev).add(taskId))
     setErrorTaskIds((prev) => {
       const next = new Map(prev)
@@ -42,7 +42,7 @@ export function VendorTaskAssignment({
       return next
     })
     try {
-      await onAssign(taskId, vendorId)
+      await onAssign(taskId, companyId)
     } catch (err) {
       console.error('Failed to assign vendor to task:', err)
       const message = err instanceof Error ? err.message : '割当に失敗しました'
@@ -57,35 +57,34 @@ export function VendorTaskAssignment({
   }
 
   return (
-    <ScrollArea className="max-h-80">
-      <Table>
-        <TableHeader>
+    <div className="overflow-hidden rounded-lg border bg-background">
+      <Table className="min-w-[480px] table-fixed">
+        <TableHeader className="bg-muted/60">
           <TableRow>
-            <TableHead>タスク名</TableHead>
-            <TableHead>担当者</TableHead>
+            <TableHead className="px-3">タスク名</TableHead>
+            <TableHead className="w-64 border-l px-3 sm:w-80">担当会社</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {tasks.map((task) => (
+          {orderHierarchy(tasks).map((task) => (
             <TableRow key={task.id}>
-              <TableCell className="font-medium">{task.name}</TableCell>
-              <TableCell>
+              <TableCell className="whitespace-normal break-words px-3 py-1.5 font-medium">
+                <div style={{ paddingLeft: task.depth * 16 }}>{task.name}</div>
+              </TableCell>
+              <TableCell className="border-l px-3 py-1.5">
                 <div className="space-y-1">
                   <Select
-                    value={task.assignee_id ?? '__none__'}
+                    value={task.assigned_company_id ?? (task.assignee_id ? '__legacy__' : '__none__')}
                     onValueChange={(value) => handleAssign(task.id, value as string | null)}
                     disabled={loadingTaskIds.has(task.id)}
                   >
-                    <SelectTrigger size="sm" className="w-48">
-                      <SelectValue>{vendorMembers.find(m => m.user_id === task.assignee_id)?.profiles?.display_name ?? (task.assignee_id ? '担当者' : '未割当')}</SelectValue>
+                    <SelectTrigger size="sm" className="w-full bg-background" aria-label={`${task.name}の担当会社`}>
+                      <SelectValue>{companies.find(c => c.id === task.assigned_company_id)?.name ?? (task.assignee_id ? '個人担当（会社に変更可能）' : '未割当')}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__none__">未割当</SelectItem>
-                      {vendorMembers.map((member) => (
-                        <SelectItem key={member.user_id} value={member.user_id}>
-                          {member.profiles?.display_name ?? member.profiles?.email ?? member.user_id}
-                        </SelectItem>
-                      ))}
+                      {task.assignee_id && <SelectItem value="__legacy__" disabled>個人担当（会社に変更可能）</SelectItem>}
+                      {companies.map(company => <SelectItem key={company.id} value={company.id}>{company.name}</SelectItem>)}
                     </SelectContent>
                   </Select>
                   {errorTaskIds.get(task.id) && (
@@ -104,6 +103,6 @@ export function VendorTaskAssignment({
           )}
         </TableBody>
       </Table>
-    </ScrollArea>
+    </div>
   )
 }

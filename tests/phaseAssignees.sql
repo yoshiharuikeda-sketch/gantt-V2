@@ -1,4 +1,4 @@
--- Run after migration 016. All fixtures and writes are rolled back.
+-- Run after migration 023. All fixtures and writes are rolled back.
 begin;
 create temp table phase_test_ids as select
   gen_random_uuid() as project, gen_random_uuid() as root,
@@ -14,6 +14,10 @@ select root,project,'Phase',vendor from phase_test_ids;
 insert into public.tasks(id,project_id,name,parent_task_id)
 select child,project,'Child',root from phase_test_ids;
 insert into public.tasks(id,project_id,name) select outside,project,'Outside' from phase_test_ids;
+select set_config('request.jwt.claim.sub',owner::text,true) from phase_test_ids;
+set local role authenticated;
+select public.create_vendor_update_request(project,'担当範囲の検証',array[vendor]) from phase_test_ids;
+reset role;
 select set_config('request.jwt.claim.sub',vendor::text,true) from phase_test_ids;
 set local role authenticated;
 do $$ declare f record; n integer; caught boolean; new_child uuid;

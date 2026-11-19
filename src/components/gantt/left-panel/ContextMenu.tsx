@@ -3,7 +3,8 @@ import React, { useState, useRef, useEffect } from 'react'
 // ─── ContextMenu ──────────────────────────────────────────────────────────────
 
 interface ContextMenuProps {
-  onAddChild?: () => void
+  onInsertSeparatorAbove?: () => void
+  onInsertSeparatorBelow?: () => void
   x: number
   y: number
   canEdit: boolean
@@ -21,7 +22,8 @@ interface ContextMenuProps {
 }
 
 export function ContextMenu({
-  onAddChild,
+  onInsertSeparatorAbove,
+  onInsertSeparatorBelow,
   x,
   y,
   canEdit,
@@ -59,7 +61,8 @@ export function ContextMenu({
   }
 
   const menuItems: MenuItem[] = []
-  if (onAddChild) menuItems.push({ label: 'サブタスクを追加', onClick: onAddChild, disabled: false, dividerAfter: true })
+  if (onInsertSeparatorAbove) menuItems.push({ label: '区切り行を上に挿入', onClick: onInsertSeparatorAbove, disabled: false })
+  if (onInsertSeparatorBelow) menuItems.push({ label: '区切り行を下に挿入', onClick: onInsertSeparatorBelow, disabled: false, dividerAfter: true })
 
   if (hasRowClipboard) {
     // When row clipboard is active, show paste-insert options at the top
@@ -76,7 +79,7 @@ export function ContextMenu({
     { label: 'コピー', shortcut: 'Ctrl+C', onClick: onCopy, disabled: !canEdit },
     { label: '切り取り', shortcut: 'Ctrl+X', onClick: onCut, disabled: !canEdit },
     { label: '貼り付け', shortcut: 'Ctrl+V', onClick: onPaste, disabled: false },
-    { label: '削除', shortcut: 'Delete', onClick: onDelete, disabled: !canEdit },
+    { label: '内容をクリア', shortcut: 'Delete', onClick: onDelete, disabled: !canEdit },
     { label: '行を削除', onClick: onDeleteRow ?? onDelete, disabled: !canEdit || !onDeleteRow, dividerBefore: true },
   )
 

@@ -44,12 +44,18 @@ export async function getProjectWithMembers(
       )
     `)
     .eq('id', projectId)
-    .single()
+    .maybeSingle()
 
-  if (error) return null
-  // Supabase JS v2 の型推論は Relationships:[] の場合に外部キー修飾子付き
-  // select の戻り値を正しく解決できないため、検証済みの型へキャストする。
-  return data as unknown as ProjectWithMembers
+  if (error) throw new Error(error.message)
+  if (!data) return null
+
+  // A pending company migration must not hide an existing project.
+  const companies = await supabase.from('project_vendor_companies').select('*').eq('project_id', projectId)
+  const migrationPending = companies.error?.code === 'PGRST205' || companies.error?.code === '42P01'
+  if (companies.error && !migrationPending) throw new Error(companies.error.message)
+  // Supabase cannot infer the profile join with Relationships: [].
+  const project = data as unknown as ProjectWithMembers
+  return { ...project, vendor_companies: companies.data ?? [], vendor_companies_available: !migrationPending }
 }
 
 export async function createProject(

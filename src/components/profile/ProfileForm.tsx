@@ -11,7 +11,6 @@ import type { Profile } from '@/types/database'
 export function ProfileForm({ profile, email }: { profile: Profile; email: string }) {
   const router = useRouter()
   const [name, setName] = useState(profile.display_name)
-  const [company, setCompany] = useState(profile.vendor_company_name ?? '')
   const [contact, setContact] = useState(profile.vendor_contact_info ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -30,11 +29,11 @@ export function ProfileForm({ profile, email }: { profile: Profile; email: strin
     try {
       const res = await fetch('/api/profile', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ display_name: name, vendor_company_name: company, vendor_contact_info: contact }),
+        body: JSON.stringify({ display_name: name, vendor_contact_info: contact }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? '保存できませんでした。')
-      setName(name.trim()); setCompany(company.trim()); setContact(contact.trim())
+      setName(name.trim()); setContact(contact.trim())
       setSaved(true)
       router.refresh()
     } catch (err) {
@@ -54,8 +53,7 @@ export function ProfileForm({ profile, email }: { profile: Profile; email: strin
             <Input id="profile-name" value={name} onChange={e => { setName(e.target.value); setSaved(false) }} required maxLength={100} autoComplete="name" /></div>
           <div className="space-y-2"><Label htmlFor="profile-email">メールアドレス</Label>
             <Input id="profile-email" value={email} readOnly className="bg-muted" /></div>
-          <div className="space-y-2"><Label htmlFor="profile-company">会社名（任意）</Label>
-            <Input id="profile-company" value={company} onChange={e => { setCompany(e.target.value); setSaved(false) }} maxLength={200} autoComplete="organization" /></div>
+          <p className="text-sm text-muted-foreground">所属会社はプロジェクトごとにオーナーが設定します。</p>
           <div className="space-y-2"><Label htmlFor="profile-contact">連絡先（任意）</Label>
             <Input id="profile-contact" value={contact} onChange={e => { setContact(e.target.value); setSaved(false) }} maxLength={500} /></div>
         </fieldset>

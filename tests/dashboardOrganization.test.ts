@@ -55,3 +55,21 @@ test('archive is personal, reversible, and keeps labels and all-project visibili
   assert.equal(matchesProjectView(project, value, 'archived'), false)
   assert.throws(() => apply(value, { type: 'archive', projectId: 'outside', archived: true }))
 })
+
+
+test('batch assignment saves all selected projects and preserves their other labels', () => {
+  const initial = { folders: [], labels: [{ id: 'old', name: '既存' }, { id: 'new', name: '追加' }],
+    assignments: [{ projectId: 'one', folderId: null, labelIds: ['old'] }] }
+  const ids = new Set(['one', 'two'])
+  const operations = [
+    { type: 'assign', projectId: 'one', folderId: null, labelIds: ['old', 'new'] },
+    { type: 'assign', projectId: 'two', folderId: null, labelIds: ['new'] },
+  ]
+  const result = changeOrganization(initial, operations, ids)
+  assert.deepEqual(result.assignments.map(item => item.labelIds), [['old', 'new'], ['new']])
+  assert.deepEqual(initial.assignments[0].labelIds, ['old'])
+  assert.throws(() => changeOrganization(initial, [...operations, { ...operations[0], projectId: 'outside' }], ids))
+  assert.deepEqual(initial.assignments, [{ projectId: 'one', folderId: null, labelIds: ['old'] }])
+  assert.throws(() => changeOrganization(initial, [], ids))
+  assert.throws(() => changeOrganization(initial, [operations], ids))
+})

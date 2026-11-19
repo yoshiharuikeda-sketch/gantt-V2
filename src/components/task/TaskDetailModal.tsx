@@ -47,7 +47,7 @@ type FormState = {
   progress: number
   phase_id: string
   assignee_id: string
-  vendor_id: string
+  assigned_company_id: string
 }
 
 function toFormState(task: Task): FormState {
@@ -60,13 +60,14 @@ function toFormState(task: Task): FormState {
     progress: task.progress,
     phase_id: task.phase_id ?? '',
     assignee_id: task.assignee_id ?? '',
-    vendor_id: task.vendor_id ?? '',
+    assigned_company_id: task.assigned_company_id ?? '',
   }
 }
 
 export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
   const allTasks = useTaskStore(s => s.tasks)
   const currentUserId = useProjectStore(s => s.currentUserId)
+  const companies = useProjectStore(s => s.vendorCompanies)
   const members = useProjectStore((s) => s.members)
   const permissions = useProjectStore((s) => s.permissions)
   const updateTask = useTaskStore((s) => s.updateTask)
@@ -80,14 +81,15 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     setError(null)
   }, [task])
 
+  const isPhase = allTasks.some(child => child.parent_task_id === task.id)
   const admin = permissions?.role === 'owner' || permissions?.role === 'editor'
   const canEdit = !!permissions && canEditAssignedTask(permissions.role, currentUserId, task, allTasks)
 
 
-  function isDisabled(field: 'name' | 'description' | 'status' | 'dates' | 'progress' | 'phase_id' | 'assignee_id' | 'vendor_id'): boolean {
-    if (field === 'dates' && allTasks.some(t => t.parent_task_id === task.id)) return true
+  function isDisabled(field: 'name' | 'description' | 'status' | 'dates' | 'progress' | 'phase_id' | 'assignee_id' | 'assigned_company_id'): boolean {
+    if ((field === 'dates' || field === 'progress') && isPhase) return true
     if (field === 'assignee_id') return !admin
-    if (field === 'vendor_id' || field === 'phase_id') return !admin
+    if (field === 'assigned_company_id' || field === 'phase_id') return !admin
     if (!canEdit) return true
     return false
   }
@@ -96,7 +98,6 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     setForm((prev) => ({ ...prev, [key]: value }))
   }
 
-  const vendorMembers = members.filter((m) => m.role === 'vendor')
 
   async function handleSave() {
     setLoading(true)
@@ -108,9 +109,9 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
       status: form.status,
       start_date: form.start_date || null,
       end_date: form.end_date || null,
-      progress: form.progress,
+      ...(!isPhase ? { progress: form.progress } : {}),
       assignee_id: form.assignee_id || null,
-      vendor_id: form.vendor_id || null,
+      ...(task.assigned_company_id !== undefined ? { assigned_company_id: form.assigned_company_id || null } : {}),
     }
 
     // Optimistic update
@@ -141,7 +142,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
         progress: task.progress,
         phase_id: task.phase_id,
         assignee_id: task.assignee_id,
-        vendor_id: task.vendor_id,
+        assigned_company_id: task.assigned_company_id,
       })
       setError(err instanceof Error ? err.message : 'エラーが発生しました')
     } finally {
@@ -231,52 +232,30 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
               type="number"
               min={0}
               max={100}
-              value={form.progress}
+              value={isPhase ? '' : form.progress}
+              placeholder={isPhase ? '対象外' : undefined}
               onChange={(e) => setField('progress', Math.min(100, Math.max(0, parseInt(e.target.value, 10) || 0)))}
               disabled={isDisabled('progress') || loading}
             />
           </div>
 
           <div className="grid gap-1.5">
-            <Label>担当者</Label>
-            <Select
-              value={form.assignee_id}
-              onValueChange={(v) => setField('assignee_id', v ?? '')}
-              disabled={isDisabled('assignee_id') || loading}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="未設定" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">未設定</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.user_id} value={m.user_id}>
-                    {m.profiles?.display_name ?? m.user_id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="grid gap-1.5">
-            <Label>ベンダー</Label>
-            <Select
-              value={form.vendor_id}
-              onValueChange={(v) => setField('vendor_id', v ?? '')}
-              disabled={isDisabled('vendor_id') || loading}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue placeholder="未設定" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">未設定</SelectItem>
-                {vendorMembers.map((m) => (
-                  <SelectItem key={m.user_id} value={m.user_id}>
-                    {m.profiles?.display_name ?? m.user_id}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label htmlFor="task-assignment">担当</Label>
+            <select id="task-assignment" className="w-full rounded border bg-background p-2 text-sm"
+              value={form.assigned_company_id ? `company:${form.assigned_company_id}` : form.assignee_id ? `person:${form.assignee_id}` : ''}
+              disabled={!admin || loading || task.assigned_company_id === undefined} onChange={event => {
+                const value = event.target.value
+                setForm(prev => ({ ...prev, assignee_id: value.startsWith('person:') ? value.slice(7) : '',
+                  assigned_company_id: value.startsWith('company:') ? value.slice(8) : '' }))
+              }}>
+              <option value="">未設定</option>
+              {companies.map(company => <option key={company.id} value={`company:${company.id}`}>{company.name}（会社）</option>)}
+              {form.assignee_id && !members.some(m => m.user_id === form.assignee_id && m.role !== 'vendor') &&
+                <option value={`person:${form.assignee_id}`} disabled>旧個人担当（会社を再設定）</option>}
+              {members.filter(m => m.role !== 'vendor').map(member => <option key={member.user_id} value={`person:${member.user_id}`}>
+                {member.profiles?.display_name || member.profiles?.email || '参加者'}
+              </option>)}
+            </select>
           </div>
 
           {error && (

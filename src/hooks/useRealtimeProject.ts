@@ -34,8 +34,9 @@ export function useRealtimeProject(projectId: string): void {
     const run = () => { void refresh().catch(() => {}) }
     const interval = window.setInterval(run, 30000)
     window.addEventListener('focus', run)
+    window.addEventListener('vendor-update-change', run)
     run()
-    return () => { cancelled = true; window.clearInterval(interval); window.removeEventListener('focus', run) }
+    return () => { cancelled = true; window.clearInterval(interval); window.removeEventListener('focus', run); window.removeEventListener('vendor-update-change', run) }
   }, [projectId, role, setTasks])
 
   useEffect(() => {

@@ -1,8 +1,11 @@
+import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { reorderTasks } from '@/lib/repositories/taskRepository'
 
 export async function POST(req: NextRequest) {
+  const { failure: appFailure } = await appAccess()
+  if (appFailure) return appFailure
   const supabase = await createClient()
   const { data: { user }, error: authError } = await supabase.auth.getUser()
 
