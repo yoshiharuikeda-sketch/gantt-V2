@@ -1,5 +1,6 @@
 'use client'
 
+import { taskRequest } from '@/lib/taskMutationClient'
 import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
 import { buildEmptyTaskPaste } from '@/lib/utils/taskClipboard'
 import { clearCellsOptimistically, settleCellClear } from '@/lib/utils/optimisticCellClear'
@@ -1084,7 +1085,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
     upsertTask({ ...task, ...payload } as Task)
 
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -1260,10 +1261,11 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
     gridRef.current?.focus()
 
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          id: tempId,
           project_id: currentProject.id,
           phase_id: lastPhaseId,
           name: trimmed,
@@ -1284,7 +1286,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
       const json = await res.json() as { data: Task }
       // Replace the temp task with the real one from the server
       const realId = json.data.id
-      removeTask(tempId)
+      if (realId !== tempId) removeTask(tempId)
       upsertTask(json.data)
       // Migrate any selection that still references the optimistic temp id to the
       // real server id. Otherwise, once the temp row is removed above, the selected
@@ -1673,7 +1675,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
   // ═══════════════════════════════════════════════════════
 
   const savePastedTasks = useCallback(async (rows: Task[]): Promise<Task[]> => {
-    const res = await fetch('/api/tasks', {
+    const res = await taskRequest('/api/tasks', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tasks: rows }),
     })
@@ -1733,7 +1735,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
           save: savePastedTasks,
           rollback: rollbackPastedTasks,
         })
-        const response = await fetch('/api/tasks/reorder', {
+        const response = await taskRequest('/api/tasks/reorder', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ projectId: currentProject.id, items: orderedIds.map((id, display_order) => ({ id, display_order })) }),
         })
@@ -1765,7 +1767,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
       const tasksChangingPhase = taskRows.filter((t) => t.phase_id !== targetPhaseId)
       if (tasksChangingPhase.length > 0) {
         const patchResults = await Promise.all(tasksChangingPhase.map((srcTask) =>
-          fetch('/api/tasks', {
+          taskRequest('/api/tasks', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ id: srcTask.id, version: srcTask.version, phase_id: targetPhaseId }),
@@ -1791,7 +1793,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
 
       // Persist new order
       try {
-        await fetch('/api/tasks/reorder', {
+        await taskRequest('/api/tasks/reorder', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ projectId: currentProject.id, items }),
@@ -1816,7 +1818,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
     const clearedTask = { ...task, name: '', start_date: null, end_date: null, ...(!isPhase ? { progress: 0 } : {}) } as Task
     upsertTask(clearedTask)
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1871,7 +1873,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
       idsToDelete = [taskId]
     }
 
-    await Promise.all(idsToDelete.map((id) => deleteSingleRow(id)))
+    const pending = Promise.all(idsToDelete.map((id) => deleteSingleRow(id)))
 
     if (idsToDelete.includes(currentSelectedRowId ?? '')) {
       setSelectedRowId(null)
@@ -1883,119 +1885,79 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
     })
     setSelectionAnchor(null)
     setSelectionHead(null)
+    await pending
   }, [deleteSingleRow])
 
   const deleteRowWithReorder = useCallback(async (taskId: string) => {
     if (!currentProject) return
 
-    const foundTask = tasks.find((t) => t.id === taskId)
-    if (!foundTask || !canEditTask(foundTask)) return
-
-    const res = await fetch(`/api/tasks?id=${encodeURIComponent(taskId)}`, { method: 'DELETE' })
-    if (!res.ok) {
-      const json = await res.json() as { error?: string }
-      console.error('Failed to delete task:', json.error)
-      window.alert(json.error ?? 'タスクを削除できませんでした。')
-      return
-    }
-
-    if (foundTask) {
-      pushCommand({ type: 'delete_task', task: foundTask })
-    }
-
+    const before = useTaskStore.getState().tasks
+    const foundTask = tasks.find(task => task.id === taskId)
+    if (!foundTask || !before.some(task => task.id === taskId) || !canEditTask(foundTask)) return
     removeTask(taskId)
-
-    const baseIds = orderHierarchy(tasks).map(t => t.id)
-    const remainingIds = baseIds.filter((id) => id !== taskId)
-    const items = remainingIds.map((id, index) => ({ id, display_order: index }))
+    const remainingIds = orderHierarchy(useTaskStore.getState().tasks).map(t => t.id)
+    const removed = before.filter(task => !remainingIds.includes(task.id))
     const admin = permissions?.role === 'owner' || permissions?.role === 'editor'
-
-    if (admin) try {
-      await fetch('/api/tasks/reorder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectId: currentProject.id, items }),
-      })
-    } catch (err) {
-      console.error('Failed to reorder after deleteRowWithReorder:', err)
-    }
-
     if (admin) reorderTasks(remainingIds)
-
     if (taskId === selectedRowIdRef.current) setSelectedRowId(null)
-    setSelectedRowIds((prev) => { const n = new Set(prev); n.delete(taskId); return n })
+    setSelectedRowIds(prev => new Set([...prev].filter(id => !removed.some(task => task.id === id))))
     setSelectionAnchor(null)
     setSelectionHead(null)
-  }, [currentProject, tasks, removeTask, reorderTasks, pushCommand, canEditTask, permissions])
+    try {
+      const res = await taskRequest(`/api/tasks?id=${encodeURIComponent(taskId)}`, { method: 'DELETE' })
+      if (!res.ok) throw new Error('タスクを削除できませんでした。')
+    } catch (error) {
+      upsertTasks(removed)
+      window.alert(error instanceof Error ? error.message : '削除に失敗しました。')
+      return
+    }
+    pushCommand({ type: 'delete_task', task: foundTask })
+    if (admin) try {
+      const res = await taskRequest('/api/tasks/reorder', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId: currentProject.id,
+          items: orderHierarchy(useTaskStore.getState().tasks).map((task, display_order) => ({ id: task.id, display_order })) }),
+      })
+      if (!res.ok) throw new Error('並び順を保存できませんでした。')
+    } catch (error) { window.alert(error instanceof Error ? error.message : '並び順の保存に失敗しました。') }
+  }, [currentProject, tasks, removeTask, upsertTasks, reorderTasks, pushCommand, canEditTask, permissions])
 
   const insertRow = useCallback(async (relativeToTaskId: string, position: 'above' | 'below') => {
     if (!currentProject) return
-
-    const relIdx = tasks.findIndex((t) => t.id === relativeToTaskId)
-    // Temporarily place the new task at the end; display_order will be fixed by reorder below
-    const tempDisplayOrder = tasks.length
-
-    const relativeTask = tasks.find((t) => t.id === relativeToTaskId)
+    const relativeTask = tasks.find(task => task.id === relativeToTaskId)
     if (!relativeTask || !canEditTask(relativeTask)) return
-    const samePhaseId = relativeTask?.phase_id ?? null
-
+    const orderedIds = tasks.map(task => task.id)
+    const index = orderedIds.indexOf(relativeToTaskId) + (position === 'below' ? 1 : 0)
+    let insertedId: string | undefined
     try {
-      const res = await fetch('/api/tasks', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: currentProject.id,
-          phase_id: samePhaseId,
-          parent_task_id: relativeTask.parent_task_id,
-          name: '',
-          status: 'not_started',
-          progress: 0,
-          display_order: tempDisplayOrder,
-          dependencies: [],
-        }),
+      await pasteTasksOptimistically([{
+        project_id: currentProject.id, phase_id: relativeTask.phase_id,
+        parent_task_id: relativeTask.parent_task_id, name: '', display_order: index,
+      }], {
+        apply: rows => {
+          upsertTasks(rows)
+          if (!insertedId) {
+            insertedId = rows[0].id
+            orderedIds.splice(index, 0, insertedId)
+            reorderTasks(orderedIds)
+            setSelectedRowId(insertedId)
+            setSelectedRowIds(new Set([insertedId]))
+            setFocusInsertedTaskId(insertedId)
+          }
+        },
+        save: savePastedTasks,
+        rollback: rollbackPastedTasks,
       })
-
-      if (!res.ok) {
-        const json = await res.json() as { error?: string }
-        console.error('Failed to insert task:', json.error)
-        return
-      }
-
-      const json = await res.json() as { data: Task }
-      const newTask = json.data
-
-      // Build the desired ordered id list by splicing the new task into the correct position
-      const insertAt = position === 'above'
-        ? (relIdx >= 0 ? relIdx : 0)
-        : (relIdx >= 0 ? relIdx + 1 : tasks.length)
-      const orderedIds = tasks.map((t) => t.id)
-      orderedIds.splice(insertAt, 0, newTask.id)
-
-      // Only project editors can reorder the entire project.
-      const admin = permissions?.role === 'owner' || permissions?.role === 'editor'
-      const items = orderedIds.map((id, index) => ({ id, display_order: index }))
-      if (admin) try {
-        await fetch('/api/tasks/reorder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ projectId: currentProject.id, items }),
+      if (permissions?.role === 'owner' || permissions?.role === 'editor') {
+        const res = await taskRequest('/api/tasks/reorder', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projectId: currentProject.id,
+            items: orderedIds.map((id, display_order) => ({ id, display_order })) }),
         })
-      } catch (reorderErr) {
-        console.error('Failed to reorder after insert:', reorderErr)
+        if (!res.ok) throw new Error('並び順を保存できませんでした。')
       }
-
-      // Update local store: first add the new task, then reorder
-      upsertTask(newTask)
-      if (admin) reorderTasks(orderedIds)
-
-      setSelectedRowId(newTask.id)
-      setSelectedRowIds(new Set([newTask.id]))
-      // Signal the name cell to autofocus after render
-      setFocusInsertedTaskId(newTask.id)
-    } catch (err) {
-      console.error('Failed to insert task:', err)
-    }
-  }, [currentProject, tasks, upsertTask, reorderTasks, canEditTask, permissions])
+    } catch (error) { window.alert(error instanceof Error ? error.message : '行を挿入できませんでした。') }
+  }, [currentProject, tasks, upsertTasks, reorderTasks, canEditTask, permissions, savePastedTasks, rollbackPastedTasks])
 
   // Open the name cell for autofocus after an insert
   useEffect(() => {
@@ -2207,42 +2169,10 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
       }
     }
     flushSync(() => upsertTasks(patches.map(({ task, payload }) => ({ ...task, ...payload } as Task))))
-    await Promise.all(patches.map(async ({ task, payload }) => {
-      try {
-        const res = await fetch('/api/tasks', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: task.id, version: task.version, ...payload }),
-        })
-        if (res.ok) {
-          const json = await res.json() as { data: Task }
-          upsertTask(json.data)
-        } else {
-          pasteSucceeded = false
-          upsertTask(task as Task)
-        }
-      } catch {
-        pasteSucceeded = false
-        upsertTask(task as Task)
-      }
-    }))
-
-    // Deferred cut: clear the source cells now that paste has succeeded.
-    // Read cellCutRect from the ref (not the closure) so we always see the
-    // value set by the most-recent handleCellCut, regardless of whether
-    // this useCallback was recreated after that state update.
-    // Also read the latest task versions directly from Zustand (getState) so
-    // we use the version incremented by the paste PATCHes above —
-    // tasksRef.current and the closure are both stale until the next React render.
-    console.log('[paste] about to check liveCutRect:', cellCutRectRef.current)
+    // Clear source and destination together; persistence still saves the destination first.
     const liveCutRect = cellCutRectRef.current
-    if (!pasteSucceeded) {
-      window.alert('貼り付けを保存できませんでした。編集権限や入力内容を確認してください。')
-      return
-    }
+    const cutPatches: { task: TaskWithBaseline; payload: Record<string, string | number | null> }[] = []
     if (liveCutRect) {
-      console.log('[paste] liveCutRect found, rows:', liveCutRect.rowIds, 'cols:', liveCutRect.cols)
-      const cutPatches: { task: TaskWithBaseline; payload: Record<string, string | number | null> }[] = []
       for (const rowId of liveCutRect.rowIds) {
         // tasksRef may be stale; get the latest version from the live store
         const liveVersion = useTaskStore.getState().tasks.find((t) => t.id === rowId)?.version
@@ -2275,14 +2205,44 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
         }
         if (Object.keys(payload).length > 0) cutPatches.push({ task, payload })
       }
+    }
+    for (const { task, payload } of cutPatches) upsertTask({ ...task, ...payload } as Task)
+    await Promise.all(patches.map(async ({ task, payload }) => {
+      try {
+        const res = await taskRequest('/api/tasks', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: task.id, version: task.version, ...payload }),
+        })
+        if (res.ok) {
+          const json = await res.json() as { data: Task }
+          const source = cutPatches.find(patch => patch.task.id === task.id)
+          upsertTask({ ...json.data, ...source?.payload })
+        } else {
+          pasteSucceeded = false
+          upsertTask(task as Task)
+        }
+      } catch {
+        pasteSucceeded = false
+        upsertTask(task as Task)
+      }
+    }))
 
+    if (!pasteSucceeded) {
       for (const { task, payload } of cutPatches) {
-        upsertTask({ ...task, ...payload } as Task)
+        const current = useTaskStore.getState().tasks.find(row => row.id === task.id)
+        if (current) upsertTask({ ...current, ...Object.fromEntries(Object.keys(payload).map(key => [key, task[key as keyof Task]])) })
+      }
+      window.alert('貼り付けを保存できませんでした。編集権限や入力内容を確認してください。')
+      return
+    }
+    if (liveCutRect) {
+      for (const { task, payload } of cutPatches) {
         try {
-          const res = await fetch('/api/tasks', {
+          const res = await taskRequest('/api/tasks', {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ id: task.id, version: task.version, ...payload }),
+            body: JSON.stringify({ id: task.id, version: useTaskStore.getState().tasks.find(row => row.id === task.id)?.version ?? task.version, ...payload }),
           })
           if (res.ok) {
             const json = await res.json() as { data: Task }
@@ -2362,7 +2322,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
     } })), {
       apply: rows => flushSync(() => upsertTasks(rows)),
       save: async ({ task, changes }) => {
-        const res = await fetch('/api/tasks', {
+        const res = await taskRequest('/api/tasks', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: task.id, version: task.version, ...changes }),
@@ -2915,16 +2875,12 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
         if (selectedRowIds.size > 1 && !selectionRange && permissions?.canEdit) {
           e.preventDefault()
           const idsToDelete = [...selectedRowIds]
-          // Optimistically remove all tasks from store immediately
-          idsToDelete.forEach((id) => removeTask(id))
           setSelectedRowIds(new Set())
           setSelectedRowId(null)
           setSelectedCell(null)
           setSelectionAnchor(null)
           setSelectionHead(null)
-          // Fire API deletes in parallel (deleteRowWithReorder will call removeTask again,
-          // but that is idempotent — filtering a non-existent id is a no-op)
-          void (async () => { for (const id of idsToDelete) await deleteRowWithReorder(id) })()
+          void Promise.all(idsToDelete.map(id => deleteRowWithReorder(id)))
           return
         }
         // Delete/Backspace alone: clear the selected cell(s)
@@ -3291,7 +3247,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
               setSelectionAnchor(null)
               setSelectionHead(null)
               // Fire API deletes in parallel (removeTask calls inside deleteRowWithReorder are idempotent)
-              void (async () => { for (const id of idsToDelete) await deleteRowWithReorder(id) })()
+              void Promise.all(idsToDelete.map(id => deleteRowWithReorder(id)))
             } else {
               void deleteRowWithReorder(taskId)
             }

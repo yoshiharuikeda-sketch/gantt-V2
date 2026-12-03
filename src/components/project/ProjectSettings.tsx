@@ -1,5 +1,6 @@
 'use client'
 
+import { taskRequest } from '@/lib/taskMutationClient'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -261,7 +262,7 @@ export function ProjectSettings({
   async function handleVendorAssign(taskId: string, companyId: string | null) {
     const task = tasks.find((t) => t.id === taskId)
     if (!task) return
-    const res = await fetch('/api/tasks', {
+    const res = await taskRequest('/api/tasks', {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: taskId, assigned_company_id: companyId, assignee_id: null, version: task.version }),
     })

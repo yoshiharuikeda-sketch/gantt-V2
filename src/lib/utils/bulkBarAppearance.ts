@@ -27,3 +27,21 @@ export function appearanceSnapshot(preferences: BarPreferences): BarAppearanceSn
 export function restoreAppearance(preferences: BarPreferences, snapshot: BarAppearanceSnapshot): BarPreferences {
   return { ...preferences, ...structuredClone(snapshot) }
 }
+
+export function sharedBarAppearance(preferences: BarPreferences, ids: string[], groupIds: string[] = []) {
+  const groups = new Set(groupIds)
+  const appearances = ids.map(id => ({
+    color: null, style: 'standard' as const, labelColor: null, labelAlign: 'center' as const, hidden: false,
+    ...(groups.has(id) ? preferences.groupDefaults : preferences.defaults), ...preferences.tasks[id],
+  }))
+  const value = appearances[0] ?? { color: null, style: 'standard' as const, labelColor: null, labelAlign: 'center' as const, hidden: false }
+  const mixed = (['color', 'style', 'labelColor', 'labelAlign', 'hidden'] as const)
+    .filter(key => appearances.some(appearance => appearance[key] !== value[key]))
+  return { value, mixed }
+}
+
+export function resetBarAppearance(preferences: BarPreferences, ids: string[]): BarPreferences {
+  const tasks = { ...preferences.tasks }
+  for (const id of ids) delete tasks[id]
+  return { ...preferences, tasks }
+}

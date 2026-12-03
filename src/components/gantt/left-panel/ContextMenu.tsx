@@ -86,7 +86,7 @@ export function ContextMenu({
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-white border border-slate-200 rounded shadow-lg py-1 min-w-[180px]"
+      className="fixed z-50 bg-popover text-popover-foreground border border-border rounded shadow-lg py-1 min-w-[180px]"
       style={{ left: pos.left, top: pos.top }}
       // Prevent the document click handler from firing immediately for this element
       onClick={(e) => e.stopPropagation()}
@@ -94,7 +94,7 @@ export function ContextMenu({
       {menuItems.map((item, i) => (
         <React.Fragment key={i}>
           {item.dividerBefore && (
-            <div className="border-t border-slate-100 my-1" />
+            <div className="border-t border-border my-1" />
           )}
           <button
             disabled={item.disabled}
@@ -102,17 +102,17 @@ export function ContextMenu({
             className={[
               'w-full flex items-center justify-between px-3 py-1.5 text-xs text-left',
               item.disabled
-                ? 'text-slate-300 cursor-not-allowed'
-                : 'text-slate-700 hover:bg-indigo-50 cursor-pointer',
+                ? 'text-muted-foreground opacity-40 cursor-not-allowed'
+                : 'text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer',
             ].join(' ')}
           >
             <span>{item.label}</span>
             {item.shortcut && (
-              <span className="ml-4 text-slate-400">{item.shortcut}</span>
+              <span className="ml-4 text-muted-foreground">{item.shortcut}</span>
             )}
           </button>
           {item.dividerAfter && (
-            <div className="border-t border-slate-100 my-1" />
+            <div className="border-t border-border my-1" />
           )}
         </React.Fragment>
       ))}
@@ -142,22 +142,22 @@ export function EmptyRowContextMenu({ x, y, rowIndex, onAddTask, onPaste }: {
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-white border border-slate-200 rounded shadow-lg py-1 min-w-[180px]"
+      className="fixed z-50 bg-popover text-popover-foreground border border-border rounded shadow-lg py-1 min-w-[180px]"
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
       <button
         onClick={() => onAddTask(rowIndex)}
-        className="w-full flex items-center px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer"
+        className="w-full flex items-center px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
       >
         タスクを追加
       </button>
       <button
         onClick={() => onPaste(rowIndex)}
-        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer"
+        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
       >
         <span>貼り付け</span>
-        <span className="ml-4 text-slate-400">Ctrl+V</span>
+        <span className="ml-4 text-muted-foreground">Ctrl+V</span>
       </button>
     </div>
   )

@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
+import { watchPasswordRecovery } from '@/lib/supabase/passwordRecovery'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -23,14 +24,13 @@ export default function ResetPasswordPage() {
   const [linkError, setLinkError] = useState(false)
 
   useEffect(() => {
-    // PASSWORD_RECOVERY イベントでセッションが確立されたことを検知してからフォームを表示する
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
+    return watchPasswordRecovery(supabase.auth,
+      () => {
+        setLinkError(false)
         setSessionReady(true)
-      }
-    })
-    const timer = setTimeout(() => setLinkError(true), 10000)
-    return () => { clearTimeout(timer); subscription.unsubscribe() }
+      },
+      () => setLinkError(true),
+    )
   }, [supabase])
 
   async function handleSubmit(e: React.FormEvent) {

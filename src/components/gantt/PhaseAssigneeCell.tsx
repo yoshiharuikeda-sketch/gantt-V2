@@ -1,5 +1,6 @@
 'use client'
 
+import { taskRequest } from '@/lib/taskMutationClient'
 import { useState } from 'react'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
@@ -16,15 +17,16 @@ export function PhaseAssigneeCell({ task, emptyLabel = '未設定' }: { task: Ta
 
   async function save(value: string) {
     setBusy(true); setError('')
+    upsertTask({ ...task, assignee_id: value.startsWith('person:') ? value.slice(7) : null, assigned_company_id: value.startsWith('company:') ? value.slice(8) : null })
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: task.id, version: task.version, assignee_id: value.startsWith('person:') ? value.slice(7) : null, assigned_company_id: value.startsWith('company:') ? value.slice(8) : null }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? '担当を保存できませんでした。')
       upsertTask(json.data)
-    } catch (err) { setError(err instanceof Error ? err.message : '保存に失敗しました。') }
+    } catch (err) { upsertTask(task); setError(err instanceof Error ? err.message : '保存に失敗しました。') }
     finally { setBusy(false) }
   }
 

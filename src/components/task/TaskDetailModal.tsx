@@ -1,5 +1,6 @@
 'use client'
 
+import { taskRequest } from '@/lib/taskMutationClient'
 import { useState, useEffect } from 'react'
 import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import {
@@ -118,7 +119,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     updateTask(task.id, updates)
 
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: task.id, version: task.version, ...updates }),

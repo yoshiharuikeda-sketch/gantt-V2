@@ -1,13 +1,3 @@
-:root {
-  color-scheme: light dark;
-  --workspace-surface: light-dark(#ffffff, #171d27);
-  --workspace-canvas: light-dark(#f5f7fb, #10151e);
-  --workspace-ink: light-dark(#202b3c, #e7edf7);
-  --workspace-muted: light-dark(#59677c, #a7b3c6);
-  --workspace-edge: light-dark(#e1e6ef, #303948);
-  --workspace-soft: light-dark(#eef2ff, #272e49);
-  --workspace-brand: light-dark(#4f56c8, #a5a9ff);
-}
 .workspace-shell { background: var(--workspace-canvas); color: var(--workspace-ink); }
 .workspace-surface { background: var(--workspace-surface); }
 .workspace-muted { color: var(--workspace-muted); }
@@ -15,46 +5,29 @@
 .workspace-brand { color: var(--workspace-brand); }
 .workspace-selected { background: var(--workspace-soft); color: var(--workspace-brand); }
 .workspace-panel { background: var(--workspace-surface); border-color: var(--workspace-edge); }
-.workspace-alternate-row { background: color-mix(in srgb, var(--workspace-canvas) 60%, transparent); }
+.workspace-alternate-row { background: var(--workspace-row-alt); }
+.workspace-shell [data-gantt-body] { background: var(--workspace-surface); }
 .workspace-toolbar { background: var(--workspace-surface); border-color: var(--workspace-edge); }
 .workspace-toolbar button { min-height: 30px; }
 .workspace-toolbar button:disabled { opacity: .45; }
 .workspace-shell .text-slate-400, .workspace-shell .text-slate-500 { color: var(--workspace-muted); }
+.workspace-shell .text-slate-600, .workspace-shell .text-slate-700,
+.workspace-shell .text-slate-800, .workspace-shell .text-slate-900 { color: var(--workspace-ink); }
 .workspace-shell .bg-white { background-color: var(--workspace-surface); }
-.workspace-shell .bg-slate-50 { background-color: var(--workspace-canvas); }
-.workspace-shell .border-slate-100, .workspace-shell .border-slate-200 { border-color: var(--workspace-edge); }
-.workspace-shell .text-slate-700, .workspace-shell .text-slate-800, .workspace-shell .text-slate-900 { color: var(--workspace-ink); }
+.workspace-shell .bg-slate-50 { background-color: var(--workspace-row-alt); }
+.workspace-shell .bg-slate-50\/60 { background-color: var(--workspace-row-alt); }
+.workspace-shell .bg-slate-100 { background-color: var(--muted); }
+.workspace-shell .bg-slate-200 { background-color: var(--input); }
+.workspace-shell .bg-indigo-50 { background-color: var(--workspace-group-row); }
+.workspace-shell .bg-indigo-100 { background-color: var(--workspace-selected-row); }
+.workspace-shell .bg-blue-50 { background-color: var(--workspace-today); }
+.workspace-shell .bg-blue-50\/40 { background-color: var(--workspace-today-tint); }
+.workspace-shell .text-indigo-600, .workspace-shell .text-indigo-700 { color: var(--workspace-brand); }
+.workspace-shell .border-slate-100, .workspace-shell .border-slate-200,
+.workspace-shell .border-slate-300 { border-color: var(--workspace-edge); }
+.workspace-shell .border-blue-100 { border-color: var(--workspace-edge); }
+.workspace-shell .hover\:bg-slate-100:hover, .workspace-shell .hover\:bg-slate-50:hover,
+.workspace-shell .hover\:bg-indigo-50:hover, .workspace-shell .hover\:bg-indigo-100:hover,
+.workspace-shell .hover\:bg-blue-50:hover { background-color: var(--workspace-hover); }
 .workspace-project-card:has(> button:hover) { border-color: var(--workspace-brand); }
 .workspace-project-card[data-selected="true"] { border-color: var(--workspace-brand); background: var(--workspace-soft); }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #10151e;
-    --foreground: #e7edf7;
-    --card: #171d27;
-    --card-foreground: #e7edf7;
-    --popover: #1c2431;
-    --popover-foreground: #e7edf7;
-    --primary: #a5a9ff;
-    --primary-foreground: #11152b;
-    --secondary: #272e49;
-    --secondary-foreground: #e7edf7;
-    --muted: #242d3b;
-    --muted-foreground: #a7b3c6;
-    --accent: #272e49;
-    --accent-foreground: #e7edf7;
-    --border: #303948;
-    --input: #3c485c;
-    --ring: #a5a9ff;
-  }
-  .workspace-shell .bg-slate-50\/60 { background-color: #141b26; }
-  .workspace-shell .bg-blue-50\/40 { background-color: rgb(29 43 68 / 40%); }
-  .workspace-shell .bg-slate-100 { background-color: #242d3b; }
-  .workspace-shell .bg-indigo-50, .workspace-shell .bg-indigo-100 { background-color: #272e49; }
-  .workspace-shell .text-indigo-600, .workspace-shell .text-indigo-700 { color: #b4b7ff; }
-  .workspace-shell .hover\:bg-slate-100:hover, .workspace-shell .hover\:bg-slate-50:hover,
-  .workspace-shell .hover\:bg-indigo-50:hover, .workspace-shell .hover\:bg-blue-50:hover { background-color: #252e42; }
-  .workspace-shell .bg-blue-50 { background-color: #1d2b44; }
-  .workspace-shell .border-blue-100 { border-color: #2d3b55; }
-  .workspace-shell .text-slate-600 { color: #bac5d8; }
-  .workspace-shell .bg-slate-200 { background-color: #354154; }
-}

@@ -11,9 +11,8 @@ export type BarStyle = keyof typeof BAR_STYLES
 export type BarAppearance = { color: string | null; style: BarStyle; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
 export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[] }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
-const STATUS_COLORS: Record<string, string> = {
-  not_started: '#94a3b8', in_progress: '#6366f1', completed: '#22c55e', blocked: '#ef4444',
-}
+export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
+
 export function validBarColor(value: unknown): value is string | null {
   return value === null || (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value))
 }
@@ -50,10 +49,10 @@ export function readBarPreferences(value: unknown): BarPreferences {
 }
 export function resolveBarAppearance(preferences: BarPreferences, task: { id: string; status: string }, kind: 'task' | 'phase' | 'milestone' = 'task') {
   const appearance = { ...(kind === 'phase' ? { color: null, style: 'standard' as const, ...preferences.groupDefaults } : preferences.defaults), ...(Object.hasOwn(preferences.tasks, task.id) ? preferences.tasks[task.id] : {}) }
-  return { ...appearance, color: appearance.color ?? (kind === 'phase' ? '#4338ca' : kind === 'milestone' ? '#f59e0b' : STATUS_COLORS[task.status] ?? '#94a3b8') }
+  return { ...appearance, color: appearance.color ?? DEFAULT_BAR_COLORS[kind] }
 }
 export function barLineColor(color: string) {
-  return color.toLowerCase() === '#000000' ? 'light-dark(#000000, #e7edf7)' : color
+  return color
 }
 export function barSurface(color: string, style: BarStyle) {
   if (style === 'line') return {
@@ -85,7 +84,7 @@ export function setGroupVisibility(preferences: BarPreferences, groupIds: readon
 export function validLabelAlignment(value: unknown): value is LabelAlignment {
   return typeof value === 'string' && Object.hasOwn(LABEL_ALIGNMENTS, value)
 }
-export function barLabelLayout(anchorWidth: number, alignment: LabelAlignment = 'left', minimumWidth = 0, originX = Infinity, viewport?: { left: number; right: number; gaps?: { left: number; right: number }[] }) {
+export function barLabelLayout(anchorWidth: number, alignment: LabelAlignment = 'center', minimumWidth = 0, originX = Infinity, viewport?: { left: number; right: number; gaps?: { left: number; right: number }[] }) {
   if (viewport && Number.isFinite(originX)) {
     let start = Math.max(originX, viewport.left), end = Math.min(originX + anchorWidth, viewport.right)
     let chunks = [{ left: start, right: end }]
@@ -108,7 +107,7 @@ export function barLabelColor(appearance: Partial<Pick<BarAppearance, 'labelColo
   return appearance.labelColor ?? 'var(--workspace-ink, var(--foreground))'
 }
 
-export function milestoneLabelLayout(centerX: number, halfDiagonal: number, alignment: LabelAlignment = 'left', maximumWidth = 160) {
+export function milestoneLabelLayout(centerX: number, halfDiagonal: number, alignment: LabelAlignment = 'center', maximumWidth = 160) {
   const gap = 4
   if (alignment === 'left') {
     const right = Math.max(0, centerX - halfDiagonal - gap)

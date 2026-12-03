@@ -78,7 +78,7 @@ export function GanttHeader({ axis, columns, foldedRanges, disabled, onFold, onR
         {groupStart && <span className="pointer-events-none absolute left-1 top-0.5 block truncate text-xs text-slate-400" style={{ width: Math.max(0, groupWidth - 4) }}>{column.sublabel}</span>}
         <button type="button" data-date-column aria-label={`${describe(column)}を選択`} aria-pressed={selected}
           title={describe(column)} disabled={disabled}
-          className={`absolute inset-x-0 bottom-0 top-6 flex items-center justify-center overflow-hidden border-r border-slate-200 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-500 ${selected ? 'bg-indigo-100 text-indigo-700' : column.highlight ? 'bg-blue-50 text-blue-600' : 'text-slate-500 hover:bg-accent'}`}
+          className={`absolute inset-x-0 bottom-0 top-6 flex items-center justify-center overflow-hidden border-r border-slate-200 text-xs font-medium focus-visible:outline-2 focus-visible:outline-indigo-500 ${selected ? 'bg-indigo-100 text-indigo-700' : column.highlight ? 'bg-blue-50 workspace-brand' : 'text-slate-500 hover:bg-accent'}`}
           onPointerDown={event => { if (event.button !== 0) return; event.preventDefault(); select(column, event.shiftKey); dragging.current = true }}
           onPointerEnter={() => { if (dragging.current && anchor.current) setSelection(extend(anchor.current, column)) }}
           onClick={event => { if (event.detail === 0) select(column, event.shiftKey) }}

@@ -32,6 +32,16 @@ test('selected rows preserve source order, original WBS and source dates without
   assert.deepEqual(taskDateRange(tasks), { startDate: '2026-01-01', endDate: '2026-03-31' })
 })
 
+test('preset task names survive storage and legacy or damaged names remain safe', () => {
+  const preset = { id: 'saved', name: '出力設定', settings: config, taskNames: { child: '子工程', point: '完了確認' } }
+  assert.deepEqual(readPdfPresets(JSON.parse(JSON.stringify([preset]))), [preset])
+  const [filtered] = readPdfPresets([{ ...preset, taskNames: { child: 42, point: '完了確認', other: '対象外' } }])
+  assert.deepEqual(filtered.taskNames, { point: '完了確認' })
+  assert.equal(readPdfPresets([{ ...preset, taskNames: null }])[0].taskNames, undefined)
+  assert.equal(readPdfPresets([{ ...preset, taskNames: ['不正'] }])[0].taskNames, undefined)
+  assert.deepEqual(readPdfPresets([{ ...preset, taskNames: { child: 'a'.repeat(1001) } }])[0].taskNames, {})
+})
+
 test('timeline clipping includes both endpoints and retains milestones only inside the selected range', () => {
   assert.deepEqual(clippedTaskRange(tasks[1], config), { offset: 0, days: 10, milestone: false })
   assert.deepEqual(clippedTaskRange(tasks[2], config), { offset: 9, days: 1, milestone: true })

@@ -1,3 +1,5 @@
+import Script from "next/script";
+import { THEME_INIT_SCRIPT } from "@/lib/utils/theme";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -26,9 +28,11 @@ export default function RootLayout({
   return (
     <html
       lang="ja"
+      suppressHydrationWarning
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">
+        <Script id="screen-theme" strategy="beforeInteractive">{THEME_INIT_SCRIPT}</Script>
         <Providers>{children}</Providers>
       </body>
     </html>

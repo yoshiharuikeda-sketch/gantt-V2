@@ -72,6 +72,8 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   const [taskSearch, setTaskSearch] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [missingReviewOpen, setMissingReviewOpen] = useState(false)
+  const [missingReviewError, setMissingReviewError] = useState('')
   const [exporting, setExporting] = useState(false)
   const [logoLoading, setLogoLoading] = useState(false)
   const logoRevision = useRef(0)
@@ -89,6 +91,12 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   const knownIds = new Set(tasks.map(t => t.id))
   const selectedCount = settings.taskIds.filter(id => knownIds.has(id)).length
   const missingCount = settings.taskIds.length - selectedCount
+  const missingIds = settings.taskIds.filter(id => !knownIds.has(id))
+  const selectedPreset = presets.find(preset => preset.id === presetId)
+  function taskNamesFor(taskIds: string[]) {
+    const selected = new Set(taskIds)
+    return Object.fromEntries(tasks.filter(task => selected.has(task.id)).map(task => [task.id, task.name]))
+  }
   const versionName = settings.sourceId === 'current' ? '現在の工程表（未保存）' : snapshot?.name ?? 'バージョンが見つかりません'
   function update(patch: Partial<PdfExportSettings>) { setSettings(previous => ({ ...previous, ...patch })); setError(''); setNotice('') }
   function changeSource(sourceId: string) {
@@ -102,7 +110,8 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       if (!presetName.trim() || presetName.trim().length > 60) throw new Error('設定名を1〜60文字で入力してください。')
       const parsed = parsePdfSettings({ ...settings, collapsedPhaseIds: [...collapsedPhaseIds] })
       const existing = presets.find(p => p.name === presetName.trim())
-      const preset = { id: existing?.id ?? crypto.randomUUID(), name: presetName.trim(), settings: parsed }
+      if (!validSource || missingCount) throw new Error('出力元・タスクの選択を確認してください。')
+      const preset = { id: existing?.id ?? crypto.randomUUID(), name: presetName.trim(), settings: parsed, taskNames: taskNamesFor(parsed.taskIds) }
       const next = [...presets.filter(p => p.id !== preset.id), preset]
       savePdfPresets(storageKey, next); setPresets(next); setPresetId(preset.id); setNotice(existing ? '設定を上書き保存しました。' : '設定を保存しました。')
     } catch (e) { setError(e instanceof Error ? e.message : '設定を保存できませんでした。') }
@@ -110,7 +119,33 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   function applyPreset(id: string) {
     setPresetId(id)
     const preset = presets.find(p => p.id === id)
-    if (preset) { logoRevision.current++; setLogoLoading(false); setSettings(preset.settings); setPreviewAutoUpdate(value => value + 1); setPresetName(preset.name); setError(''); setNotice('設定を読み込みました。') }
+    if (preset) {
+      const source = snapshots.find(snapshot => snapshot.id === preset.settings.sourceId)
+      const available = preset.settings.sourceId === 'current' ? liveTasks : source && canUseSnapshots ? toSnapshotTasks(source) : null
+      const ids = new Set(available?.map(task => task.id))
+      setMissingReviewError('')
+      setMissingReviewOpen(available !== null && preset.settings.taskIds.some(taskId => !ids.has(taskId)))
+      logoRevision.current++; setLogoLoading(false); setSettings(preset.settings); setPreviewAutoUpdate(value => value + 1); setPresetName(preset.name); setError(''); setNotice('設定を読み込みました。')
+    }
+  }
+  function resolveMissingTasks(overwrite: boolean) {
+    setMissingReviewError('')
+    try {
+      const taskIds = settings.taskIds.filter(id => knownIds.has(id))
+      const nextSettings = { ...settings, taskIds }
+      if (overwrite) {
+        if (!selectedPreset || !validSource) throw new Error('保存設定と出力元を選び直してください。')
+        const parsed = parsePdfSettings(nextSettings)
+        const replacement = { ...selectedPreset, settings: parsed, taskNames: taskNamesFor(taskIds) }
+        const next = presets.map(preset => preset.id === replacement.id ? replacement : preset)
+        savePdfPresets(storageKey, next)
+        setPresets(next)
+      }
+      update(nextSettings)
+      setMissingReviewOpen(false)
+      setPreviewAutoUpdate(value => value + 1)
+      setNotice(overwrite ? '見つからないタスクを除外して出力設定を上書き保存しました。' : '今回の出力対象から除外しました。保存済みの出力設定は変更していません。')
+    } catch (error) { setMissingReviewError(error instanceof Error ? error.message : '設定を更新できませんでした。') }
   }
   function deletePreset() {
     try { const next = presets.filter(p => p.id !== presetId); savePdfPresets(storageKey, next); setPresets(next); setPresetId(''); setPresetName(''); setNotice('保存設定を削除しました。') }
@@ -160,12 +195,34 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   const header = pdfHeaderTexts(project, settings)
   const previewPayload = JSON.stringify({ settings: { ...settings, collapsedPhaseIds: [...collapsedPhaseIds] }, appearance })
   return <>
+    <Dialog open={missingReviewOpen} onOpenChange={setMissingReviewOpen}>
+      <DialogContent className="flex max-h-[80dvh] flex-col sm:max-w-lg">
+        <DialogTitle>見つからないタスクの確認</DialogTitle>
+        <DialogDescription>「{selectedPreset?.name ?? '出力設定'}」のタスク{missingCount}件が現在の出力元にありません。一覧を確認し、除外した内容で保存設定を上書きするか選択してください。</DialogDescription>
+        <ul className="min-h-0 space-y-2 overflow-y-auto rounded-md border border-border p-3 text-sm">
+          {missingIds.map(id => <li key={id} className="break-words"><span className="font-medium">{selectedPreset?.taskNames?.[id] === undefined ? 'タスク名未保存' : selectedPreset.taskNames[id] || '名称未設定'}</span><span className="block text-xs text-muted-foreground">ID: {id}</span></li>)}
+        </ul>
+        <p className="text-xs text-muted-foreground">以前の保存設定にタスク名がない場合はIDのみ表示します。用紙・タイトルなど他の設定は維持されます。追加・作り直したタスクは「表示タスク」で選択してください。</p>
+        {!selectedCount && <p className="text-sm text-destructive">除外すると表示タスクが0件になります。「今回だけ除外」を選び、表示タスクを選び直してから保存してください。</p>}
+        {missingReviewError && <p role="alert" className="text-sm text-destructive">{missingReviewError}</p>}
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="outline" onClick={() => setMissingReviewOpen(false)}>キャンセル</Button>
+          <Button type="button" variant="outline" onClick={() => resolveMissingTasks(false)}>今回だけ除外</Button>
+          <Button type="button" disabled={!selectedPreset || !selectedCount || !validSource} onClick={() => resolveMissingTasks(true)}>除外して上書き保存</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto lg:grid-cols-[minmax(0,460px)_minmax(0,1fr)] lg:overflow-hidden">
     <div className="min-h-0 min-w-0 space-y-3 pr-1 lg:overflow-y-auto">
       <section className="rounded-lg border border-border bg-muted/20 p-3" aria-label="保存済みの出力設定を選択">
         <label className="grid gap-1 text-xs">保存済みの出力設定<select className={inputClass} value={presetId} onChange={e => applyPreset(e.target.value)}><option value="">設定を選択</option>{presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
       </section>
-      {(!validSource || missingCount > 0) && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{!validSource ? '保存設定の出力元が利用できません。「出力範囲」で出力元を選び直してください。' : `保存設定のタスク${missingCount}件が現在の出力元にありません。「出力範囲」と「表示タスク」を確認してください。`}</p>}
+      {(!validSource || missingCount > 0) && <div role="alert" className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+        <p>{!validSource ? '保存設定の出力元が利用できません。「出力範囲」で出力元を選び直してください。' : `保存設定で選択したタスク${missingCount}件が現在の出力元に見つかりません。削除・作り直しや閲覧範囲の変更などが考えられます。`}</p>
+        {validSource && <>
+          <Button type="button" variant="outline" size="sm" onClick={() => { setMissingReviewError(''); setMissingReviewOpen(true) }}>見つからないタスクを確認</Button>
+        </>}
+      </div>}
       {validSource && missingCount === 0 && previewReason && !logoLoading && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{previewReason}</p>}
       <section className="space-y-3 rounded-lg border border-border p-3" aria-label="出力範囲">
         <h3 className="text-sm font-medium">出力範囲</h3>

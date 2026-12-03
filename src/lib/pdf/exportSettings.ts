@@ -7,7 +7,7 @@ export type PdfColumn = keyof typeof PDF_COLUMNS
 export const PDF_COLUMN_ORDER = Object.keys(PDF_COLUMNS) as PdfColumn[]
 export type PdfTask = { id: string; name: string; parent_task_id: string | null; display_order: number; start_date: string | null; end_date: string | null; progress: number; status: string }
 export type PdfExportSettings = { title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null }
-export type PdfPreset = { id: string; name: string; settings: PdfExportSettings }
+export type PdfPreset = { id: string; name: string; settings: PdfExportSettings; taskNames?: Record<string, string> }
 export const MAX_LOGO_LENGTH = 250_000
 const DAY = 86_400_000
 export function dateDay(value: string): number {
@@ -82,7 +82,14 @@ export function readPdfPresets(value: unknown): PdfPreset[] {
   const result: PdfPreset[] = []
   for (const item of value.slice(0, 10)) {
     if (!item || typeof item !== 'object' || typeof item.id !== 'string' || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 60) continue
-    try { result.push({ id: item.id, name: item.name, settings: parsePdfSettings(item.settings) }) } catch { /* Ignore damaged browser preferences. */ }
+    try {
+      const settings = parsePdfSettings(item.settings)
+      const names = item.taskNames
+      const taskNames = names && typeof names === 'object' && !Array.isArray(names)
+        ? Object.fromEntries(settings.taskIds.filter(id => Object.hasOwn(names, id) && typeof names[id] === 'string' && names[id].length <= 1000).map(id => [id, names[id]]))
+        : undefined
+      result.push({ id: item.id, name: item.name, settings, ...(taskNames ? { taskNames } : {}) })
+    } catch { /* Ignore damaged browser preferences. */ }
   }
   return result
 }

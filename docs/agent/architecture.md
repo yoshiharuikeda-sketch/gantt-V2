@@ -12,6 +12,7 @@
 | 保存・報告 | `components/snapshot/` → `app/api/snapshots/` → `snapshotRepository`。`SavedSchedule.tsx` は保存JSONを描画する閲覧専用UI |
 | PDF出力 | `components/pdf/PdfExportDialog.tsx` → `app/api/projects/[id]/pdf/route.ts` → `lib/pdf/`。現在／保存済み工程、期間・列・タスク・ロゴを選択。名前付き設定はユーザー・プロジェクト別のlocalStorageに最大10件 |
 | 状態 | `src/store/` の task / project / ui / snapshot ストア。共通操作は `hooks/useUndoRedo.ts` |
+| 画面テーマ | `Header`の`ThemeSelector` → `theme/ThemeController.tsx`。`lib/utils/theme.ts`の設定をブラウザのlocalStorageへ保存し、rootの`dark`クラスと`color-scheme`を切替。root layoutで初期描画前にも適用 |
 | API・DB | `src/app/api/` → RepositoryまたはSupabase直接呼び出し → PostgreSQLのRLS／RPC。SQL定義は `supabase/migrations/` |
 | 認証 | `src/proxy.ts`、`app/auth/`、`lib/supabase/{client,server,admin}.ts`。ブラウザ用・サーバー用・管理用クライアントを区別 |
 | 共通型・UI | `src/types/{database,index,rbac}.ts`、`components/ui/`。Providerは `app/providers.tsx` |

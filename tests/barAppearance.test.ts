@@ -1,22 +1,32 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout } from '../src/lib/utils/barAppearance.ts'
+import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, barLineColor, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout } from '../src/lib/utils/barAppearance.ts'
 
 const task = { id: 'task', status: 'completed' }
 test('individual color and style independently inherit project defaults and reset', () => {
   const preferences = readBarPreferences({ defaults: { color: '#123456', style: 'rounded' }, tasks: { task: { style: 'striped' } } })
   assert.deepEqual(resolveBarAppearance(preferences, task), { color: '#123456', style: 'striped' })
   preferences.tasks.task = { color: null }
-  assert.deepEqual(resolveBarAppearance(preferences, task), { color: '#22c55e', style: 'rounded' })
+  assert.deepEqual(resolveBarAppearance(preferences, task), { color: '#6366f1', style: 'rounded' })
   delete preferences.tasks.task
   assert.deepEqual(resolveBarAppearance(preferences, task), preferences.defaults)
 })
-test('automatic colors preserve status, phases and milestones; explicit colors override all', () => {
-  assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, task).color, '#22c55e')
-  assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, task, 'phase').color, '#4338ca')
-  assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, task, 'milestone').color, '#f59e0b')
-  const preferences = readBarPreferences({ defaults: { color: '#abcdef' } })
-  for (const kind of ['task', 'phase', 'milestone'] as const) assert.equal(resolveBarAppearance(preferences, task, kind).color, '#abcdef')
+test('standard colors are independent of status for tasks, phases and milestones', () => {
+  for (const status of ['not_started', 'in_progress', 'completed', 'blocked', 'unknown']) {
+    const current = { ...task, status }
+    assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, current).color, '#6366f1')
+    assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, current, 'phase').color, '#4338ca')
+    assert.equal(resolveBarAppearance(DEFAULT_BAR_PREFERENCES, current, 'milestone').color, '#f59e0b')
+    const preferences = readBarPreferences({ defaults: { color: '#abcdef' } })
+    for (const kind of ['task', 'phase', 'milestone'] as const) assert.equal(resolveBarAppearance(preferences, current, kind).color, '#abcdef')
+  }
+})
+test('saved automatic colors use the fixed standard colors without changing explicit overrides', () => {
+  const preferences = readBarPreferences({ defaults: { color: null }, tasks: { task: { color: null }, other: { color: '#ff0000' } } })
+  for (const status of ['not_started', 'in_progress', 'completed', 'blocked']) {
+    assert.equal(resolveBarAppearance(preferences, { id: 'task', status }).color, '#6366f1')
+    assert.equal(resolveBarAppearance(preferences, { id: 'other', status }).color, '#ff0000')
+  }
 })
 test('persisted preferences reject invalid colors and styles and survive JSON round trips', () => {
   const preferences = readBarPreferences({ defaults: { color: 'red', style: '__proto__' }, tasks: { task: { color: '#ff0000', style: 'invalid' } } })
@@ -157,5 +167,32 @@ test('removed square and outline preferences fall back to standard without losin
     assert.equal(preferences.defaults.color, '#123456')
     assert.equal(preferences.groupDefaults?.style, 'standard')
     assert.deepEqual(preferences.tasks.task, { style: 'standard', labelAlign: 'right' })
+  }
+})
+
+
+test('unspecified label positions center ordinary bars and milestones while retaining explicit positions', () => {
+  assert.equal(barLabelLayout(200).textAlign, 'center')
+  assert.deepEqual(milestoneLabelLayout(100, 6), milestoneLabelLayout(100, 6, 'center'))
+  const preferences = readBarPreferences({ defaults: { labelAlign: 'left' }, groupDefaults: { labelAlign: 'right' }, tasks: { task: { labelAlign: 'right' } } })
+  assert.equal(resolveBarAppearance(preferences, task).labelAlign, 'right')
+  assert.equal(resolveBarAppearance(preferences, { id: 'other', status: 'completed' }).labelAlign, 'left')
+  assert.equal(resolveBarAppearance(preferences, { id: 'group', status: 'completed' }, 'phase').labelAlign, 'right')
+  const legacy = readBarPreferences({ defaults: { color: '#ff0000' }, tasks: {} })
+  assert.equal(barLabelLayout(200, resolveBarAppearance(legacy, task).labelAlign).textAlign, 'center')
+})
+
+
+test('explicit black line colors are preserved instead of being replaced for dark themes', () => {
+  assert.equal(barLineColor('#000000'), '#000000')
+  assert.equal(barLineColor('#ffffff'), '#ffffff')
+  assert.equal(barLineColor('#123456'), '#123456')
+  const surface = barSurface('#000000', 'line')
+  assert.ok(surface.backgroundImage?.includes('#000000'))
+  assert.ok(!surface.backgroundImage?.includes('light-dark'))
+  const preferences = readBarPreferences({ defaults: { color: '#000000', style: 'line' } })
+  for (const kind of ['task', 'phase'] as const) {
+    const appearance = resolveBarAppearance(preferences, task, kind)
+    assert.equal(barLineColor(appearance.color), '#000000')
   }
 })

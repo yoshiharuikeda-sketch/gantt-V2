@@ -21,6 +21,7 @@ import { TimelineViewportProvider } from './TimelineViewport'
 import { DEFAULT_TODAY_LINE } from '@/lib/utils/todayLineAppearance'
 import { GanttBar } from './GanttBar'
 import { TaskDetailModal } from '@/components/task/TaskDetailModal'
+import type { PopupAnchor } from '@/lib/utils/popupPlacement'
 import { selectBar, barContextTargets, appearanceSnapshot } from '@/lib/utils/bulkBarAppearance'
 import { BulkBarAppearanceDialog } from './BulkBarAppearanceDialog'
 import { BarAppearanceSettings } from './BarAppearanceSettings'
@@ -66,7 +67,7 @@ export function GanttChart() {
   const [appearanceOpen, setAppearanceOpen] = useState(false)
   const appearanceButtonRef = useRef<HTMLButtonElement>(null)
   const closeAppearance = () => { setAppearanceOpen(false); appearanceButtonRef.current?.focus() }
-  const [barMenu, setBarMenu] = useState<{ taskId: string; x: number; y: number } | null>(null)
+  const [barMenu, setBarMenu] = useState<{ taskId: string; anchorRect: PopupAnchor } | null>(null)
   const closeBarMenu = useCallback(() => setBarMenu(null), [])
   const openBarMenu = (e: React.MouseEvent<HTMLDivElement>, taskId: string) => {
     if (!appearanceKey) return
@@ -75,7 +76,7 @@ export function GanttChart() {
     const bounds = e.currentTarget.getBoundingClientRect()
     e.currentTarget.focus({ preventScroll: true })
     setSelectedBarIds(ids => barContextTargets(ids.filter(id => selectableBarIds.has(id)), taskId))
-    setBarMenu({ taskId, x: e.clientX || bounds.left, y: e.clientY || bounds.bottom })
+    setBarMenu({ taskId, anchorRect: { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom } })
   }
   const foldedRanges = useMemo(() => readFoldedRanges(preferences.foldedRanges), [preferences.foldedRanges])
   const separators = useMemo(() => preferences.separators ?? [], [preferences.separators])
@@ -420,11 +421,11 @@ export function GanttChart() {
         if (e.key === 'Escape' && !bulkAppearanceOpen && !barMenu && !barDetail) setSelectedBarIds([])
       }}>
       {barDetail && <TaskDetailModal task={barDetail} open onClose={() => setBarDetailId(null)} />}
-      {bulkAppearanceOpen && appearanceKey && <BulkBarAppearanceDialog ids={activeBarIds} preferences={preferences}
+      {bulkAppearanceOpen && appearanceKey && <BulkBarAppearanceDialog groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} ids={activeBarIds} preferences={preferences}
         onApply={commitAppearance} onClose={() => setBulkAppearanceOpen(false)} />}
       {barMenu && barMenuTask && appearanceKey && <BarAppearanceContextMenu key={barMenu.taskId}
-        selectedIds={barContextTargets(activeBarIds, barMenuTask.id)} onBulkEdit={() => { closeBarMenu(); setBulkAppearanceOpen(true) }}
-        isGroup={displayRows.tasks.some(t => t.id === barMenuTask.id && t.children.length > 0)} x={barMenu.x} y={barMenu.y} task={barMenuTask} preferences={preferences}
+        groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} anchorRect={barMenu.anchorRect} selectedIds={barContextTargets(activeBarIds, barMenuTask.id)}
+        isGroup={displayRows.tasks.some(t => t.id === barMenuTask.id && t.children.length > 0)} task={barMenuTask} preferences={preferences}
         onChange={commitAppearance} onClose={closeBarMenu} />}
       {/* Top bar */}
       <div className="workspace-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">

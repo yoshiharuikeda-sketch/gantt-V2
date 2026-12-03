@@ -1,5 +1,6 @@
 'use client'
 
+import { taskRequest } from '@/lib/taskMutationClient'
 import { useRef, useEffect, useCallback, useState } from 'react'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
@@ -89,7 +90,7 @@ export function useUndoRedo(isEditing: () => boolean) {
     upsertTask({ ...task, ...patch })
 
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch),
@@ -109,32 +110,23 @@ export function useUndoRedo(isEditing: () => boolean) {
   // Apply a delete_task command in the undo direction (restore task) or redo direction (re-delete)
   const applyDeleteTask = useCallback(async (task: Task, direction: 'undo' | 'redo') => {
     if (direction === 'undo') {
-      // Recreate the task via POST
+      upsertTask(task)
       try {
-        const res = await fetch('/api/tasks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(task),
+        const res = await taskRequest('/api/tasks', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(task),
         })
-        if (res.ok) {
-          const json = await res.json() as { data: Task }
-          upsertTask(json.data)
-        } else {
-          // Best effort: restore in store even if API fails
-          upsertTask(task)
-        }
-      } catch {
-        upsertTask(task)
-      }
+        if (!res.ok) throw new Error('タスクを復元できませんでした。')
+        const json = await res.json() as { data: Task }
+        upsertTask(json.data)
+      } catch (error) { removeTask(task.id); throw error }
     } else {
-      // Re-delete the task
+      const before = useTaskStore.getState().tasks
       removeTask(task.id)
+      const removed = before.filter(row => !useTaskStore.getState().tasks.some(current => current.id === row.id))
       try {
-        await fetch(`/api/tasks?id=${encodeURIComponent(task.id)}`, { method: 'DELETE' })
-      } catch {
-        // If re-delete fails, put it back
-        upsertTask(task)
-      }
+        const res = await taskRequest(`/api/tasks?id=${encodeURIComponent(task.id)}`, { method: 'DELETE' })
+        if (!res.ok) throw new Error('タスクを削除できませんでした。')
+      } catch (error) { useTaskStore.getState().upsertTasks(removed); throw error }
     }
   }, [upsertTask, removeTask])
 

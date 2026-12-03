@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { applyBarAppearance, selectBar, barContextTargets, appearanceSnapshot, restoreAppearance } from '../src/lib/utils/bulkBarAppearance.ts'
+import { applyBarAppearance, selectBar, barContextTargets, appearanceSnapshot, restoreAppearance, sharedBarAppearance, resetBarAppearance } from '../src/lib/utils/bulkBarAppearance.ts'
 import { readBarPreferences } from '../src/lib/utils/barAppearance.ts'
 
 test('direct selection replaces and modifier selection toggles without duplicates', () => {
@@ -62,4 +62,35 @@ test('appearance undo restores mixed colors and inheritance, redo reapplies the 
   redone.tasks.a.color = '#000000'
   assert.equal(after.tasks.a.color, '#ff0000')
   assert.deepEqual(before.tasks, original.tasks)
+})
+
+
+test('shared controls identify mixed fields without changing the selected settings', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456' }, groupDefaults: { color: '#654321', style: 'line' }, tasks: {
+    a: { labelAlign: 'left' }, b: { labelAlign: 'right', labelColor: '#ffffff' }, other: { color: '#ff0000' },
+  } })
+  const before = structuredClone(preferences)
+  const shared = sharedBarAppearance(preferences, ['a', 'b'])
+  assert.deepEqual(shared.mixed, ['labelColor', 'labelAlign'])
+  assert.equal(shared.value.color, '#123456')
+  const mixedKinds = sharedBarAppearance(preferences, ['a', 'group'], ['group'])
+  assert.ok(mixedKinds.mixed.includes('color'))
+  assert.ok(mixedKinds.mixed.includes('style'))
+  const changed = applyBarAppearance(preferences, ['a', 'b'], { color: '#00ff00' })
+  assert.deepEqual(sharedBarAppearance(changed, ['a', 'b']).mixed, ['labelColor', 'labelAlign'])
+  assert.equal(changed.tasks.a.labelAlign, 'left')
+  assert.equal(changed.tasks.b.labelAlign, 'right')
+  assert.deepEqual(preferences, before)
+})
+
+test('resetting the shared form removes all selected overrides and preserves unrelated settings', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456' }, tasks: {
+    a: { color: '#ffffff', labelAlign: 'left' }, b: { style: 'line' }, other: { color: '#ff0000' },
+  } })
+  const reset = resetBarAppearance(preferences, ['a', 'b'])
+  assert.equal(reset.tasks.a, undefined)
+  assert.equal(reset.tasks.b, undefined)
+  assert.deepEqual(reset.tasks.other, preferences.tasks.other)
+  assert.deepEqual(reset.defaults, preferences.defaults)
+  assert.equal(preferences.tasks.a.color, '#ffffff')
 })

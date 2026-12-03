@@ -10,7 +10,7 @@ export function MilestoneLabel({ name, appearance, centerX, centerY, halfDiagona
   maximumWidth?: number
   compact?: boolean
 }) {
-  const alignment = appearance.labelAlign ?? 'left'
+  const alignment = appearance.labelAlign ?? 'center'
   const layout = milestoneLabelLayout(centerX, halfDiagonal, alignment, maximumWidth)
   const height = compact ? 10 : 14
   return <span data-bar-label className={`pointer-events-none absolute truncate font-medium ${compact ? 'text-[10px]' : 'text-xs'}`}

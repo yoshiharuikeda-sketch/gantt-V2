@@ -1,5 +1,6 @@
 'use client'
 
+import { ThemeSelector } from '@/components/theme/ThemeController'
 import { usePathname, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { User, LogOut, ChartNoAxesGantt, ChevronRight } from 'lucide-react'
@@ -36,6 +37,7 @@ export function Header({ displayName = '?' }: { displayName: string }) {
         {pathname.startsWith('/projects/') && project && <><ChevronRight className="size-3 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span></>}
       </nav>
       <div className="flex items-center gap-2">
+        <ThemeSelector />
         <NotificationBell />
         <DropdownMenu>
           <DropdownMenuTrigger

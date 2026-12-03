@@ -1,3 +1,4 @@
+import { taskRequest } from '@/lib/taskMutationClient'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import { axisDragDelta, type TimelineAxis } from '@/lib/utils/timelineAxis'
 import { addDays, toDateString } from '@/lib/utils/dateUtils'
@@ -122,7 +123,7 @@ export function useGanttDrag(
     upsertTask({ ...task, start_date: currentStartDate, end_date: currentEndDate })
 
     try {
-      const res = await fetch('/api/tasks', {
+      const res = await taskRequest('/api/tasks', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

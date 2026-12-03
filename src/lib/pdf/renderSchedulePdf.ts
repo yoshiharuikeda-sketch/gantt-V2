@@ -137,7 +137,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
             if (laneHeight >= 12) {
               const label = shortened(font, leaf.name, 7, Math.max(0, barWidth - 4))
               const textWidth = font.widthOfTextAtSize(label, 7)
-              const labelX = style.labelAlign === 'center' ? left + (barWidth - textWidth) / 2 : style.labelAlign === 'right' ? left + barWidth - textWidth - 2 : left + 2
+              const labelX = (style.labelAlign ?? 'center') === 'center' ? left + (barWidth - textWidth) / 2 : style.labelAlign === 'right' ? left + barWidth - textWidth - 2 : left + 2
               page.drawText(label, { x: labelX, y: barY + 2, size: 7, font, color: style.labelColor ? hex(style.labelColor) : colors.ink })
             }
           }
@@ -150,7 +150,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
       if (range && !(task.isGroup && style.hidden)) {
         const left = chartX + range.offset * dayWidth, barWidth = Math.max(1, range.days * dayWidth), color = hex(style.color)
         const labelColor = style.labelColor ? hex(style.labelColor) : colors.ink
-        const alignment = style.labelAlign ?? 'left'
+        const alignment = style.labelAlign ?? 'center'
         const milestone = range.milestone && !task.isGroup
         if (milestone) {
           const center = Math.max(chartX + 4, Math.min(chartX + chartWidth - 4, left + dayWidth / 2)), midY = alignment === 'center' ? y + 9 : y + 13

@@ -36,6 +36,29 @@ async function withVendorAccess(supabase: TypedSupabaseClient, projectId: string
   return tasks
 }
 
+// Triggers can update ancestor versions even when only a child was submitted.
+export async function getTaskMutationVersions(
+  supabase: TypedSupabaseClient,
+  seeds: { id: string; parent_task_id: string | null }[],
+): Promise<{ id: string; version: number }[]> {
+  const visited = new Set<string>()
+  const versions = new Map<string, number>()
+  let ids = seeds.flatMap(task => task.parent_task_id ? [task.id, task.parent_task_id] : [task.id])
+  while (ids.length) {
+    ids = [...new Set(ids)].filter(id => !visited.has(id))
+    if (!ids.length) break
+    ids.forEach(id => visited.add(id))
+    const { data, error } = await supabase.from('tasks').select('id,parent_task_id,version').in('id', ids)
+    if (error) throw new Error(error.message)
+    ids = []
+    for (const task of data ?? []) {
+      versions.set(task.id, task.version)
+      if (task.parent_task_id) ids.push(task.parent_task_id)
+    }
+  }
+  return [...versions].map(([id, version]) => ({ id, version }))
+}
+
 export async function getPhases(
   supabase: TypedSupabaseClient,
   projectId: string

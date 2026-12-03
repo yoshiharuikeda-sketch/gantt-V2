@@ -1,5 +1,7 @@
 'use client'
 
+import { taskRequest } from '@/lib/taskMutationClient'
+import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
 import { aggregateTaskDates } from '@/lib/utils/taskDates'
 
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react'
@@ -68,33 +70,33 @@ function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, 
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-white border border-slate-200 rounded shadow-lg py-1 min-w-[160px]"
+      className="fixed z-50 bg-popover text-popover-foreground border border-border rounded shadow-lg py-1 min-w-[160px]"
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
       {onAddChild && <button onClick={onAddChild}
-        className="w-full px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50">
+        className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground">
         サブタスクを追加
       </button>}
       <button
         onClick={onCopyRow}
-        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer"
+        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
       >
         <span>行をコピー</span>
-        <span className="ml-4 text-slate-400">Cmd+C</span>
+        <span className="ml-4 text-muted-foreground">Cmd+C</span>
       </button>
       <button
         disabled={!canEdit}
         onClick={onCutRow}
-        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-slate-700 hover:bg-indigo-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
       >
         <span>行を切り取り</span>
-        <span className="ml-4 text-slate-400">Cmd+X</span>
+        <span className="ml-4 text-muted-foreground">Cmd+X</span>
       </button>
       <button
         disabled={!canEdit}
         onClick={onDeleteTask}
-        className="w-full flex items-center px-3 py-1.5 text-xs text-left text-red-600 hover:bg-red-50 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+        className="w-full flex items-center px-3 py-1.5 text-xs text-left text-destructive hover:bg-destructive/10 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
       >
         行を削除
       </button>
@@ -113,6 +115,7 @@ declare module '@tanstack/react-table' {
     initialChar: string | null
     /** wrapText: when true, cell display text wraps instead of truncating */
     wrapText: boolean
+    canEditTask: (task: Task) => boolean
     selectCell: (rowId: string, columnId: string) => void
     editCell: (rowId: string, columnId: string, char?: string) => void
     commitCell: (rowId: string, columnId: string, value: string) => void
@@ -327,34 +330,55 @@ function EditableStatusCell({ info }: { info: CellContext<Task, TaskStatus> }) {
   const { row, column, table } = info
   const meta = table.options.meta!
   const status = info.getValue()
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const skipBlurCommit = useRef(false)
   const isEditing =
     meta.editingCell?.rowId === row.id && meta.editingCell.columnId === column.id
+  const canEdit = meta.canEditTask(row.original)
 
-  if (!isEditing) {
-    return (
-      <span className={`block w-full h-full px-2 py-1 cursor-pointer ${meta.wrapText ? 'whitespace-normal' : ''}`}>
-        <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[status]}`}>
-          {STATUS_LABELS[status]}
-        </span>
-      </span>
-    )
-  }
+  useEffect(() => {
+    if (isEditing) selectRef.current?.focus()
+  }, [isEditing])
 
   return (
-    <select
-      autoFocus
-      defaultValue={status}
-      className="w-full h-full px-2 py-1 text-sm bg-white outline-none"
-      onBlur={(e) => meta.commitCell(row.id, column.id, e.currentTarget.value)}
-      onChange={(e) => meta.commitCell(row.id, column.id, e.currentTarget.value)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') meta.cancelCell()
-      }}
-    >
-      {(Object.keys(STATUS_LABELS) as TaskStatus[]).map((s) => (
-        <option key={s} value={s}>{STATUS_LABELS[s]}</option>
-      ))}
-    </select>
+    <span className={`group relative block w-full h-full px-2 py-1 ${meta.wrapText ? 'whitespace-normal' : ''}`}>
+      <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[status]}`}>
+        {STATUS_LABELS[status]}
+      </span>
+      {canEdit && <>
+        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-500 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
+        <select
+          ref={selectRef}
+          aria-label={`${row.original.name}のステータス`}
+          value={status}
+          tabIndex={isEditing ? 0 : -1}
+          className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          onMouseDown={(e) => { if (e.shiftKey) e.preventDefault() }}
+          onClick={(e) => { if (!e.shiftKey) e.stopPropagation() }}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onFocus={() => {
+            skipBlurCommit.current = false
+            if (!isEditing) meta.editCell(row.id, column.id)
+          }}
+          onBlur={(e) => {
+            if (!skipBlurCommit.current) meta.commitCell(row.id, column.id, e.currentTarget.value)
+          }}
+          onChange={(e) => {
+            skipBlurCommit.current = true
+            meta.commitCell(row.id, column.id, e.currentTarget.value)
+          }}
+          onKeyDown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Tab' || e.key === 'Enter' || e.key === 'Escape') skipBlurCommit.current = true
+            makeEditKeyHandler(e, row.id, column.id, () => e.currentTarget.value, meta)
+          }}
+        >
+          {(Object.keys(STATUS_LABELS) as TaskStatus[]).map((s) => (
+            <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+          ))}
+        </select>
+      </>}
+    </span>
   )
 }
 
@@ -730,7 +754,7 @@ export function TaskSheet() {
       upsertTask({ ...task, ...patch })
 
       try {
-        const res = await fetch('/api/tasks', {
+        const res = await taskRequest('/api/tasks', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patch),
@@ -799,7 +823,7 @@ export function TaskSheet() {
       upsertTask({ ...task, ...patch })
 
       try {
-        const res = await fetch('/api/tasks', {
+        const res = await taskRequest('/api/tasks', {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(patch),
@@ -823,31 +847,27 @@ export function TaskSheet() {
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task)) return
 
-      const hasChildren = storeTasks.some((t) => t.parent_task_id === rowId)
+      const before = useTaskStore.getState().tasks
 
       // Record deletion for undo before removing from store
       pushCommand({ type: 'delete_task', task })
 
       // Optimistic removal
       removeTask(rowId)
-      if (hasChildren) {
-        // Remove child tasks optimistically as well
-        storeTasks.filter((t) => t.parent_task_id === rowId).forEach((t) => removeTask(t.id))
-      }
+      const removed = before.filter(task => !useTaskStore.getState().tasks.some(row => row.id === task.id))
+      if (selectedCell?.rowId === rowId) setSelectedCell(null)
 
       try {
-        const res = await fetch(`/api/tasks?id=${encodeURIComponent(rowId)}`, { method: 'DELETE' })
+        const res = await taskRequest(`/api/tasks?id=${encodeURIComponent(rowId)}`, { method: 'DELETE' })
         if (!res.ok) {
-          // Roll back: re-fetch would be ideal but upsertTask the original is simpler
-          upsertTask(task)
+          // Restore the entire removed subtree if the delete is rejected.
+          useTaskStore.getState().upsertTasks(removed)
         }
       } catch {
-        upsertTask(task)
+        useTaskStore.getState().upsertTasks(removed)
       }
-
-      if (selectedCell?.rowId === rowId) setSelectedCell(null)
     },
-    [tasks, storeTasks, canEditTask, removeTask, upsertTask, selectedCell, pushCommand],
+    [tasks, canEditTask, removeTask, selectedCell, pushCommand],
   )
 
   const addChildTask = async (parentId: string) => {
@@ -857,122 +877,71 @@ export function TaskSheet() {
     if (!parent || !state.currentUserRole || !canCreateAssignedTask(state.currentUserRole, state.currentUserId, parent, currentTasks)) return
     if (!await confirmParentDates(currentTasks, [parentId])) return
     try {
-      const res = await fetch('/api/tasks', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ project_id: parent.project_id, parent_task_id: parent.id,
-          phase_id: parent.phase_id, name: '新しいサブタスク',
-          display_order: Math.max(0, ...currentTasks.filter(task => task.project_id === parent.project_id).map(task => task.display_order)) + 1 }),
+      await createRows([{
+        project_id: parent.project_id, parent_task_id: parent.id, phase_id: parent.phase_id,
+        name: '新しいサブタスク', display_order: currentTasks.length,
+      }], task => {
+        setSelectedEmptyRow(null)
+        setSelectedCell({ rowId: task.id, columnId: 'name' })
+        setEditingCell({ rowId: task.id, columnId: 'name' })
+        setInitialChar(null)
       })
-      const json = await res.json() as { data?: Task; error?: string }
-      if (!res.ok || !json.data) throw new Error(json.error ?? 'サブタスクを追加できませんでした。')
-      upsertTask(json.data)
-      setSelectedEmptyRow(null)
-      setSelectedCell({ rowId: json.data.id, columnId: 'name' })
-      setEditingCell({ rowId: json.data.id, columnId: 'name' })
-      setInitialChar(null)
     } catch (error) { window.alert(error instanceof Error ? error.message : '追加に失敗しました。') }
   }
 
-  const handleNewTask = useCallback(
-    async (name: string) => {
-      if (!currentProject) return
-
-      const body = {
-        project_id: currentProject.id,
-        phase_id: phases[0]?.id ?? null,
-        name,
-        status: 'not_started' as TaskStatus,
-        progress: 0,
-        display_order: storeTasks.length,
-      }
-
-      try {
-        const res = await fetch('/api/tasks', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
-        })
-
-        if (!res.ok) return
-
-        const json = await res.json() as { data: Task }
-        upsertTask(json.data)
-        return json.data
-      } catch {
-        // Network failure — no optimistic add for new tasks to avoid phantom rows
-      }
-      return undefined
+  const createRows = useCallback(async (
+    rows: Parameters<typeof pasteTasksOptimistically>[0],
+    onCreate?: (task: Task) => void,
+  ) => pasteTasksOptimistically(rows, {
+    apply: tasks => {
+      useTaskStore.getState().upsertTasks(tasks)
+      if (onCreate) { onCreate(tasks[0]); onCreate = undefined }
     },
-    [currentProject, phases, storeTasks.length, upsertTask],
-  )
-
-  // Paste TSV into empty rows starting at emptyRowIndex.
-  // Rows that map to existing empty rows will create new tasks row-by-row.
-  // Only the first column of the TSV is used as the task name (no multi-column expansion into empty rows).
-  const handlePasteIntoEmpty = useCallback(
-    async (text: string, emptyRowIndex: number) => {
-      if (!currentProject || !permissions.canEdit) return
-      // Preserve blank lines so paste row positions match source positions.
-      // Each line maps 1:1 to an empty row slot; blank lines just leave that slot empty.
-      const lines = text.split('\n')
-      // Determine how many empty rows are available from emptyRowIndex onward
-      const available = emptyRowCountRef.current - emptyRowIndex
-      const limit = Math.min(lines.length, available)
-      for (let i = 0; i < limit; i++) {
-        const cols = (lines[i] ?? '').split('\t')
-        const name = cols[0]?.trim() ?? ''
-        if (!name) continue
-        // Build a PATCH payload for the remaining columns if present
-        const created = await handleNewTask(name)
-        if (!created) continue
-        type PatchCols = { status?: TaskStatus; start_date?: string | null; end_date?: string | null; progress?: number }
-        const extra: PatchCols = {}
-        const colMap: typeof COLUMN_ORDER[number][] = ['name', 'status', 'start_date', 'end_date', 'progress']
-        for (let c = 1; c < cols.length && c < colMap.length; c++) {
-          const col = colMap[c]
-          const val = cols[c] ?? ''
-          switch (col) {
-            case 'status': {
-              const valid: TaskStatus[] = ['not_started', 'in_progress', 'completed', 'blocked']
-              if (valid.includes(val as TaskStatus)) extra.status = val as TaskStatus
-              break
-            }
-            case 'start_date':
-              extra.start_date = val || null
-              break
-            case 'end_date':
-              extra.end_date = val || null
-              break
-            case 'progress': {
-              const n = parseInt(val, 10)
-              if (!isNaN(n)) extra.progress = Math.min(100, Math.max(0, n))
-              break
-            }
-          }
-        }
-        if (Object.keys(extra).length > 0) {
-          const patch = { id: created.id, version: created.version, ...extra }
-          upsertTask({ ...created, ...extra })
-          try {
-            const res = await fetch('/api/tasks', {
-              method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(patch),
-            })
-            if (res.ok) {
-              const json = await res.json() as { data: Task }
-              upsertTask(json.data)
-            } else {
-              upsertTask(created)
-            }
-          } catch {
-            upsertTask(created)
-          }
-        }
-      }
+    save: async tasks => {
+      const res = await taskRequest('/api/tasks', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tasks }),
+      })
+      const json = await res.json() as { data?: Task[]; error?: string }
+      if (!res.ok || !json.data) throw new Error(json.error ?? 'タスクを追加できませんでした。')
+      return json.data
     },
-    [currentProject, permissions.canEdit, handleNewTask, upsertTask],
-  )
+    rollback: ids => {
+      useTaskStore.setState(state => ({ tasks: state.tasks.filter(task => !ids.includes(task.id)) }))
+    },
+  }), [])
+
+  const handleNewTask = useCallback(async (name: string) => {
+    if (!currentProject) return
+    try {
+      const rows = await createRows([{
+        project_id: currentProject.id, phase_id: phases[0]?.id ?? null,
+        name, display_order: useTaskStore.getState().tasks.length,
+      }])
+      return rows[0]
+    } catch (error) { window.alert(error instanceof Error ? error.message : '追加に失敗しました。') }
+  }, [currentProject, phases, createRows])
+
+  const handlePasteIntoEmpty = useCallback(async (text: string, emptyRowIndex: number) => {
+    if (!currentProject || !permissions.canEdit) return
+    const rows: Parameters<typeof pasteTasksOptimistically>[0] = []
+    for (const line of text.split('\n').slice(0, emptyRowCountRef.current - emptyRowIndex)) {
+      const [name, status, start, end, progress] = line.split('\t')
+      if (!name?.trim()) continue
+      const valid: TaskStatus[] = ['not_started', 'in_progress', 'completed', 'blocked']
+      rows.push({ project_id: currentProject.id, phase_id: phases[0]?.id ?? null,
+        name: name.trim(), display_order: useTaskStore.getState().tasks.length + rows.length,
+        ...(valid.includes(status as TaskStatus) ? { status: status as TaskStatus } : {}),
+        ...(start !== undefined ? { start_date: start || null } : {}),
+        ...(end !== undefined ? { end_date: end || null } : {}),
+        ...(progress !== undefined && !isNaN(parseInt(progress, 10))
+          ? { progress: Math.min(100, Math.max(0, parseInt(progress, 10))) } : {}),
+      })
+    }
+    if (!rows.length) return
+    try { await createRows(rows) }
+    catch (error) { window.alert(error instanceof Error ? error.message : '貼り付けに失敗しました。') }
+  }, [currentProject, permissions.canEdit, phases, createRows])
 
   // Write text to clipboard with execCommand fallback for non-secure contexts
   const writeClipboard = useCallback(async (text: string) => {
@@ -1451,6 +1420,7 @@ export function TaskSheet() {
       editingCell,
       initialChar,
       wrapText,
+      canEditTask,
       selectCell,
       editCell,
       commitCell,

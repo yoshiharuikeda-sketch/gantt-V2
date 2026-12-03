@@ -6,11 +6,12 @@ import { LockKeyhole, Minus, Plus } from 'lucide-react'
 import { addDays, differenceInDays, isValid, parseISO } from 'date-fns'
 import { StaticGanttHeader as GanttHeader } from '@/components/gantt/GanttHeader'
 import { Button } from '@/components/ui/button'
+import { DEFAULT_BAR_COLORS } from '@/lib/utils/barAppearance'
 import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { formatDateTime } from '@/lib/utils/dateUtils'
 import type { Snapshot } from '@/types'
 
-const colors: Record<string, string> = { not_started: '#94a3b8', in_progress: '#6366f1', completed: '#22c55e', blocked: '#ef4444' }
+
 const statuses: Record<string, string> = { not_started: '未着手', in_progress: '進行中', completed: '完了', blocked: '保留' }
 
 // Uses saved JSON only: no live task store, edit handlers, or write API.
@@ -69,7 +70,7 @@ export function SavedSchedule({ snapshot }: { snapshot: Snapshot }) {
               <div className="w-[80px] shrink-0 px-2">{statuses[task.status] ?? task.status}</div>
             </div>
             <div className="relative" style={{ width, backgroundImage: 'linear-gradient(to right, #e2e8f0 1px, transparent 1px)', backgroundSize: `${dayWidth * 7}px 100%` }}>
-              {validDates && <div title={`${task.task_name}：${task.start_date} → ${task.end_date}`} className="absolute top-2 h-6 overflow-hidden rounded text-white px-1 leading-6" style={{ left: x, width: barWidth, backgroundColor: colors[task.status] ?? '#94a3b8' }}>{task.task_name}</div>}
+              {validDates && <div title={`${task.task_name}：${task.start_date} → ${task.end_date}`} className="absolute top-2 h-6 overflow-hidden rounded text-white px-1 leading-6" style={{ left: x, width: barWidth, backgroundColor: DEFAULT_BAR_COLORS.task }}>{task.task_name}</div>}
             </div>
           </div>
         })}

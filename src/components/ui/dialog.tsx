@@ -3,6 +3,7 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
+import { placePopupAwayFromAnchor, type PopupAnchor } from "@/lib/utils/popupPlacement"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -43,19 +44,88 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  draggable = false,
+  overlayClassName,
+  anchorRect,
+  ref,
+  style,
+  onPointerDown,
   ...props
 }: DialogPrimitive.Popup.Props & {
   showCloseButton?: boolean
+  draggable?: boolean
+  overlayClassName?: string
+  anchorRect?: PopupAnchor
 }) {
+  const [position, setPosition] = React.useState<{ left: number; top: number } | null>(null)
+  const [popupElement, setPopupElement] = React.useState<HTMLElement | null>(null)
+  const popupRef = React.useCallback((element: HTMLDivElement | null) => {
+    setPopupElement(element)
+    if (typeof ref === 'function') ref(element)
+    else if (ref) ref.current = element
+  }, [ref])
+  const hasDragged = React.useRef(false)
+  React.useLayoutEffect(() => {
+    const popup = popupElement
+    if (!popup || !anchorRect) return
+    const place = () => {
+      if (hasDragged.current) return
+      const next = placePopupAwayFromAnchor(anchorRect, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+      Object.assign(popup.style, { left: `${next.left}px`, top: `${next.top}px`, transform: 'none', translate: 'none' })
+    }
+    place()
+    const observer = new ResizeObserver(place)
+    observer.observe(popup)
+    window.addEventListener('resize', place)
+    return () => { observer.disconnect(); window.removeEventListener('resize', place) }
+  }, [anchorRect, popupElement])
+  const dragCleanup = React.useRef<(() => void) | null>(null)
+  React.useEffect(() => () => dragCleanup.current?.(), [])
   return (
     <DialogPortal>
-      <DialogOverlay />
+      <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
+        ref={popupRef}
         className={cn(
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          draggable && "[&_[data-slot=dialog-title]]:cursor-move [&_[data-slot=dialog-title]]:touch-none [&_[data-slot=dialog-title]]:select-none",
           className
         )}
+        style={{ ...style, ...(position ? { left: position.left, top: position.top, transform: "none", translate: "none" } : {}) }}
+        onPointerDown={event => {
+          onPointerDown?.(event)
+          if (event.defaultPrevented || !draggable || event.button !== 0 || !(event.target instanceof Element)
+            || !event.target.closest('[data-slot="dialog-title"]')) return
+          hasDragged.current = true
+          dragCleanup.current?.()
+          const popup = event.currentTarget
+          const bounds = popup.getBoundingClientRect()
+          const pointerId = event.pointerId
+          const startX = event.clientX, startY = event.clientY
+          const move = (pointer: PointerEvent) => {
+            if (pointer.pointerId !== pointerId) return
+            const current = popup.getBoundingClientRect()
+            setPosition({
+              left: Math.max(8, Math.min(bounds.left + pointer.clientX - startX, window.innerWidth - current.width - 8)),
+              top: Math.max(8, Math.min(bounds.top + pointer.clientY - startY, window.innerHeight - current.height - 8)),
+            })
+          }
+          const stop = (pointer: PointerEvent) => {
+            if (pointer.pointerId === pointerId) dragCleanup.current?.()
+          }
+          dragCleanup.current = () => {
+            window.removeEventListener('pointermove', move)
+            window.removeEventListener('pointerup', stop)
+            window.removeEventListener('pointercancel', stop)
+            dragCleanup.current = null
+          }
+          window.addEventListener('pointermove', move)
+          window.addEventListener('pointerup', stop)
+          window.addEventListener('pointercancel', stop)
+          event.preventDefault()
+          event.stopPropagation()
+        }}
         {...props}
       >
         {children}
@@ -70,8 +140,7 @@ function DialogContent({
               />
             }
           >
-            <XIcon
-            />
+            <XIcon />
             <span className="sr-only">Close</span>
           </DialogPrimitive.Close>
         )}
