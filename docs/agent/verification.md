@@ -79,3 +79,13 @@ SQLは自動接続コマンド未整備。各ファイルのfixture／権限条�
 - `PGLITE_MODULE=/private/tmp/gantt-appearance-validation/node_modules/@electric-sql/pglite/dist/index.js node tests/runVendorGuestSql.mjs` と `DIRECTORY_ONLY=1` を付けた実行が成功。後者は028を飛ばす共有DB互換経路。`projectAppearance.sql`で全参加ロールの共有読み取り、owner / editor更新、閲覧者の更新・挿入拒否、他案件・非参加者・匿名の拒否、version条件付き更新、直接削除拒否、案件削除時の連動削除をBEGIN〜ROLLBACKで確認。
 - 隔離コピーで`npm run build -- --webpack`成功。制限環境でGoogle Fonts取得に失敗したため、ネットワーク権限付きで再実行した。
 - 共有DBへの030適用、実ブラウザで別アカウント・別環境の保存再取得、実Supabaseの同時接続は未確認。DB適用は別途明示承認後に行う。
+
+### 030の共有DB適用（2026-12-03）
+
+ユーザーの明示承認後、接続先 `clhhzwfofydvkdgvaanw`（gantt-v2 / main PRODUCTION）と029までの関連履歴、030テーブル／履歴の未作成を照合。SQL Editorで030本体と移行履歴登録を同じトランザクションでコミットし、PostgRESTへスキーマ再読込を通知した。`030 applied`、履歴1件、RLS有効、3ポリシーを確認。DBに記録した移行本体とローカルSQLのSHA256はともに `ac287d7f41de31c86d3e57c20c10dbee02dec8a884af2aee53caf21a0756e8b9`。028の`app_members`は未作成のままで、030以外の移行は適用していない。
+
+`projectAppearance.sql`相当の検証を実DBでもBEGIN〜ROLLBACKで実行。既存案件に触れないよう、保存・削除対象をテスト案件IDに絞った。owner保存、editor更新、viewer / limited_viewer / vendorの同一設定取得、読み取り専用ロールの保存拒否、非参加者・他案件・匿名の拒否、古いversion更新の不成立、直接削除の拒否、テスト案件削除時の連動削除が成功。結果`030 permission tests passed; rolled back`を確認し、テストAuthユーザー・テスト案件の残存はいずれも0件。
+
+適用前後・検証後に案件3件、タスク70件、連絡先440件が一致。参加判定関数の定義MD5も `9e8b41410294f2351346dd8bff4f1b86` のまま。匿名SELECT不可、authenticatedのSELECT / INSERT / UPDATE可・DELETE不可を確認し、実際の行単位許可／拒否は上記ロール切替SQLで検証した。RESTで`project_appearance?select=project_id,version&limit=0`が200となり、データを取得せずスキーマ反映を確認。制限環境では名前解決に失敗したため、REST確認はネットワーク権限付きで実行した。
+
+未確認：別アカウント・別環境での実画面操作、実Supabaseの複数接続競合。本番アプリコードの配備は今回実施していない。
