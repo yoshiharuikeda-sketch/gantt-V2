@@ -509,7 +509,9 @@ export function GanttChart() {
       {appearanceStatus?.error && <div role="alert" className="flex items-center gap-2 bg-red-50 px-3 py-2 text-sm text-red-700">
         {appearanceStatus.error}<Button variant="outline" size="xs" onClick={() => { if (appearanceKey) void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined) }}>再読み込み</Button>
       </div>}
-      <p role="status" className="px-3 text-xs text-muted-foreground">{!appearanceStatus || appearanceStatus.loading ? '表示設定を読み込み中…' : appearanceStatus.saving ? '表示設定を保存中…' : appearanceStatus.error ? '' : '表示設定はプロジェクト内で共有されます。'}</p>
+      {(!appearanceStatus || appearanceStatus.loading || appearanceStatus.saving) && <p role="status" className="px-3 text-xs text-muted-foreground">
+        {!appearanceStatus || appearanceStatus.loading ? '表示設定を読み込み中…' : '表示設定を保存中…'}
+      </p>}
       {(hierarchyError || undoError) && <p role="alert" className="px-3 py-2 text-sm text-red-700 bg-red-50">{hierarchyError || undoError}</p>}
       {/* Main area */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row" style={{ pointerEvents: hierarchyBusy ? 'none' : undefined }} aria-busy={hierarchyBusy}>
