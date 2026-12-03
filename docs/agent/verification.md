@@ -70,3 +70,12 @@ SQLは自動接続コマンド未整備。各ファイルのfixture／権限条�
 設定はAuthの本人 `user_metadata.directory_hidden_columns` に保存する。`/api/directory/preferences` は台帳利用権限と同一Originを確認し、本人セッションの `auth.updateUser` だけを使う。対象ユーザーIDを受け付けず、他のユーザーや台帳データは更新しない。DB移行は不要。全Authユーザーのメタデータを比較する読み取りは自動承認が過剰アクセスとして拒否したため未実施。本人の画面での実保存と、本人限定APIのコード確認を根拠とする。
 
 2026-11-19 CSV取り込みの無効理由：ユーザーのプレビュー448件中10件にメール不備またはCSV内重複があり、全件取り込みを停止していた。該当行番号・不備だけの絞り込み・明示的な不備行除外を追加。除外は初期オフで、不備修正または明示選択なしでは保存しない。重複は先行した正常行を残す。不備の行でも元のセル値を表示する。対象Lint・型検査・CSV単体9件成功。取込操作は未実行、DB変更なし。開発画面更新でファイル選択がリセットされたため、再選択が必要。
+
+## プロジェクト共通の表示設定（030）
+
+- `node --test tests/sharedAppearanceClient.test.ts tests/barAppearance.test.ts tests/bulkBarAppearance.test.ts tests/timelineAxis.test.ts tests/ganttSeparators.test.ts`：41件成功。
+- `node --test tests/sharedAppearanceClient.test.ts tests/taskResponsibility.test.ts tests/pdfExport.test.ts`：40件成功（共有クライアント6件は上記と重複）。連続保存の直列化・失敗復元・競合拒否・古い取得結果の無視・初期取得失敗・プロジェクト分離を検証。
+- `npx tsc --noEmit --incremental false`：成功。変更対象Lintは`GanttLeftPanel.tsx`に既存18エラー・9警告があり、チェックポイント`9622be2`とルール別件数が一致。他の変更対象は成功。
+- `PGLITE_MODULE=/private/tmp/gantt-appearance-validation/node_modules/@electric-sql/pglite/dist/index.js node tests/runVendorGuestSql.mjs` と `DIRECTORY_ONLY=1` を付けた実行が成功。後者は028を飛ばす共有DB互換経路。`projectAppearance.sql`で全参加ロールの共有読み取り、owner / editor更新、閲覧者の更新・挿入拒否、他案件・非参加者・匿名の拒否、version条件付き更新、直接削除拒否、案件削除時の連動削除をBEGIN〜ROLLBACKで確認。
+- 隔離コピーで`npm run build -- --webpack`成功。制限環境でGoogle Fonts取得に失敗したため、ネットワーク権限付きで再実行した。
+- 共有DBへの030適用、実ブラウザで別アカウント・別環境の保存再取得、実Supabaseの同時接続は未確認。DB適用は別途明示承認後に行う。

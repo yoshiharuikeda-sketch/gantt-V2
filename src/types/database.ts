@@ -224,6 +224,12 @@ export type TaskHistory = {
 export type Database = {
   public: {
     Tables: {
+      project_appearance: {
+        Row: { project_id: string; preferences: Json; version: number }
+        Insert: { project_id: string; preferences: Json; version: number }
+        Update: { preferences: Json; version: number }
+        Relationships: []
+      }
       contacts: { Row: { name: string; email: string; department: string }; Insert: never; Update: never; Relationships: [] }
       app_members: {
         Row: { user_id: string; kind: 'internal' | 'external'; role: 'admin' | 'member'; status: 'active' | 'suspended'; joined_at: string; suspended_at: string | null; changed_by: string | null }

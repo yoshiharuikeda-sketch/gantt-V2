@@ -87,6 +87,7 @@ type CellId = { taskId: string; col: GanttColKey }
 type ActiveCell = CellId & { fromKey: boolean }
 
 interface GanttLeftPanelProps {
+  appearanceReadOnly: boolean
   separators: GanttSeparator[]
   onAddSeparator: (taskId: string, position: 'before' | 'after') => void
   onChangeSeparator: (separator: GanttSeparator) => void
@@ -625,7 +626,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange }: GanttLeftPanelProps) {
   const collapsedPhaseIds = useUiStore(s => s.collapsedPhaseIds)
   const togglePhaseCollapse = useUiStore(s => s.togglePhaseCollapse)
   const currentUserId = useProjectStore((s) => s.currentUserId)
@@ -3036,7 +3037,7 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
         >
           {renderedRows.map((entry, visualIndex) => {
             if (entry.kind === 'separator') return <GanttSeparatorRow key={`separator-${entry.separator.id}`} separator={entry.separator}
-              height={rowHeight} onChange={onChangeSeparator} onDelete={() => onDeleteSeparator(entry.separator.id)} />
+              height={rowHeight} readOnly={appearanceReadOnly} onChange={onChangeSeparator} onDelete={() => onDeleteSeparator(entry.separator.id)} />
             const { task, wbsNumber } = entry.row
 
             const cutCols = cellCutRect && cellCutRect.rowIds.includes(task.id)
@@ -3168,9 +3169,9 @@ export function GanttLeftPanel({ separators, onAddSeparator, onChangeSeparator, 
 
       {contextMenu != null && (
         <ContextMenu
-          onInsertSeparatorAbove={!separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'before')
+          onInsertSeparatorAbove={!appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'before')
             ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'before') } : undefined}
-          onInsertSeparatorBelow={!separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'after')
+          onInsertSeparatorBelow={!appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'after')
             ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'after') } : undefined}
           x={contextMenu.x}
           y={contextMenu.y}

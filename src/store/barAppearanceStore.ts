@@ -1,22 +1,32 @@
 import { create } from 'zustand'
-import { DEFAULT_BAR_PREFERENCES, readBarPreferences, type BarPreferences } from '@/lib/utils/barAppearance'
+import { readBarPreferences, type BarPreferences } from '@/lib/utils/barAppearance'
+import { SharedAppearanceClient } from '@/lib/utils/sharedAppearanceClient'
 
 interface BarAppearanceStore {
   preferences: Record<string, BarPreferences>
-  load: (key: string) => void
-  save: (key: string, preferences: BarPreferences) => void
+  status: Record<string, { error: string | null; loading: boolean; saving: boolean }>
+  load: (key: string, legacyKey?: string) => Promise<boolean>
+  save: (key: string, preferences: BarPreferences) => Promise<boolean>
 }
-export const useBarAppearanceStore = create<BarAppearanceStore>((set) => ({
+export const useBarAppearanceStore = create<BarAppearanceStore>(() => ({
   preferences: {},
-  load: (key) => {
-    let preferences = DEFAULT_BAR_PREFERENCES
-    try { preferences = readBarPreferences(JSON.parse(localStorage.getItem(key) ?? 'null')) }
-    catch { /* Invalid or unavailable storage falls back to the standard appearance. */ }
-    set(s => ({ preferences: { ...s.preferences, [key]: preferences } }))
+  status: {},
+  load: async (key, legacyKey) => {
+    const loaded = await persistence.load(key)
+    if (loaded && legacyKey && persistence.isEmpty(key)) {
+      let stored: string | null = null
+      try { stored = localStorage.getItem(legacyKey) } catch { /* DB settings remain available without browser storage. */ }
+      if (stored) {
+        try { return await persistence.save(key, readBarPreferences(JSON.parse(stored))) }
+        catch { /* Ignore malformed legacy settings. */ }
+      }
+    }
+    return loaded
   },
-  save: (key, preferences) => {
-    set(s => ({ preferences: { ...s.preferences, [key]: preferences } }))
-    try { localStorage.setItem(key, JSON.stringify(preferences)) }
-    catch { /* Display changes remain usable when browser storage is unavailable. */ }
-  },
+  save: (key, preferences) => persistence.save(key, preferences),
 }))
+
+const persistence = new SharedAppearanceClient(readBarPreferences,
+  (key, preferences) => useBarAppearanceStore.setState(state => ({ preferences: { ...state.preferences, [key]: preferences } })),
+  (key, error, loading, saving) => useBarAppearanceStore.setState(state => ({ status: { ...state.status, [key]: { error, loading, saving } } })),
+)

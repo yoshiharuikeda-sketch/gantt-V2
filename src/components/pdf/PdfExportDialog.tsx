@@ -63,7 +63,10 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   const role = useProjectStore(s => s.currentUserRole)
   const snapshots = useSnapshotStore(s => s.snapshots).filter(s => s.project_id === project.id)
   const canUseSnapshots = role === 'owner' || role === 'editor'
-  const appearance = useBarAppearanceStore(s => s.preferences[`gantt-bars:${userId}:${project.id}`] ?? DEFAULT_BAR_PREFERENCES)
+  const appearance = useBarAppearanceStore(s => s.preferences[project.id] ?? DEFAULT_BAR_PREFERENCES)
+  const appearanceStatus = useBarAppearanceStore(s => s.status[project.id])
+  const appearanceReady = !!appearanceStatus && !appearanceStatus.loading && !appearanceStatus.saving && !appearanceStatus.error
+  useEffect(() => { void useBarAppearanceStore.getState().load(project.id) }, [project.id])
   const [settings, setSettings] = useState<PdfExportSettings>(() => ({ title: null, sourceId: 'current', ...taskDateRange(liveTasks), columns: ['wbs', 'name', 'start_date', 'end_date'], taskIds: liveTasks.map(t => t.id), paper: 'A4', orientation: 'landscape', showTodayLine: false, logo: null }))
   const [presets, setPresets] = useState<PdfPreset[]>([])
   const [presetId, setPresetId] = useState('')
@@ -192,6 +195,7 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   if (!validSource || missingCount) previewReason = '出力元・タスクの選択を確認してください。'
   else if (!selectedCount) previewReason = 'プレビューするタスクを選択してください。'
   else if (logoLoading) previewReason = 'ロゴを読み込んでいます…'
+  if (!appearanceReady) previewReason = appearanceStatus?.error || '表示設定を読み込み・保存しています…'
   const header = pdfHeaderTexts(project, settings)
   const previewPayload = JSON.stringify({ settings: { ...settings, collapsedPhaseIds: [...collapsedPhaseIds] }, appearance })
   return <>
@@ -296,7 +300,10 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
         <Button variant="outline" aria-label="保存した出力設定を削除" disabled={!presetId || exporting} onClick={deletePreset}><Trash2 className="size-4" />選択中の設定を削除</Button>
       </PdfSettingsSection>
     </div>
-    <PdfPreview key={project.id} autoUpdateToken={previewAutoUpdate} projectId={project.id} payload={previewPayload} disabledReason={previewReason} />
+    {appearanceReady ? <PdfPreview key={project.id} autoUpdateToken={previewAutoUpdate} projectId={project.id} payload={previewPayload} disabledReason={previewReason} />
+      : <div role="status" className="p-3 text-sm text-muted-foreground">{previewReason}
+        {appearanceStatus?.error && <Button variant="outline" size="sm" onClick={() => { void useBarAppearanceStore.getState().load(project.id) }}>再読み込み</Button>}
+      </div>}
     </div>
     <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
       <div className="min-w-0 flex-1">{error && <p role="alert" className="text-sm text-destructive">{error}</p>}<p role="status" className="text-xs text-muted-foreground">{exporting ? 'PDFを生成しています…' : logoLoading ? 'ロゴを読み込んでいます…' : notice || `${selectedCount}タスク・${settings.paper}${settings.orientation === 'portrait' ? '縦' : '横'}`}</p></div>

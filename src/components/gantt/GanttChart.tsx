@@ -59,18 +59,29 @@ export function GanttChart() {
   const permissions = useProjectStore((s) => s.permissions)
   const currentProject = useProjectStore((s) => s.currentProject)
   const currentUserId = useProjectStore(s => s.currentUserId)
-  const appearanceKey = currentProject && currentUserId ? `gantt-bars:${currentUserId}:${currentProject.id}` : null
+  const canManageAppearance = permissions?.role === 'owner' || permissions?.role === 'editor'
+  const appearanceKey = currentProject?.id ?? null
   const preferences = useBarAppearanceStore(s => appearanceKey ? s.preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES : DEFAULT_BAR_PREFERENCES)
   const loadAppearance = useBarAppearanceStore(s => s.load)
   const saveAppearance = useBarAppearanceStore(s => s.save)
-  useEffect(() => { if (appearanceKey) loadAppearance(appearanceKey) }, [appearanceKey, loadAppearance])
+  const appearanceStatus = useBarAppearanceStore(s => appearanceKey ? s.status[appearanceKey] : undefined)
+  const canEditAppearance = !!appearanceKey && !!appearanceStatus && !appearanceStatus.loading && !appearanceStatus.error &&
+    canManageAppearance
+  useEffect(() => {
+    if (!appearanceKey) return
+    const refresh = () => { void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined) }
+    refresh()
+    window.addEventListener('focus', refresh)
+    const interval = window.setInterval(refresh, 30_000)
+    return () => { window.removeEventListener('focus', refresh); window.clearInterval(interval) }
+  }, [appearanceKey, loadAppearance, canManageAppearance, currentUserId])
   const [appearanceOpen, setAppearanceOpen] = useState(false)
   const appearanceButtonRef = useRef<HTMLButtonElement>(null)
   const closeAppearance = () => { setAppearanceOpen(false); appearanceButtonRef.current?.focus() }
   const [barMenu, setBarMenu] = useState<{ taskId: string; anchorRect: PopupAnchor } | null>(null)
   const closeBarMenu = useCallback(() => setBarMenu(null), [])
   const openBarMenu = (e: React.MouseEvent<HTMLDivElement>, taskId: string) => {
-    if (!appearanceKey) return
+    if (!appearanceKey || !canEditAppearance) return
     e.preventDefault()
     e.stopPropagation()
     const bounds = e.currentTarget.getBoundingClientRect()
@@ -81,7 +92,7 @@ export function GanttChart() {
   const foldedRanges = useMemo(() => readFoldedRanges(preferences.foldedRanges), [preferences.foldedRanges])
   const separators = useMemo(() => preferences.separators ?? [], [preferences.separators])
   const saveSeparators = (next: GanttSeparator[]) => {
-    if (appearanceKey) saveAppearance(appearanceKey, { ...preferences, separators: next })
+    if (appearanceKey && canEditAppearance) void saveAppearance(appearanceKey, { ...preferences, separators: next })
   }
   const addSeparator = (taskId: string, position: 'before' | 'after') => {
     if (separators.some(separator => separator.taskId === taskId && separator.position === position)) return
@@ -103,12 +114,13 @@ export function GanttChart() {
   }, [])
   const { pushCommand, undo, redo, canUndo, canRedo, error: undoError } = useUndoRedo(() => activeCellRef.current || hierarchyBusyRef.current)
   const commitAppearance = (next: typeof preferences) => {
-    if (!appearanceKey) return
+    if (!appearanceKey || !canEditAppearance) return
     const before = appearanceSnapshot(useBarAppearanceStore.getState().preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES)
     const after = appearanceSnapshot(next)
     if (JSON.stringify(before) === JSON.stringify(after)) return
-    saveAppearance(appearanceKey, next)
-    pushCommand({ type: 'bar_appearance', key: appearanceKey, before, after })
+    void saveAppearance(appearanceKey, next).then(saved => {
+      if (saved) pushCommand({ type: 'bar_appearance', key: appearanceKey, before, after })
+    })
   }
 
 
@@ -296,7 +308,7 @@ export function GanttChart() {
   }, [axis, foldWidth, timelineStart, timelineEnd, setDayWidth])
 
   const saveFoldedRanges = (next: FoldedDateRange[]) => {
-    if (!appearanceKey) return
+    if (!appearanceKey || !canEditAppearance) return
     const viewport = scrollRef.current
     if (viewport) zoomAnchor.current = { day: axis.dayAtX(viewport.scrollLeft), viewportRatio: 0 }
     periodDays.current = null
@@ -421,20 +433,20 @@ export function GanttChart() {
         if (e.key === 'Escape' && !bulkAppearanceOpen && !barMenu && !barDetail) setSelectedBarIds([])
       }}>
       {barDetail && <TaskDetailModal task={barDetail} open onClose={() => setBarDetailId(null)} />}
-      {bulkAppearanceOpen && appearanceKey && <BulkBarAppearanceDialog groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} ids={activeBarIds} preferences={preferences}
+      {bulkAppearanceOpen && canEditAppearance && <BulkBarAppearanceDialog groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} ids={activeBarIds} preferences={preferences}
         onApply={commitAppearance} onClose={() => setBulkAppearanceOpen(false)} />}
-      {barMenu && barMenuTask && appearanceKey && <BarAppearanceContextMenu key={barMenu.taskId}
+      {barMenu && barMenuTask && canEditAppearance && <BarAppearanceContextMenu key={barMenu.taskId}
         groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} anchorRect={barMenu.anchorRect} selectedIds={barContextTargets(activeBarIds, barMenuTask.id)}
         isGroup={displayRows.tasks.some(t => t.id === barMenuTask.id && t.children.length > 0)} task={barMenuTask} preferences={preferences}
         onChange={commitAppearance} onClose={closeBarMenu} />}
       {/* Top bar */}
       <div className="workspace-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
         <div className="flex items-center gap-2">
-          {appearanceKey && <Button ref={appearanceButtonRef} variant="outline" size="xs" aria-expanded={appearanceOpen} aria-controls="bar-appearance-panel"
+          {canEditAppearance && <Button ref={appearanceButtonRef} variant="outline" size="xs" aria-expanded={appearanceOpen} aria-controls="bar-appearance-panel"
             onClick={() => setAppearanceOpen(open => !open)}><SlidersHorizontal className="size-3.5" />表示設定</Button>}
           {activeBarIds.length > 0 && <>
             <span className="text-xs" role="status">{activeBarIds.length}件選択中</span>
-            <Button variant="outline" size="xs" disabled={!appearanceKey} onClick={() => setBulkAppearanceOpen(true)}>見た目を変更</Button>
+            <Button variant="outline" size="xs" disabled={!canEditAppearance} onClick={() => setBulkAppearanceOpen(true)}>見た目を変更</Button>
             <Button variant="ghost" size="xs" onClick={() => setSelectedBarIds([])}>選択解除</Button>
           </>}
           <span className="workspace-border mx-1 h-5 border-l" aria-hidden="true" />
@@ -494,6 +506,10 @@ export function GanttChart() {
         </div>
       </div>
 
+      {appearanceStatus?.error && <div role="alert" className="flex items-center gap-2 bg-red-50 px-3 py-2 text-sm text-red-700">
+        {appearanceStatus.error}<Button variant="outline" size="xs" onClick={() => { if (appearanceKey) void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined) }}>再読み込み</Button>
+      </div>}
+      <p role="status" className="px-3 text-xs text-muted-foreground">{!appearanceStatus || appearanceStatus.loading ? '表示設定を読み込み中…' : appearanceStatus.saving ? '表示設定を保存中…' : appearanceStatus.error ? '' : '表示設定はプロジェクト内で共有されます。'}</p>
       {(hierarchyError || undoError) && <p role="alert" className="px-3 py-2 text-sm text-red-700 bg-red-50">{hierarchyError || undoError}</p>}
       {/* Main area */}
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row" style={{ pointerEvents: hierarchyBusy ? 'none' : undefined }} aria-busy={hierarchyBusy}>
@@ -513,6 +529,7 @@ export function GanttChart() {
             onAddSeparator={addSeparator}
             onChangeSeparator={next => saveSeparators(separators.map(separator => separator.id === next.id ? next : separator))}
             onDeleteSeparator={id => saveSeparators(separators.filter(separator => separator.id !== id))}
+            appearanceReadOnly={!canEditAppearance}
             columnMenuDisabled={cellEditing || hierarchyBusy}
             key={ganttColumns.join(',')}
             tasks={displayRows.tasks}
@@ -565,7 +582,7 @@ export function GanttChart() {
             {/* Sticky header */}
             <div className="sticky top-0 z-20">
               <GanttHeader key={zoomLevel} axis={axis} columns={gridColumns} foldedRanges={foldedRanges}
-                disabled={draggingTaskId !== null || !appearanceKey}
+                disabled={draggingTaskId !== null || !canEditAppearance}
                 onFold={range => saveFoldedRanges([...foldedRanges, range])}
                 onRestore={range => saveFoldedRanges(foldedRanges.filter(item => item.start !== range.start || item.end !== range.end))}
                 onRestoreAll={() => saveFoldedRanges([])} />
@@ -590,8 +607,8 @@ export function GanttChart() {
               ))}
 
               {/* Today line */}
-              {(!axis.isHidden(new Date()) || preferences.todayLine?.mode === 'progress') && <TodayLine x={Math.max(0, Math.min(totalWidth, todayX))} width={totalWidth} height={totalHeight} progressPoints={progressPoints} appearance={preferences.todayLine ?? DEFAULT_TODAY_LINE}
-                onChange={todayLine => { if (appearanceKey) saveAppearance(appearanceKey, { ...preferences, todayLine }) }} />}
+              {(!axis.isHidden(new Date()) || preferences.todayLine?.mode === 'progress') && <TodayLine readOnly={!canEditAppearance} x={Math.max(0, Math.min(totalWidth, todayX))} width={totalWidth} height={totalHeight} progressPoints={progressPoints} appearance={preferences.todayLine ?? DEFAULT_TODAY_LINE}
+                onChange={todayLine => { if (appearanceKey && canEditAppearance) void saveAppearance(appearanceKey, { ...preferences, todayLine }) }} />}
 
               {/* Task bars — one TooltipProvider for all bars to avoid per-bar provider overhead */}
               {axis.folds.map(fold => <div key={fold.range.start} aria-hidden="true" className="workspace-surface pointer-events-none absolute inset-y-0 z-[1] border-x border-slate-200"
@@ -645,7 +662,7 @@ export function GanttChart() {
           </div>
         </div>
         </div>
-        {appearanceOpen && appearanceKey && <BarAppearanceSettings key={appearanceKey} onClose={closeAppearance}
+        {appearanceOpen && canEditAppearance && appearanceKey && <BarAppearanceSettings key={appearanceKey} onClose={closeAppearance}
           groups={displayRows.tasks.filter(t => t.children.length > 0)} preferences={preferences}
           onChange={commitAppearance} />}
       </div>

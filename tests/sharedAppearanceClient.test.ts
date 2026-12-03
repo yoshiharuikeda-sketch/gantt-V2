@@ -1,0 +1,117 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { SharedAppearanceClient } from '../src/lib/utils/sharedAppearanceClient.ts'
+
+function fixture(request: typeof fetch) {
+  let displayed = ''
+  let error: string | null = null
+  let saving = false
+  const client = new SharedAppearanceClient(value => typeof value === 'string' ? value : 'default',
+    (_key, value) => { displayed = value },
+    (_key, nextError, _loading, nextSaving) => { error = nextError; saving = nextSaving }, request)
+  return { client, view: () => ({ displayed, error, saving }) }
+}
+const json = (value: unknown, status = 200) => Response.json(value, { status })
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+test('loads shared DB settings without account or browser storage keys', async () => {
+  const calls: string[] = []
+  const { client, view } = fixture(async input => {
+    calls.push(String(input))
+    return json({ data: { preferences: 'shared', version: 3 } })
+  })
+  assert.equal(await client.load('project-1'), true)
+  assert.equal(view().displayed, 'shared')
+  assert.deepEqual(calls, ['/api/projects/project-1/appearance'])
+})
+
+test('serializes rapid edits using the last confirmed DB version', async () => {
+  const first = deferred<Response>()
+  const writes: { preferences: string; version: number }[] = []
+  const { client, view } = fixture(async (_input, init) => {
+    if (!init?.body) return json({ data: { preferences: 'initial', version: 4 } })
+    const body = JSON.parse(String(init.body))
+    writes.push(body)
+    return writes.length === 1 ? first.promise : json({ data: { preferences: body.preferences, version: body.version + 1 } })
+  })
+  await client.load('p')
+  const a = client.save('p', 'a')
+  const b = client.save('p', 'b')
+  await Promise.resolve()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(view(), { displayed: 'b', error: null, saving: true })
+  first.resolve(json({ data: { preferences: 'a', version: 5 } }))
+  assert.deepEqual(await Promise.all([a, b]), [true, true])
+  assert.deepEqual(writes, [{ preferences: 'a', version: 4 }, { preferences: 'b', version: 5 }])
+  assert.deepEqual(view(), { displayed: 'b', error: null, saving: false })
+})
+
+test('conflict rolls back optimistic edits and cancels queued writes', async () => {
+  let writes = 0
+  const { client, view } = fixture(async (_input, init) => {
+    if (!init?.body) return json({ data: { preferences: 'confirmed', version: 1 } })
+    writes++
+    return json({ error: 'conflict' }, 409)
+  })
+  await client.load('p')
+  assert.deepEqual(await Promise.all([client.save('p', 'a'), client.save('p', 'b')]), [false, false])
+  assert.equal(writes, 1)
+  assert.equal(view().displayed, 'confirmed')
+  assert.ok(view().error)
+  assert.equal(view().saving, false)
+})
+
+test('a stale read cannot overwrite a later save', async () => {
+  const read = deferred<Response>()
+  let reads = 0
+  const { client, view } = fixture(async (_input, init) => {
+    if (init?.body) return json({ data: { preferences: 'new', version: 2 } })
+    return ++reads === 1 ? json({ data: { preferences: 'old', version: 1 } }) : read.promise
+  })
+  await client.load('p')
+  const refresh = client.load('p')
+  await client.save('p', 'new')
+  read.resolve(json({ data: { preferences: 'old', version: 1 } }))
+  assert.equal(await refresh, false)
+  assert.equal(view().displayed, 'new')
+})
+
+test('failed initial load blocks saves; empty DB starts at version zero', async () => {
+  let fail = true
+  let writtenVersion = -1
+  const { client, view } = fixture(async (_input, init) => {
+    if (init?.body) {
+      writtenVersion = JSON.parse(String(init.body)).version
+      return json({ data: { preferences: 'migrated', version: 1 } })
+    }
+    return fail ? json({ error: 'DB unavailable' }, 500) : json({ data: null })
+  })
+  assert.equal(await client.load('p'), false)
+  assert.equal(await client.save('p', 'x'), false)
+  assert.equal(view().error, 'DB unavailable')
+  fail = false
+  await client.load('p')
+  assert.equal(client.isEmpty('p'), true)
+  await client.save('p', 'migrated')
+  assert.equal(writtenVersion, 0)
+  assert.equal(client.isEmpty('p'), false)
+})
+
+test('projects keep independent versions and values', async () => {
+  const { client, view } = fixture(async (input, init) => {
+    const name = String(input).includes('/a/') ? 'a' : 'b'
+    if (!init?.body) return json({ data: { preferences: name, version: name === 'a' ? 2 : 8 } })
+    const body = JSON.parse(String(init.body))
+    assert.equal(body.version, name === 'a' ? 2 : 8)
+    return json({ data: { preferences: body.preferences, version: body.version + 1 } })
+  })
+  await client.load('a')
+  await client.load('b')
+  assert.equal(await client.save('a', 'a2'), true)
+  assert.equal(await client.save('b', 'b2'), true)
+  assert.equal(view().displayed, 'b2')
+})

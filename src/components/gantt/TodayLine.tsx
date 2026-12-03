@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button'
 import { BarColorPalette } from './BarColorPalette'
 import { DEFAULT_TODAY_LINE, TODAY_LINE_STYLES, todayLineDashArray, validTodayLineStyle, type TodayLineAppearance } from '@/lib/utils/todayLineAppearance'
 
-export function TodayLine({ x, appearance, onChange, progressPoints, width, height }: {
+export function TodayLine({ x, appearance, onChange, progressPoints, width, height, readOnly = false }: {
+  readOnly?: boolean
   x: number
   progressPoints?: string
   width?: number
@@ -37,17 +38,18 @@ export function TodayLine({ x, appearance, onChange, progressPoints, width, heig
       window.removeEventListener('scroll', dismiss, true)
     }
   }, [menu])
-  const openEditor = () => { setMenu(null); setEditing(true) }
+  const openEditor = () => { if (!readOnly) { setMenu(null); setEditing(true) } }
   return <>
     {appearance.mode === 'progress' && progressPoints && <svg width={width} height={height} aria-label="稲妻線" className="pointer-events-none absolute left-0 top-0 z-10 overflow-hidden">
-      <polyline points={progressPoints} fill="none" stroke={appearance.color} strokeWidth={2} strokeLinejoin="round" strokeDasharray={todayLineDashArray(appearance.style)} className="cursor-context-menu" style={{ pointerEvents: 'stroke' }} onClick={openEditor} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); setMenu({ x: event.clientX, y: event.clientY }) }} />
+      <polyline points={progressPoints} fill="none" stroke={appearance.color} strokeWidth={2} strokeLinejoin="round" strokeDasharray={todayLineDashArray(appearance.style)} className="cursor-context-menu" style={{ pointerEvents: 'stroke' }} onClick={openEditor} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); if (!readOnly) setMenu({ x: event.clientX, y: event.clientY }) }} />
     </svg>}
-    <button ref={lineRef} type="button" aria-label="今日の日付線の表示設定" aria-haspopup="menu"
-      title="今日の日付線（右クリックで色・線の種類を変更）"
+    <button ref={lineRef} disabled={readOnly} type="button" aria-label="今日の日付線の表示設定" aria-haspopup="menu"
+      title={readOnly ? '今日の日付線' : '今日の日付線（右クリックで色・線の種類を変更）'}
       className="absolute inset-y-0 z-10 w-3 cursor-context-menu rounded-none hover:bg-blue-400/10 focus-visible:outline-2 focus-visible:outline-indigo-500"
       style={{ left: x - 5, ...(appearance.mode === 'progress' ? { bottom: 'auto', height: 12 } : {}) }} onClick={openEditor}
       onContextMenu={event => {
         event.preventDefault(); event.stopPropagation()
+        if (readOnly) return
         const bounds = event.currentTarget.getBoundingClientRect()
         setMenu({ x: event.clientX || bounds.right, y: event.clientY || bounds.top })
       }}>
@@ -68,7 +70,7 @@ export function TodayLine({ x, appearance, onChange, progressPoints, width, heig
     <Dialog open={editing} onOpenChange={open => { setEditing(open); if (!open) lineRef.current?.focus({ preventScroll: true }) }}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogTitle>今日の日付線の表示設定</DialogTitle>
-        <DialogDescription>変更はすぐに反映され、このブラウザに自分用の設定として保存されます。</DialogDescription>
+        <DialogDescription>変更はすぐに反映され、プロジェクト共通の設定としてデータベースに保存されます。</DialogDescription>
         <label className="grid gap-1 text-xs">表示する線<select className="rounded-md border bg-background p-2 text-sm" value={appearance.mode ?? 'today'} onChange={event => onChange({ ...appearance, mode: event.target.value === 'progress' ? 'progress' : 'today' })}><option value="today">今日の日付線</option><option value="progress">稲妻線</option></select></label>
         {appearance.mode === 'progress' && <p className="text-xs text-muted-foreground">各行の進捗%位置を結びます。フェーズ行は対象外です。</p>}
         <BarColorPalette color={appearance.color} label="線の色" onChange={color => onChange({ ...appearance, color })} />

@@ -153,8 +153,9 @@ export function useUndoRedo(isEditing: () => boolean) {
     try {
       if (cmd.type === 'bar_appearance') {
         const store = useBarAppearanceStore.getState()
-        store.save(cmd.key, restoreAppearance(store.preferences[cmd.key] ?? DEFAULT_BAR_PREFERENCES,
+        const saved = await store.save(cmd.key, restoreAppearance(store.preferences[cmd.key] ?? DEFAULT_BAR_PREFERENCES,
           direction === 'undo' ? cmd.before : cmd.after))
+        if (!saved) throw new Error('表示設定を保存できませんでした。再読み込みしてください。')
       } else if (cmd.type === 'hierarchy') {
         await saveHierarchy(cmd.projectId, direction === 'undo' ? cmd.before : cmd.after,
           direction === 'undo' ? cmd.after : cmd.before)
