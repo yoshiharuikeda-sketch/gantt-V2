@@ -13,7 +13,7 @@ export class SharedAppearanceClient<T> {
     read: (value: unknown) => T,
     publish: (key: string, preferences: T) => void,
     status: (key: string, error: string | null, loading: boolean, saving: boolean) => void,
-    request: typeof fetch = fetch,
+    request: typeof fetch = (...args) => globalThis.fetch(...args),
   ) { this.read = read; this.publish = publish; this.status = status; this.request = request }
 
   isEmpty(key: string) { return this.records.get(key)?.version === 0 }

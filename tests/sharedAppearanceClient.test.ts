@@ -115,3 +115,21 @@ test('projects keep independent versions and values', async () => {
   assert.equal(await client.save('b', 'b2'), true)
   assert.equal(view().displayed, 'b2')
 })
+
+test('default transport preserves the global fetch receiver for reads and writes', async () => {
+  const originalFetch = globalThis.fetch
+  const methods: string[] = []
+  globalThis.fetch = function (this: unknown, _input, init) {
+    if (this !== globalThis) throw new TypeError('Illegal invocation')
+    methods.push(init?.method ?? 'GET')
+    return Promise.resolve(json({ data: { preferences: 'shared', version: init?.method === 'PUT' ? 2 : 1 } }))
+  }
+  try {
+    const client = new SharedAppearanceClient(value => value, () => {}, () => {})
+    assert.equal(await client.load('p'), true)
+    assert.equal(await client.save('p', 'shared'), true)
+    assert.deepEqual(methods, ['GET', 'PUT'])
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
