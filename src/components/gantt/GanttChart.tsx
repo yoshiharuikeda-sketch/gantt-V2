@@ -26,6 +26,7 @@ import { selectBar, barContextTargets, appearanceSnapshot } from '@/lib/utils/bu
 import { BulkBarAppearanceDialog } from './BulkBarAppearanceDialog'
 import { BarAppearanceSettings } from './BarAppearanceSettings'
 import { BarAppearanceContextMenu } from './BarAppearanceContextMenu'
+import { toggleCollapsedPhase } from '@/lib/utils/collapsedPreferences'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { DEFAULT_BAR_PREFERENCES, resolveBarAppearance } from '@/lib/utils/barAppearance'
 import { GanttLeftPanel } from './GanttLeftPanel'
@@ -53,7 +54,6 @@ export function GanttChart() {
   const filteredTasks = useVendorFilter()
   const dayWidth = useUiStore((s) => s.dayWidth)
   const zoomLevel: ZoomLevel = dayWidth >= 28 ? 'day' : dayWidth >= 7 ? 'week' : 'month'
-  const collapsedPhaseIds = useUiStore((s) => s.collapsedPhaseIds)
   const ganttColumns = useUiStore((s) => s.ganttColumns)
   const setDayWidth = useUiStore((s) => s.setDayWidth)
   const permissions = useProjectStore((s) => s.permissions)
@@ -62,6 +62,7 @@ export function GanttChart() {
   const canManageAppearance = permissions?.role === 'owner' || permissions?.role === 'editor'
   const appearanceKey = currentProject?.id ?? null
   const preferences = useBarAppearanceStore(s => appearanceKey ? s.preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES : DEFAULT_BAR_PREFERENCES)
+  const collapsedPhaseIds = useMemo(() => new Set(preferences.collapsedPhaseIds ?? []), [preferences.collapsedPhaseIds])
   const loadAppearance = useBarAppearanceStore(s => s.load)
   const saveAppearance = useBarAppearanceStore(s => s.save)
   const appearanceStatus = useBarAppearanceStore(s => appearanceKey ? s.status[appearanceKey] : undefined)
@@ -69,7 +70,7 @@ export function GanttChart() {
     canManageAppearance
   useEffect(() => {
     if (!appearanceKey) return
-    const refresh = () => { void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined) }
+    const refresh = () => { void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined, canManageAppearance && currentUserId ? `gantt-collapsed:${currentUserId}:${appearanceKey}` : undefined) }
     refresh()
     window.addEventListener('focus', refresh)
     const interval = window.setInterval(refresh, 30_000)
@@ -507,7 +508,7 @@ export function GanttChart() {
       </div>
 
       {appearanceStatus?.error && <div role="alert" className="flex items-center gap-2 bg-red-50 px-3 py-2 text-sm text-red-700">
-        {appearanceStatus.error}<Button variant="outline" size="xs" onClick={() => { if (appearanceKey) void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined) }}>再読み込み</Button>
+        {appearanceStatus.error}<Button variant="outline" size="xs" onClick={() => { if (appearanceKey) void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined, canManageAppearance && currentUserId ? `gantt-collapsed:${currentUserId}:${appearanceKey}` : undefined) }}>再読み込み</Button>
       </div>}
       {(!appearanceStatus || appearanceStatus.loading || appearanceStatus.saving) && <p role="status" className="px-3 text-xs text-muted-foreground">
         {!appearanceStatus || appearanceStatus.loading ? '表示設定を読み込み中…' : '表示設定を保存中…'}
@@ -527,6 +528,12 @@ export function GanttChart() {
           style={{ width: leftWidth, maxWidth: '65%', scrollbarWidth: 'none' }}
         >
           <GanttLeftPanel
+            collapsedPhaseIds={collapsedPhaseIds}
+            onTogglePhaseCollapse={id => {
+              if (!appearanceKey || !canEditAppearance) return
+              const latest = useBarAppearanceStore.getState().preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES
+              void saveAppearance(appearanceKey, toggleCollapsedPhase(latest, id))
+            }}
             separators={separators}
             onAddSeparator={addSeparator}
             onChangeSeparator={next => saveSeparators(separators.map(separator => separator.id === next.id ? next : separator))}

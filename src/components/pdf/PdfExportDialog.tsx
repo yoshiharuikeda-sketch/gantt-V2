@@ -6,7 +6,6 @@ import { MAX_PROJECT_TITLE_LENGTH } from '@/lib/utils/projectTitle'
 import { ChevronDown, Download, FileDown, Save, Trash2, Upload, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
-import { useUiStore } from '@/store/uiStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useSnapshotStore } from '@/store/snapshotStore'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
@@ -59,11 +58,11 @@ export function PdfExportDialog() {
 }
 function PdfExportForm({ project, userId }: { project: Project; userId: string }) {
   const liveTasks = useVendorFilter().filter(t => t.project_id === project.id)
-  const collapsedPhaseIds = useUiStore(s => s.collapsedPhaseIds)
   const role = useProjectStore(s => s.currentUserRole)
   const snapshots = useSnapshotStore(s => s.snapshots).filter(s => s.project_id === project.id)
   const canUseSnapshots = role === 'owner' || role === 'editor'
   const appearance = useBarAppearanceStore(s => s.preferences[project.id] ?? DEFAULT_BAR_PREFERENCES)
+  const collapsedPhaseIds = appearance.collapsedPhaseIds ?? []
   const appearanceStatus = useBarAppearanceStore(s => s.status[project.id])
   const appearanceReady = !!appearanceStatus && !appearanceStatus.loading && !appearanceStatus.saving && !appearanceStatus.error
   useEffect(() => { void useBarAppearanceStore.getState().load(project.id) }, [project.id])

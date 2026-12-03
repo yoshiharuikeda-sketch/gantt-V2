@@ -54,8 +54,6 @@ export function ProjectView({
   const setSnapshots = useSnapshotStore((s) => s.setSnapshots)
   const viewMode = useUiStore((s) => s.viewMode)
   const setViewMode = useUiStore((s) => s.setViewMode)
-  const loadCollapsedPhases = useUiStore(s => s.loadCollapsedPhases)
-  useEffect(() => { loadCollapsedPhases(currentUser.id, project.id) }, [currentUser.id, project.id, loadCollapsedPhases])
   const permissions = useProjectStore((s) => s.permissions)
   const [reportMode, setReportMode] = useState(!!initialBaselineId)
   const savedReports = useSnapshotStore(s => s.snapshots)

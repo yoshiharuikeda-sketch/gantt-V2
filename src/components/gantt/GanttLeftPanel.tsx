@@ -87,6 +87,8 @@ type CellId = { taskId: string; col: GanttColKey }
 type ActiveCell = CellId & { fromKey: boolean }
 
 interface GanttLeftPanelProps {
+  collapsedPhaseIds: Set<string>
+  onTogglePhaseCollapse: (id: string) => void
   appearanceReadOnly: boolean
   separators: GanttSeparator[]
   onAddSeparator: (taskId: string, position: 'before' | 'after') => void
@@ -116,6 +118,7 @@ interface GanttLeftPanelProps {
 
 interface TaskRowProps {
   collapsed: boolean
+  collapseDisabled: boolean
   onToggleCollapse: (id: string) => void
   task: TaskWithBaseline
   rowHeight: number
@@ -165,6 +168,7 @@ interface TaskRowProps {
 
 function TaskRow({
   collapsed,
+  collapseDisabled,
   onToggleCollapse,
   task,
   rowHeight,
@@ -361,7 +365,7 @@ function TaskRow({
                   <button type="button" className="absolute w-5 h-6 inline-flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:bg-indigo-100/60 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-40"
                     style={{ left: 8 + indentPx }}
                     aria-label={`${task.name}を${collapsed ? '展開' : '折りたたむ'}`}
-                    aria-expanded={!collapsed} disabled={activeCell !== null}
+                    aria-expanded={!collapsed} disabled={collapseDisabled || activeCell !== null}
                     onMouseDown={e => e.stopPropagation()}
                     onDoubleClick={e => e.stopPropagation()}
                     onClick={e => { e.stopPropagation(); onToggleCollapse(task.id) }}>
@@ -626,9 +630,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange }: GanttLeftPanelProps) {
-  const collapsedPhaseIds = useUiStore(s => s.collapsedPhaseIds)
-  const togglePhaseCollapse = useUiStore(s => s.togglePhaseCollapse)
+export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange }: GanttLeftPanelProps) {
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const upsertTask = useTaskStore((s) => s.upsertTask)
@@ -794,13 +796,13 @@ export function GanttLeftPanel({ appearanceReadOnly, separators, onAddSeparator,
   useEffect(() => { onRowCountChange?.(renderedRows.length + emptyCount) }, [onRowCountChange, renderedRows.length, emptyCount])
 
   const handleToggleCollapse = (id: string) => {
-    if (activeCell) return
+    if (activeCell || appearanceReadOnly) return
     setSelectedCell(null)
     setSelectedRowId(id)
     setSelectedRowIds(new Set([id]))
     setSelectionAnchor(null)
     setSelectionHead(null)
-    togglePhaseCollapse(id)
+    onTogglePhaseCollapse(id)
   }
 
   const detailTask = detailTaskId != null
@@ -3047,6 +3049,7 @@ export function GanttLeftPanel({ appearanceReadOnly, separators, onAddSeparator,
               <TaskRow
                 key={task.id}
                 collapsed={collapsedPhaseIds.has(task.id)}
+                collapseDisabled={appearanceReadOnly}
                 onToggleCollapse={handleToggleCollapse}
                 task={task}
                 rowHeight={rowHeight}

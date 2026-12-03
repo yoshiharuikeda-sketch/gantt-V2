@@ -156,3 +156,9 @@
 - Vercelの本番ビルド・TypeScript検査が成功し、デプロイ`dpl_7kS4MxwqdsgR8oZeuir4j6ksEyHC`がREADY、`https://gantt-v2.vercel.app`が同デプロイを参照することを`vercel inspect`で確認。ログイン画面200と実ブラウザのフォーム表示、公開JS内の共有DBホスト`clhhzwfofydvkdgvaanw.supabase.co`、未認証ページ／新APIからログインへの307転送を確認した。
 - 本番環境変数はsensitive型のためCLI取得では空欄となることをメタデータで確認し、値の変更は行っていない。移行030は前作業で同じ共有DBへ適用済み。
 - 未確認：本番での認証後の表示設定保存・再取得、別アカウント／別環境での画面同期。ローカル画面での読み込みと実DBでの権限検証とは区別する。
+
+## タスク行の折りたたみも共有保存（2026-12-03）
+
+- 根拠：`BarPreferences.collapsedPhaseIds`、`collapsedPreferences.ts`、`GanttChart`／`GanttLeftPanel`／`PdfExportDialog`。従来共有対象外だったタスク行の折りたたみを、既存`project_appearance.preferences`のJSON項目へ統合。`uiStore`のユーザー・端末別保存を廃止し、左右パネルとPDFは同じ共有設定を参照する。変更は既存表示設定と同じowner / editor限定。追加DB移行は不要。
+- 既存DBのバー設定を保持しつつ、折りたたみ共有フィールドが未設定の場合だけowner / editorの旧端末状態を取り込む。明示的な空配列を含め共有値を優先し、直列保存・競合拒否・保存失敗時の復元は既存共通クライアントを利用する。
+- 型検査・関連単体39件・PDF関連23件成功。対象Lintは左パネルの既存18エラー・9警告のみ。実ブラウザの保存・再取得と別アカウントでの同期は、検証ブラウザのログイン・編集権限が揃わず未確認。[検証記録](verification.md)参照。

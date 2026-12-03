@@ -1,3 +1,4 @@
+import { readCollapsedPhaseIds } from './collapsedPreferences.ts'
 import { readTodayLineAppearance, type TodayLineAppearance } from './todayLineAppearance.ts'
 import { readGanttSeparators, type GanttSeparator } from './ganttSeparators.ts'
 import { readFoldedRanges, type FoldedDateRange } from './timelineAxis.ts'
@@ -9,7 +10,7 @@ export const LABEL_ALIGNMENTS = { left: '左', center: '中央', right: '右' } 
 export type LabelAlignment = keyof typeof LABEL_ALIGNMENTS
 export type BarStyle = keyof typeof BAR_STYLES
 export type BarAppearance = { color: string | null; style: BarStyle; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
-export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[] }
+export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[] }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
 export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
 
@@ -45,6 +46,7 @@ export function readBarPreferences(value: unknown): BarPreferences {
     ...('groupDefaults' in value ? readAppearance(value.groupDefaults) : {}) }, tasks,
     ...('todayLine' in value ? { todayLine: readTodayLineAppearance(value.todayLine) } : {}),
     ...('separators' in value ? { separators: readGanttSeparators(value.separators) } : {}),
+    ...('collapsedPhaseIds' in value ? { collapsedPhaseIds: readCollapsedPhaseIds(value.collapsedPhaseIds) } : {}),
     ...('foldedRanges' in value ? { foldedRanges: readFoldedRanges(value.foldedRanges) } : {}) }
 }
 export function resolveBarAppearance(preferences: BarPreferences, task: { id: string; status: string }, kind: 'task' | 'phase' | 'milestone' = 'task') {
