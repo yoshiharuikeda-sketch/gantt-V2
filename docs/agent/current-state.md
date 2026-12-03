@@ -149,3 +149,10 @@
 - 根拠：`030_project_appearance.sql`、`/api/projects/[id]/appearance`、`barAppearanceStore`、`sharedAppearanceClient`。表示設定パネルのバー・文字、今日線、区切り行、期間の折りたたみをブラウザのユーザー別保存からプロジェクト共通DB保存へ変更。全参加者が読み取り、owner / editorだけが変更する。初回の旧設定引継ぎ、保存の直列化・失敗復元、versionによる競合拒否、フォーカス・定期再取得を実装。
 - 型検査、関連単体75件（重複除外）、変更対象Lintの既存差分比較、隔離webpack本番build、PGliteの001〜030と028を飛ばす経路の権限・回帰検証が成功。左パネルの既存Lint18エラー・9警告は継続。
 - 2026-12-03の明示承認後、共有DB `clhhzwfofydvkdgvaanw` へ030を適用。移行履歴1件・RLS・3ポリシー・ソースSHA256一致・REST 200を確認。実DBで保存／取得・ロール別の許可／拒否・version条件・連動削除をBEGIN〜ROLLBACKで検証し、テストAuthユーザー／案件の残存0件、既存件数と参加判定関数ハッシュの不変を確認。未完了：本番配備・実ブラウザでの別アカウント／別環境・実Supabase同時接続は未確認。表示列・幅・ズーム・画面テーマ・タスク行の折りたたみ・PDF出力プリセットは共有対象外。[検証記録](verification.md)参照。
+
+## Vercel本番配備（2026-12-03）
+
+- ユーザーの明示依頼でコミット`a1d6fee`を既存Vercelプロジェクト`gantt-v2`（`prj_7A7BdIupLYfQk1iExjhmFNhtbsnf`）へ配備。表示設定のDB保存とfetch呼び出し修正を含む。GitのクリーンなHEADを一時ディレクトリへ展開し、既存の本番環境変数を使って`vercel deploy --prod --yes`を実行した。
+- Vercelの本番ビルド・TypeScript検査が成功し、デプロイ`dpl_7kS4MxwqdsgR8oZeuir4j6ksEyHC`がREADY、`https://gantt-v2.vercel.app`が同デプロイを参照することを`vercel inspect`で確認。ログイン画面200と実ブラウザのフォーム表示、公開JS内の共有DBホスト`clhhzwfofydvkdgvaanw.supabase.co`、未認証ページ／新APIからログインへの307転送を確認した。
+- 本番環境変数はsensitive型のためCLI取得では空欄となることをメタデータで確認し、値の変更は行っていない。移行030は前作業で同じ共有DBへ適用済み。
+- 未確認：本番での認証後の表示設定保存・再取得、別アカウント／別環境での画面同期。ローカル画面での読み込みと実DBでの権限検証とは区別する。
