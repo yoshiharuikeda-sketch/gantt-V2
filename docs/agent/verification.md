@@ -95,3 +95,5 @@ SQLは自動接続コマンド未整備。各ファイルのfixture／権限条�
 `collapsedPersistence.test.ts`を端末保存の旧仕様から共有保存へ更新。`collapsedPhaseIds`のAPI正規化・JSON往復、IDの検証・重複排除・件数制限、既存バー設定を維持した旧端末状態の移行、共有値（空配列を含む）の優先、別クライアントでの保存・再取得・プロジェクト分離を5件で確認。`collapsedTasks`・`sharedAppearanceClient`・`barAppearance`・`bulkBarAppearance`を合わせた39件、PDF関連23件、型検査が成功。対象Lintは左パネルの既存18エラー・9警告のみで、それ以外は成功。JSON列内の項目追加なのでDB移行・RLS変更はない。
 
 ブラウザ確認では、組み込みブラウザは未ログイン、Chromeは別アカウントで対象案件へアクセスできず、閲覧可能なテスト工程表でも編集権限がなかったため、実画面での折りたたみ保存操作は未確認。単体テストの別クライアント確認を実アカウントでの画面確認とは扱わない。
+
+2026-12-03：修正コミット`053fb54`をVercel本番へ配備。ビルド・TypeScript検査成功、デプロイ`dpl_3VvMdoEHPRCraDtn4TpJmvpswptt`がREADYとなり、`gantt-v2.vercel.app`への割当を確認。認証後の実画面保存・別アカウントでの同期は上記のとおり未確認。

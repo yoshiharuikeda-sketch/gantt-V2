@@ -162,3 +162,5 @@
 - 根拠：`BarPreferences.collapsedPhaseIds`、`collapsedPreferences.ts`、`GanttChart`／`GanttLeftPanel`／`PdfExportDialog`。従来共有対象外だったタスク行の折りたたみを、既存`project_appearance.preferences`のJSON項目へ統合。`uiStore`のユーザー・端末別保存を廃止し、左右パネルとPDFは同じ共有設定を参照する。変更は既存表示設定と同じowner / editor限定。追加DB移行は不要。
 - 既存DBのバー設定を保持しつつ、折りたたみ共有フィールドが未設定の場合だけowner / editorの旧端末状態を取り込む。明示的な空配列を含め共有値を優先し、直列保存・競合拒否・保存失敗時の復元は既存共通クライアントを利用する。
 - 型検査・関連単体39件・PDF関連23件成功。対象Lintは左パネルの既存18エラー・9警告のみ。実ブラウザの保存・再取得と別アカウントでの同期は、検証ブラウザのログイン・編集権限が揃わず未確認。[検証記録](verification.md)参照。
+
+2026-12-03：修正コミット`053fb54`をVercel本番へ配備。ビルド・TypeScript検査成功、デプロイ`dpl_3VvMdoEHPRCraDtn4TpJmvpswptt`がREADYとなり、`gantt-v2.vercel.app`への割当を確認。認証後の実画面保存・別アカウントでの同期は上記のとおり未確認。
