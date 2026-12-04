@@ -5,18 +5,24 @@ import { DIRECTORY_FIELDS, csvFieldsForKind, previewDirectoryCsv, parseCsv, type
 import type { DirectoryContact } from '@/lib/vendor/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { DIRECTORY_COLUMNS, type DirectoryColumn } from '@/lib/utils/directoryColumns'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { columnsForDirectoryKind, getVisibleDirectoryColumns, matchesDirectoryQuery, type DirectoryColumn, type DirectoryKind } from '@/lib/utils/directoryColumns'
 import { Plus, Upload, Columns3 } from 'lucide-react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 
 const labels = { name: '氏名', email: 'メールアドレス', company_name: '会社名', kind: '社内／社外', name_kana: '名前（カナ）', employee_number: '職番', employee_category: '社員区分', primary_department: '所属１（主務）' }
-const empty = { name_kana: '', employee_number: '', employee_category: '', primary_department: '', name: '', email: '', company_name: '', kind: 'external' as 'internal' | 'external' }
+const empty = { name_kana: '', employee_number: '', employee_category: '', primary_department: '', name: '', email: '', company_name: '', kind: 'external' as DirectoryKind }
 export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenColumns?: DirectoryColumn[] }) {
   const [hiddenColumns, setHiddenColumns] = useState(initialHiddenColumns)
   const [columnsOpen, setColumnsOpen] = useState(false)
   const [columnsSaving, setColumnsSaving] = useState(false)
   const [columnsError, setColumnsError] = useState('')
-  const visibleColumns = DIRECTORY_COLUMNS.filter(column => !hiddenColumns.includes(column.key))
+  const [kind, setKind] = useState<DirectoryKind>('internal')
+  const tabColumns = columnsForDirectoryKind(kind)
+  const visibleColumns = getVisibleDirectoryColumns(kind, hiddenColumns)
+  const tabColumnKeys = new Set(tabColumns.map(column => column.key))
+  const effectiveHiddenForTab = tabColumns.filter(column => !visibleColumns.some(visible => visible.key === column.key)).map(column => column.key)
+  const otherTabHidden = hiddenColumns.filter(key => !tabColumnKeys.has(key))
   async function saveColumns(next: DirectoryColumn[]) {
     setColumnsSaving(true); setColumnsError('')
     try {
@@ -34,7 +40,6 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
   const [membershipReady, setMembershipReady] = useState(true)
   const [people, setPeople] = useState<{ email: string; status: string }[]>([])
   const [query, setQuery] = useState('')
-  const [kind, setKind] = useState('all')
   const [draft, setDraft] = useState(empty)
   const [editing, setEditing] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
@@ -56,6 +61,10 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
     setEmployeeFieldsAvailable(json.employeeFieldsAvailable === true); setContacts(json.data); setPeople(json.people || []); setMembershipReady(json.membershipReady !== false)
   }, [])
   useEffect(() => { const timer = window.setTimeout(() => { void load().catch(err => setError(err.message)) }, 0); return () => window.clearTimeout(timer) }, [load])
+  const internalContacts = useMemo(() => contacts.filter(c => c.kind === 'internal'), [contacts])
+  const externalContacts = useMemo(() => contacts.filter(c => c.kind === 'external'), [contacts])
+  const internalMatches = useMemo(() => internalContacts.filter(c => matchesDirectoryQuery(c, query)), [internalContacts, query])
+  const externalMatches = useMemo(() => externalContacts.filter(c => matchesDirectoryQuery(c, query)), [externalContacts, query])
   const preview = useMemo(() => previewDirectoryCsv(csv, mapping, csvKind, contacts.map(c => c.email)), [csv, mapping, contacts, csvKind])
   const invalidRows = preview.filter(row => row.error)
   const importRows = preview.filter(row => !row.error)
@@ -77,12 +86,12 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
       <div className="max-w-2xl"><h1 className="text-xl font-semibold">メンバー管理</h1><p className="mt-2 text-sm text-muted-foreground">社内全員で閲覧・登録・編集できる共通の連絡先台帳です。プロジェクトへの参加状況に関係なく利用できます。</p></div>
       <div className="flex shrink-0 flex-wrap gap-2">
         <Dialog open={formOpen} onOpenChange={next => { if (!busy) setFormOpen(next) }}>
-          <DialogTrigger render={<Button disabled={busy} onClick={() => { setEditing(null); setDraft(empty); setError('') }} />}><Plus className="size-4" />メンバーを登録</DialogTrigger>
+          <DialogTrigger render={<Button disabled={busy} onClick={() => { setEditing(null); setDraft({ ...empty, kind }); setError('') }} />}><Plus className="size-4" />メンバーを登録</DialogTrigger>
           <DialogContent showCloseButton={!busy} className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
             <DialogHeader className="pr-8"><DialogTitle>{editing ? '連絡先の編集' : 'メンバーを登録'}</DialogTitle><DialogDescription>連絡先を台帳に登録します。アプリへの招待やプロジェクトへの共有は別途設定します。</DialogDescription></DialogHeader>
 <form className="space-y-4" onSubmit={async e => {
       e.preventDefault()
-      if (await mutate(editing ? 'PATCH' : 'POST', { name: draft.name, email: draft.email, company_name: draft.company_name, kind: draft.kind, ...(employeeFieldsAvailable ? { name_kana: draft.name_kana, employee_number: draft.employee_number, employee_category: draft.employee_category, primary_department: draft.primary_department } : {}), ...(editing ? { id: editing } : {}) })) { setDraft(empty); setEditing(null); setNotice('連絡先を保存しました。'); setFormOpen(false) }
+      if (await mutate(editing ? 'PATCH' : 'POST', { name: draft.name, email: draft.email, company_name: draft.company_name, kind: draft.kind, ...(employeeFieldsAvailable ? { name_kana: draft.name_kana, employee_number: draft.employee_number, employee_category: draft.employee_category, primary_department: draft.primary_department } : {}), ...(editing ? { id: editing } : {}) })) { setKind(draft.kind); setDraft(empty); setEditing(null); setNotice('連絡先を保存しました。'); setFormOpen(false) }
     }}>
       <fieldset disabled={busy} className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm">氏名<Input required maxLength={200} value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
@@ -93,7 +102,7 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
         {!employeeFieldsAvailable && <p className="text-xs text-muted-foreground sm:col-span-2">追加4項目はデータベースへの反映後に保存できます。</p>}
       </fieldset>
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
-      <Button disabled={busy}>{editing ? '変更を保存' : '登録する'}</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setFormOpen(false)}>キャンセル</Button>
+      <Button type="submit" disabled={busy}>{editing ? '変更を保存' : '登録する'}</Button><Button type="button" variant="ghost" disabled={busy} onClick={() => setFormOpen(false)}>キャンセル</Button>
     </form>
           </DialogContent>
         </Dialog>
@@ -147,20 +156,42 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
     </div>
     {error && !formOpen && !csvOpen && <p role="alert" className="text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}
-    <div className="flex flex-wrap gap-3"><Input className="max-w-md" aria-label="氏名・メール・会社を検索" placeholder="氏名・メール・会社を検索" value={query} onChange={e => setQuery(e.target.value)} /><select aria-label="区分で絞り込む" className="rounded border p-2" value={kind} onChange={e => setKind(e.target.value)}><option value="all">社内・社外すべて</option><option value="internal">社内</option><option value="external">社外</option></select>
-      <Dialog open={columnsOpen} onOpenChange={next => { if (!columnsSaving) setColumnsOpen(next) }}>
-        <DialogTrigger render={<Button variant="outline" className="sm:ml-auto" />}><Columns3 className="size-4" />表示する列</DialogTrigger>
-        <DialogContent showCloseButton={!columnsSaving} className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
-          <DialogHeader><DialogTitle>表示する列</DialogTitle><DialogDescription>この設定はあなたのアカウントだけに保存されます。他のユーザーの表示は変わりません。</DialogDescription></DialogHeader>
-          <fieldset disabled={columnsSaving} className="grid gap-3 sm:grid-cols-2">{DIRECTORY_COLUMNS.map(column => <label key={column.key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!hiddenColumns.includes(column.key)} disabled={visibleColumns.length === 1 && !hiddenColumns.includes(column.key)} onChange={e => { void saveColumns(e.target.checked ? hiddenColumns.filter(key => key !== column.key) : [...hiddenColumns, column.key]) }} />{column.label}</label>)}</fieldset>
-          {columnsError && <p role="alert" className="text-sm text-red-700">{columnsError}</p>}
-          <div className="flex items-center justify-between gap-3"><Button variant="outline" disabled={columnsSaving || !hiddenColumns.length} onClick={() => { void saveColumns([]) }}>すべて表示</Button><span className="text-xs text-muted-foreground" role="status">{columnsSaving ? '保存中…' : '変更は自動保存されます'}</span></div>
-        </DialogContent>
-      </Dialog>
-    </div>
-    <div className="overflow-auto rounded-lg border"><table className="w-full whitespace-nowrap text-left text-sm"><thead className="bg-muted"><tr>{visibleColumns.map(column => <th className="p-3" key={column.key}>{column.label}</th>)}</tr></thead><tbody>
-      {contacts.filter(c => (kind === 'all' || c.kind === kind) && `${c.name} ${c.email} ${c.company_name}`.toLowerCase().includes(query.toLowerCase())).map(c => <tr key={c.id} className="border-t">{visibleColumns.map(column => <td className={column.key === 'actions' ? 'space-x-2 p-3' : 'p-3'} key={column.key}>{column.key === 'actions' ? <><Button variant="outline" size="sm" disabled={busy} onClick={() => { setError(''); setFormOpen(true); setEditing(c.id); setDraft({ name_kana: c.name_kana || '', employee_number: c.employee_number || '', employee_category: c.employee_category || '', primary_department: c.primary_department || '', name: c.name, email: c.email, company_name: c.company_name, kind: c.kind }) }}>編集</Button><Button variant="ghost" size="sm" disabled={busy} onClick={async () => { if (await mutate('PATCH', { id: c.id, active: !c.active })) setNotice(c.active ? '無効化しました。関連リンクからはアクセスできません。' : '有効にしました。') }}>{c.active ? '無効化' : '有効化'}</Button></> : column.key === 'membership' ? c.kind === 'external' ? '—' : !membershipReady ? '移行前' : people.find(p => p.email === c.email)?.status === 'active' ? '参加中' : people.find(p => p.email === c.email)?.status === 'suspended' ? '停止中' : '未参加' : column.key === 'kind' ? c.kind === 'internal' ? '社内' : '社外' : column.key === 'active' ? c.active ? '有効' : '無効' : c[column.key] || '—'}</td>)}</tr>)}
-      {!contacts.length && <tr><td colSpan={visibleColumns.length} className="p-6 text-center text-muted-foreground">連絡先はまだ登録されていません。</td></tr>}
-    </tbody></table></div>
+    <Tabs value={kind} onValueChange={next => { if (next === 'internal' || next === 'external') setKind(next) }} className="space-y-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <TabsList aria-label="連絡先の区分">
+          <TabsTrigger value="internal">社内（{internalMatches.length}）</TabsTrigger>
+          <TabsTrigger value="external">社外（{externalMatches.length}）</TabsTrigger>
+        </TabsList>
+        <Input className="max-w-md" aria-label="氏名・所属・メール・会社を検索" placeholder="氏名・所属・メール・会社を検索" value={query} onChange={e => setQuery(e.target.value)} />
+        <Dialog open={columnsOpen} onOpenChange={next => { if (!columnsSaving) setColumnsOpen(next) }}>
+          <DialogTrigger render={<Button variant="outline" className="sm:ml-auto" />}><Columns3 className="size-4" />表示する列</DialogTrigger>
+          <DialogContent showCloseButton={!columnsSaving} className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+            <DialogHeader><DialogTitle>表示する列</DialogTitle><DialogDescription>この設定はあなたのアカウントだけに保存されます。他のユーザーの表示は変わりません。</DialogDescription></DialogHeader>
+            <fieldset disabled={columnsSaving} className="grid gap-3 sm:grid-cols-2">{tabColumns.map(column => {
+              const checked = visibleColumns.some(visible => visible.key === column.key)
+              return <label key={column.key} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={checked} disabled={visibleColumns.length === 1 && checked} onChange={e => {
+                const nextTabHidden = e.target.checked
+                  ? effectiveHiddenForTab.filter(key => key !== column.key)
+                  : [...effectiveHiddenForTab, column.key]
+                void saveColumns([...otherTabHidden, ...nextTabHidden])
+              }} />{column.label}</label>
+            })}</fieldset>
+            {columnsError && <p role="alert" className="text-sm text-red-700">{columnsError}</p>}
+            <div className="flex items-center justify-between gap-3"><Button variant="outline" disabled={columnsSaving || !effectiveHiddenForTab.length} onClick={() => { void saveColumns(otherTabHidden) }}>すべて表示</Button><span className="text-xs text-muted-foreground" role="status">{columnsSaving ? '保存中…' : '変更は自動保存されます'}</span></div>
+          </DialogContent>
+        </Dialog>
+      </div>
+      {(['internal', 'external'] as const).map(tabKind => {
+        const rows = tabKind === 'internal' ? internalMatches : externalMatches
+        const totalForTab = tabKind === 'internal' ? internalContacts.length : externalContacts.length
+        const cols = getVisibleDirectoryColumns(tabKind, hiddenColumns)
+        return <TabsContent key={tabKind} value={tabKind} className="mt-0">
+          <div className="overflow-auto rounded-lg border"><table className="w-full whitespace-nowrap text-left text-sm"><thead className="bg-muted"><tr>{cols.map(column => <th className="p-3" key={column.key}>{column.label}</th>)}</tr></thead><tbody>
+            {rows.map(c => <tr key={c.id} className="border-t">{cols.map(column => <td className="p-3" key={column.key}>{column.key === 'actions' ? <Button variant="outline" size="sm" disabled={busy} onClick={() => { setError(''); setFormOpen(true); setEditing(c.id); setDraft({ name_kana: c.name_kana || '', employee_number: c.employee_number || '', employee_category: c.employee_category || '', primary_department: c.primary_department || '', name: c.name, email: c.email, company_name: c.company_name, kind: c.kind }) }}>編集</Button> : column.key === 'membership' ? !membershipReady ? '移行前' : people.find(p => p.email === c.email)?.status === 'active' ? '参加中' : people.find(p => p.email === c.email)?.status === 'suspended' ? '停止中' : '未参加' : c[column.key] || '—'}</td>)}</tr>)}
+            {!rows.length && <tr><td colSpan={cols.length} className="p-6 text-center text-muted-foreground">{totalForTab ? '条件に一致する連絡先がありません。' : tabKind === 'internal' ? '社内の連絡先はまだ登録されていません。' : '社外の連絡先はまだ登録されていません。'}</td></tr>}
+          </tbody></table></div>
+        </TabsContent>
+      })}
+    </Tabs>
   </div>
 }
