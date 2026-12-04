@@ -1,4 +1,5 @@
 import { readCollapsedPhaseIds } from './collapsedPreferences.ts'
+import { readElapsedTimeSettings, type ElapsedTimeSettings } from './elapsedTime.ts'
 import { readTodayLineAppearance, type TodayLineAppearance } from './todayLineAppearance.ts'
 import { readGanttSeparators, type GanttSeparator } from './ganttSeparators.ts'
 import { readFoldedRanges, type FoldedDateRange } from './timelineAxis.ts'
@@ -6,11 +7,19 @@ import { readFoldedRanges, type FoldedDateRange } from './timelineAxis.ts'
 export const BAR_STYLES = {
   standard: '標準', rounded: '角丸', striped: 'ストライプ', line: '線',
 } as const
+export const LINE_PATTERNS = {
+  solid: '実線', wavy: '波線', dotted: '点線', dashed: '破線', double: '二重線',
+} as const
+export const LINE_END_CAPS = {
+  none: 'なし', arrow: '矢印', dot: '黒丸', bar: '縦線',
+} as const
 export const LABEL_ALIGNMENTS = { left: '左', center: '中央', right: '右' } as const
 export type LabelAlignment = keyof typeof LABEL_ALIGNMENTS
 export type BarStyle = keyof typeof BAR_STYLES
-export type BarAppearance = { color: string | null; style: BarStyle; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
-export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[] }
+export type LinePattern = keyof typeof LINE_PATTERNS
+export type LineEndCap = keyof typeof LINE_END_CAPS
+export type BarAppearance = { color: string | null; style: BarStyle; linePattern?: LinePattern; lineEndCap?: LineEndCap; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
+export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
 export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
 
@@ -20,6 +29,12 @@ export function validBarColor(value: unknown): value is string | null {
 export function validBarStyle(value: unknown): value is BarStyle {
   return typeof value === 'string' && Object.hasOwn(BAR_STYLES, value)
 }
+export function validLinePattern(value: unknown): value is LinePattern {
+  return typeof value === 'string' && Object.hasOwn(LINE_PATTERNS, value)
+}
+export function validLineEndCap(value: unknown): value is LineEndCap {
+  return typeof value === 'string' && Object.hasOwn(LINE_END_CAPS, value)
+}
 function readAppearance(value: unknown): Partial<BarAppearance> {
   if (!value || typeof value !== 'object') return {}
   const result: Partial<BarAppearance> = {}
@@ -28,6 +43,8 @@ function readAppearance(value: unknown): Partial<BarAppearance> {
     if (validBarStyle(value.style)) result.style = value.style
     else if (value.style === 'square' || value.style === 'outline') result.style = 'standard'
   }
+  if ('linePattern' in value && validLinePattern(value.linePattern)) result.linePattern = value.linePattern
+  if ('lineEndCap' in value && validLineEndCap(value.lineEndCap)) result.lineEndCap = value.lineEndCap
   if ('labelColor' in value && validBarColor(value.labelColor)) result.labelColor = value.labelColor
   if ('labelAlign' in value && validLabelAlignment(value.labelAlign)) result.labelAlign = value.labelAlign
   if ('hidden' in value && typeof value.hidden === 'boolean') result.hidden = value.hidden
@@ -47,6 +64,7 @@ export function readBarPreferences(value: unknown): BarPreferences {
     ...('todayLine' in value ? { todayLine: readTodayLineAppearance(value.todayLine) } : {}),
     ...('separators' in value ? { separators: readGanttSeparators(value.separators) } : {}),
     ...('collapsedPhaseIds' in value ? { collapsedPhaseIds: readCollapsedPhaseIds(value.collapsedPhaseIds) } : {}),
+    ...('elapsedTime' in value ? { elapsedTime: readElapsedTimeSettings(value.elapsedTime) } : {}),
     ...('foldedRanges' in value ? { foldedRanges: readFoldedRanges(value.foldedRanges) } : {}) }
 }
 export function resolveBarAppearance(preferences: BarPreferences, task: { id: string; status: string }, kind: 'task' | 'phase' | 'milestone' = 'task') {
@@ -60,7 +78,8 @@ export function barSurface(color: string, style: BarStyle) {
   if (style === 'line') return {
     borderRadius: 0,
     backgroundColor: 'transparent',
-    backgroundImage: `linear-gradient(to bottom, transparent calc(50% - 1px), ${barLineColor(color)} calc(50% - 1px), ${barLineColor(color)} calc(50% + 1px), transparent calc(50% + 1px))`,
+    // Position the 2px line near the bottom of the centered bar box so text + line sit centered in the row.
+    backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 3px), ${barLineColor(color)} calc(100% - 3px), ${barLineColor(color)} calc(100% - 1px), transparent calc(100% - 1px))`,
     border: 'none',
   }
   return {
@@ -119,4 +138,55 @@ export function milestoneLabelLayout(centerX: number, halfDiagonal: number, alig
   const width = Math.max(0, maximumWidth)
   return { left: alignment === 'right' ? centerX + halfDiagonal + gap : Math.max(0, centerX - width / 2), width,
     textAlign: alignment === 'right' ? 'left' as const : 'center' as const }
+}
+
+export type LineCapPlacement = 'inset' | 'seam' | 'none'
+
+export function lineBarSpan(
+  width: number,
+  endCap: LineEndCap,
+  compact = false,
+  leftCap: LineCapPlacement = 'inset',
+  rightCap: LineCapPlacement = 'inset',
+) {
+  const safeWidth = Math.max(0, width)
+  if (endCap === 'none') return { x1: 0, x2: safeWidth, capSize: 0 }
+  if (endCap === 'arrow') {
+    const maxCap = compact ? 5 : 7
+    const capSize = Math.min(maxCap, safeWidth / 2.2)
+    const inset = capSize * 0.8
+    const x1 = leftCap === 'inset' ? inset : 0
+    const x2 = rightCap === 'inset' ? Math.max(x1, safeWidth - inset) : safeWidth
+    return { x1, x2, capSize }
+  }
+  if (endCap === 'dot') {
+    const maxR = compact ? 2.4 : 3.5
+    const capSize = Math.min(maxR, safeWidth / 3.2)
+    const x1 = leftCap === 'inset' ? capSize : 0
+    const x2 = rightCap === 'inset' ? Math.max(x1, safeWidth - capSize) : safeWidth
+    return { x1, x2, capSize }
+  }
+  const strokeHalf = compact ? 0.75 : 1
+  const capSize = compact ? 5 : 8
+  const inset = Math.min(strokeHalf, safeWidth / 2)
+  const x1 = leftCap === 'inset' ? inset : 0
+  const x2 = rightCap === 'inset' ? Math.max(x1, safeWidth - inset) : safeWidth
+  return { x1, x2, capSize }
+}
+
+export function wavyLinePath(x1: number, x2: number, cy: number, amplitude = 2.2, halfWave = 5) {
+  if (x2 <= x1 + 0.01) return ''
+  const fmt = (n: number) => Number(n.toFixed(2))
+  let path = `M ${fmt(x1)} ${fmt(cy)}`
+  let x = x1
+  let sign = -1
+  while (x < x2 - 0.01) {
+    const step = Math.min(halfWave, x2 - x)
+    const nx = x + step
+    const ctrlY = cy + sign * amplitude * 2 * (step / halfWave)
+    path += ` Q ${fmt((x + nx) / 2)} ${fmt(ctrlY)} ${fmt(nx)} ${fmt(cy)}`
+    x = nx
+    sign = -sign
+  }
+  return path
 }

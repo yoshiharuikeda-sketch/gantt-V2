@@ -17,3 +17,11 @@ export function placePopupAwayFromAnchor(anchor: PopupAnchor, popup: { width: nu
   }).sort((a, b) => a.overlap - b.overlap || a.index - b.index)
     .map(({ left, top }) => ({ left, top }))[0]
 }
+
+export function clampPopupPosition(position: { left: number; top: number }, popup: { width: number; height: number }, viewport: { width: number; height: number }) {
+  const margin = 8
+  return {
+    left: Math.max(margin, Math.min(position.left, viewport.width - popup.width - margin)),
+    top: Math.max(margin, Math.min(position.top, viewport.height - popup.height - margin)),
+  }
+}

@@ -1,4 +1,7 @@
 import { orderHierarchy } from './taskHierarchy.ts'
+import type { BarStyle, LineCapPlacement, LineEndCap } from './barAppearance.ts'
+
+const DAY_MS = 86_400_000
 
 type Node = { id: string; parent_task_id: string | null; display_order: number }
 
@@ -37,4 +40,48 @@ export function intervalLanes<T extends { start_date: string | null; end_date: s
       return { task, lane }
     })
   return { bars, laneCount: ends.length }
+}
+
+type CollapsedCapItem = {
+  startDate: string
+  endDate: string
+  lane: number
+  style: BarStyle
+  endCap: LineEndCap
+  x: number
+  width: number
+}
+
+function shareJoinableSeam(prev: CollapsedCapItem, next: CollapsedCapItem): boolean {
+  if (prev.lane !== next.lane) return false
+  if (prev.startDate === prev.endDate || next.startDate === next.endDate) return false
+  if (prev.style !== 'line' || next.style !== 'line') return false
+  if (prev.endCap !== next.endCap || (prev.endCap !== 'dot' && prev.endCap !== 'bar')) return false
+  const prevEnd = Date.parse(`${prev.endDate}T00:00:00Z`)
+  const nextStart = Date.parse(`${next.startDate}T00:00:00Z`)
+  if (!Number.isFinite(prevEnd) || !Number.isFinite(nextStart) || nextStart - prevEnd !== DAY_MS) return false
+  return Math.abs((prev.x + prev.width) - next.x) < 0.5
+}
+
+export function collapsedLineCapPlacement(items: readonly CollapsedCapItem[], index: number): {
+  leftCap: LineCapPlacement
+  rightCap: LineCapPlacement
+} {
+  const current = items[index]
+  if (!current || current.style !== 'line' || (current.endCap !== 'dot' && current.endCap !== 'bar')) {
+    return { leftCap: 'inset', rightCap: 'inset' }
+  }
+  let prevOnLane: CollapsedCapItem | undefined
+  for (let i = index - 1; i >= 0; i--) {
+    if (items[i].lane === current.lane) { prevOnLane = items[i]; break }
+  }
+  let nextOnLane: CollapsedCapItem | undefined
+  for (let i = index + 1; i < items.length; i++) {
+    if (items[i].lane === current.lane) { nextOnLane = items[i]; break }
+  }
+  // Draw the single shared dot/bar on the right bar's seam (x=0) so it paints cleanly over both lines.
+  return {
+    leftCap: prevOnLane && shareJoinableSeam(prevOnLane, current) ? 'seam' : 'inset',
+    rightCap: nextOnLane && shareJoinableSeam(current, nextOnLane) ? 'none' : 'inset',
+  }
 }

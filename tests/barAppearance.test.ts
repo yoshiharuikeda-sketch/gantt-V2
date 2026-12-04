@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, barLineColor, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout } from '../src/lib/utils/barAppearance.ts'
+import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, barLineColor, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout, lineBarSpan, wavyLinePath } from '../src/lib/utils/barAppearance.ts'
 
 const task = { id: 'task', status: 'completed' }
 test('individual color and style independently inherit project defaults and reset', () => {
@@ -189,10 +189,50 @@ test('explicit black line colors are preserved instead of being replaced for dar
   assert.equal(barLineColor('#123456'), '#123456')
   const surface = barSurface('#000000', 'line')
   assert.ok(surface.backgroundImage?.includes('#000000'))
+  assert.ok(surface.backgroundImage?.includes('calc(100% - 3px)'))
   assert.ok(!surface.backgroundImage?.includes('light-dark'))
   const preferences = readBarPreferences({ defaults: { color: '#000000', style: 'line' } })
   for (const kind of ['task', 'phase'] as const) {
     const appearance = resolveBarAppearance(preferences, task, kind)
     assert.equal(barLineColor(appearance.color), '#000000')
   }
+})
+
+test('elapsedTime preferences survive JSON round trips and reject invalid values', () => {
+  const valid = readBarPreferences({ elapsedTime: { enabled: true, unit: 'week', startDate: '2026-05-01' } })
+  assert.deepEqual(valid.elapsedTime, { enabled: true, unit: 'week', startDate: '2026-05-01' })
+  assert.deepEqual(readBarPreferences(JSON.parse(JSON.stringify(valid))), valid)
+  const invalid = readBarPreferences({ elapsedTime: { enabled: 'true', unit: 'decade', startDate: '2026-02-30' } })
+  assert.deepEqual(invalid.elapsedTime, { enabled: false, unit: 'day', startDate: null })
+})
+
+test('line patterns and end caps persist, inherit, reject invalid values, and compute geometry safely', () => {
+  const preferences = readBarPreferences({
+    defaults: { style: 'line', linePattern: 'wavy', lineEndCap: 'arrow' },
+    groupDefaults: { style: 'line', linePattern: 'double', lineEndCap: 'bar' },
+    tasks: {
+      task: { linePattern: 'dashed', lineEndCap: 'dot' },
+      bad: { linePattern: 'zigzag', lineEndCap: 'star' },
+    },
+  })
+  const restored = readBarPreferences(JSON.parse(JSON.stringify(preferences)))
+  assert.equal(resolveBarAppearance(restored, task).linePattern, 'dashed')
+  assert.equal(resolveBarAppearance(restored, task).lineEndCap, 'dot')
+  assert.equal(resolveBarAppearance(restored, { id: 'other', status: 'in_progress' }).linePattern, 'wavy')
+  assert.equal(resolveBarAppearance(restored, { id: 'other', status: 'in_progress' }).lineEndCap, 'arrow')
+  assert.equal(resolveBarAppearance(restored, { id: 'group', status: 'in_progress' }, 'phase').linePattern, 'double')
+  assert.equal(resolveBarAppearance(restored, { id: 'group', status: 'in_progress' }, 'phase').lineEndCap, 'bar')
+  assert.equal(restored.tasks.bad.linePattern, undefined)
+  assert.equal(restored.tasks.bad.lineEndCap, undefined)
+
+  for (const cap of ['none', 'arrow', 'dot', 'bar'] as const) {
+    const narrow = lineBarSpan(6, cap)
+    assert.ok(narrow.x1 >= 0 && narrow.x2 >= narrow.x1 && narrow.x2 <= 6)
+    const wide = lineBarSpan(120, cap)
+    assert.ok(wide.x2 > wide.x1)
+  }
+  const wave = wavyLinePath(5, 45, 5)
+  assert.ok(wave.startsWith('M 5 5'))
+  assert.ok(wave.includes(' Q '))
+  assert.equal(wavyLinePath(10, 10, 5), '')
 })

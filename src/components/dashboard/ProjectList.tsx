@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, Tag, Layers, CirclePlay, Trash2 } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowRight, Building2, Tag, Layers, CirclePlay, Trash2 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useProjectStore } from '@/store/projectStore'
 import { matchesProjectView, type Organization } from '@/lib/utils/dashboardOrganization'
@@ -229,46 +229,90 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
         <span className="min-w-0 truncate text-xs text-slate-500">{hasSelection ? `選択中: ${selected.length}件` : 'プロジェクトを選択してください'}</span>
       </div>
       {filteredProjects.length === 0 && <p className="text-sm text-slate-500 py-8 text-center">{projects.length ? 'この分類のプロジェクトはありません。' : 'プロジェクトがまだありません。「新規プロジェクト作成」から始めてください。'}</p>}
-    <ul className="flex flex-wrap gap-4">
-      {filteredProjects.map((project) => (
-        <li key={project.id} data-selected={selectedIds.includes(project.id)} className={`workspace-project-card group relative flex h-44 w-60 shrink-0 flex-col rounded-xl border bg-white overflow-hidden ${selectedIds.includes(project.id) ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'}`}>
-          <button
-            onClick={() => handleClick(project)}
-            aria-label={`${project.name}を開く`} disabled={busy}
-            className="absolute inset-0 h-full w-full bg-white hover:bg-indigo-50 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500"
-          />
-          <div className="pointer-events-none relative flex min-h-0 w-full flex-1 flex-col items-stretch p-3">
-            <div className="mb-2 flex h-5 shrink-0 items-center justify-between gap-2">
-              <div className="h-1 w-10 shrink-0 rounded-full" style={{ backgroundColor: project.color || '#6366F1' }} />
+    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+      {filteredProjects.map((project) => {
+        const color = project.color || '#6366F1'
+        const isSelected = selectedIds.includes(project.id)
+        const projectLabels = organization.labels.filter(item =>
+          organization.assignments.find(a => a.projectId === project.id)?.labelIds.includes(item.id)
+        )
+        return (
+          <li
+            key={project.id}
+            data-selected={isSelected}
+            className={`workspace-project-card group relative flex min-h-44 flex-col overflow-hidden rounded-xl border bg-white shadow-xs transition-[transform,box-shadow,border-color,background-color] duration-150 hover:-translate-y-0.5 hover:shadow-md ${
+              isSelected ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'
+            }`}
+          >
+            <button
+              onClick={() => handleClick(project)}
+              aria-label={`${project.name}を開く`}
+              disabled={busy}
+              className="absolute inset-0 h-full w-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500"
+            />
+            <div
+              className="pointer-events-none relative flex min-h-10 shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2"
+              style={{
+                background: `linear-gradient(90deg, color-mix(in srgb, ${color} 16%, var(--workspace-surface, white)), color-mix(in srgb, ${color} 5%, var(--workspace-surface, white)))`,
+                borderColor: `color-mix(in srgb, ${color} 22%, var(--workspace-edge, #dce3ee))`,
+              }}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} aria-hidden="true" />
+                {project.project_number && (
+                  <span className="truncate font-mono text-xs font-semibold text-slate-800">
+                    {project.project_number}
+                  </span>
+                )}
+              </div>
               <div className="flex shrink-0 items-center gap-2">
-                <Badge variant={STATUS_VARIANTS[project.status]}>{STATUS_LABELS[project.status]}</Badge>
-                <input type="checkbox" checked={selectedIds.includes(project.id)} onChange={() => toggleSelection(project.id)}
-                  disabled={busy} aria-label={`${project.name}を選択`} className="pointer-events-auto size-3.5 accent-indigo-600" />
+                {project.status !== 'active' && (
+                  <Badge variant={STATUS_VARIANTS[project.status]}>{STATUS_LABELS[project.status]}</Badge>
+                )}
+                <label
+                  className="pointer-events-auto -m-1 inline-flex cursor-pointer items-center justify-center rounded p-1"
+                  onClick={e => e.stopPropagation()}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isSelected}
+                    onChange={() => toggleSelection(project.id)}
+                    disabled={busy}
+                    aria-label={`${project.name}を選択`}
+                    className="size-3.5 cursor-pointer rounded accent-indigo-600"
+                  />
+                </label>
               </div>
             </div>
 
-            <p className="mb-1 h-5 shrink-0 truncate text-sm font-semibold text-slate-900 group-hover:text-indigo-700 transition-colors">
-              {project.project_number}
-            </p>
+            <div className="pointer-events-none relative flex min-h-0 flex-1 flex-col gap-2 px-3.5 py-3">
+              <h3 className="min-h-10 text-sm leading-5 font-semibold text-slate-900 transition-colors group-hover:text-indigo-700 line-clamp-2 [overflow-wrap:anywhere]">
+                {project.name}
+              </h3>
 
-            <h3 className="text-sm font-semibold text-slate-900 group-hover:text-indigo-700 transition-colors line-clamp-2">
-              {project.name}
-            </h3>
+              {project.client_name && (
+                <p className="flex min-w-0 items-center gap-1.5 text-xs text-slate-500">
+                  <Building2 size={13} className="shrink-0 opacity-70" aria-hidden="true" />
+                  <span className="truncate">{project.client_name}</span>
+                </p>
+              )}
 
-            {project.client_name && (
-              <p className="mt-auto pt-2 text-xs text-slate-500 truncate">
-                {project.client_name}
-              </p>
-            )}
-          </div>
-          <div className="pointer-events-none relative flex h-11 shrink-0 items-center gap-2 border-t border-slate-100 px-3 py-2">
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-            {organization.labels.filter(item => organization.assignments.find(a => a.projectId === project.id)?.labelIds.includes(item.id))
-              .map(item => <Badge key={item.id} variant="secondary">{item.name}</Badge>)}
+              <div className="mt-auto flex min-h-6 items-center justify-between gap-2 pt-2">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                  {projectLabels.map(item => (
+                    <Badge key={item.id} variant="secondary">{item.name}</Badge>
+                  ))}
+                </div>
+                <ArrowRight
+                  size={14}
+                  aria-hidden="true"
+                  className="shrink-0 -translate-x-1 text-indigo-600 opacity-0 transition-all duration-150 group-hover:translate-x-0 group-hover:opacity-100"
+                />
+              </div>
             </div>
-          </div>
-        </li>
-      ))}
+          </li>
+        )
+      })}
     </ul>
     </div>
   )

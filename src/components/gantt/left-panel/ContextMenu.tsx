@@ -3,6 +3,8 @@ import React, { useState, useRef, useEffect } from 'react'
 // ─── ContextMenu ──────────────────────────────────────────────────────────────
 
 interface ContextMenuProps {
+  onOpenAppearance?: () => void
+  appearanceTargetCount?: number
   onInsertSeparatorAbove?: () => void
   onInsertSeparatorBelow?: () => void
   x: number
@@ -22,6 +24,8 @@ interface ContextMenuProps {
 }
 
 export function ContextMenu({
+  onOpenAppearance,
+  appearanceTargetCount,
   onInsertSeparatorAbove,
   onInsertSeparatorBelow,
   x,
@@ -82,6 +86,12 @@ export function ContextMenu({
     { label: '内容をクリア', shortcut: 'Delete', onClick: onDelete, disabled: !canEdit },
     { label: '行を削除', onClick: onDeleteRow ?? onDelete, disabled: !canEdit || !onDeleteRow, dividerBefore: true },
   )
+  if (onOpenAppearance) menuItems.push({
+    label: appearanceTargetCount && appearanceTargetCount > 1 ? `表示設定（${appearanceTargetCount}件）` : '表示設定',
+    onClick: onOpenAppearance,
+    disabled: false,
+    dividerBefore: true,
+  })
 
   return (
     <div

@@ -3,7 +3,7 @@
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
-import { placePopupAwayFromAnchor, type PopupAnchor } from "@/lib/utils/popupPlacement"
+import { clampPopupPosition, placePopupAwayFromAnchor, type PopupAnchor } from "@/lib/utils/popupPlacement"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { XIcon } from "lucide-react"
@@ -65,19 +65,28 @@ function DialogContent({
     else if (ref) ref.current = element
   }, [ref])
   const hasDragged = React.useRef(false)
+  const placedPosition = React.useRef<{ left: number; top: number } | null>(null)
   React.useLayoutEffect(() => {
     const popup = popupElement
     if (!popup || !anchorRect) return
-    const place = () => {
-      if (hasDragged.current) return
-      const next = placePopupAwayFromAnchor(anchorRect, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
-      Object.assign(popup.style, { left: `${next.left}px`, top: `${next.top}px`, transform: 'none', translate: 'none' })
+    const apply = (pos: { left: number; top: number }) => {
+      const maxHeight = Math.max(240, window.innerHeight - pos.top - 8)
+      Object.assign(popup.style, { left: `${pos.left}px`, top: `${pos.top}px`, maxHeight: `${maxHeight}px`, transform: 'none', translate: 'none' })
     }
-    place()
-    const observer = new ResizeObserver(place)
-    observer.observe(popup)
-    window.addEventListener('resize', place)
-    return () => { observer.disconnect(); window.removeEventListener('resize', place) }
+    if (!hasDragged.current) {
+      // Lock the initial placement on open so editing content height does not jump the popup under the pointer.
+      const next = placePopupAwayFromAnchor(anchorRect, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+      placedPosition.current = next
+      apply(next)
+    }
+    const onResize = () => {
+      if (hasDragged.current || !placedPosition.current) return
+      const clamped = clampPopupPosition(placedPosition.current, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+      placedPosition.current = clamped
+      apply(clamped)
+    }
+    window.addEventListener('resize', onResize)
+    return () => { window.removeEventListener('resize', onResize) }
   }, [anchorRect, popupElement])
   const dragCleanup = React.useRef<(() => void) | null>(null)
   React.useEffect(() => () => dragCleanup.current?.(), [])
@@ -92,7 +101,7 @@ function DialogContent({
           draggable && "[&_[data-slot=dialog-title]]:cursor-move [&_[data-slot=dialog-title]]:touch-none [&_[data-slot=dialog-title]]:select-none",
           className
         )}
-        style={{ ...style, ...(position ? { left: position.left, top: position.top, transform: "none", translate: "none" } : {}) }}
+        style={{ ...style, ...(position ? { left: position.left, top: position.top, maxHeight: undefined, transform: "none", translate: "none" } : {}) }}
         onPointerDown={event => {
           onPointerDown?.(event)
           if (event.defaultPrevented || !draggable || event.button !== 0 || !(event.target instanceof Element)
@@ -100,6 +109,7 @@ function DialogContent({
           hasDragged.current = true
           dragCleanup.current?.()
           const popup = event.currentTarget
+          popup.style.maxHeight = ''
           const bounds = popup.getBoundingClientRect()
           const pointerId = event.pointerId
           const startX = event.clientX, startY = event.clientY

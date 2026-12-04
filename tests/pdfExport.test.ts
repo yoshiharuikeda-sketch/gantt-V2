@@ -248,3 +248,43 @@ test('progress lines render with variable separator heights, pagination and coll
     assert.ok(collapsedPhaseIds.length ? doc.getPageCount() === 1 : doc.getPageCount() > 1)
   }
 })
+
+test('PDF elapsed time option validates presets and renders elapsed header row from appearance or PDF override', async () => {
+  const preset = { id: 'elapsed', name: '経過付き', settings: { ...config, elapsedTime: { enabled: true, unit: 'week' as const, startDate: '2026-02-08' } } }
+  assert.deepEqual(readPdfPresets(JSON.parse(JSON.stringify([preset]))), [preset])
+  for (const bad of [{ enabled: 'yes', unit: 'day', startDate: '2026-02-01' }, { enabled: true, unit: 'year', startDate: '2026-02-01' }, { enabled: true, unit: 'day', startDate: '2026-02-30' }, []]) {
+    assert.throws(() => parsePdfSettings({ ...config, elapsedTime: bad }))
+  }
+  const bytes = await renderSchedulePdf({
+    project: { name: '設備工事', client_name: null, project_number: null },
+    versionName: '現在',
+    tasks,
+    settings: config,
+    appearance: { ...DEFAULT_BAR_PREFERENCES, elapsedTime: { enabled: true, unit: 'week', startDate: '2026-02-08' } },
+  })
+  const doc = await PDFDocument.load(bytes)
+  const contents = doc.getPage(0).node.Contents()
+  assert.ok(contents instanceof PDFArray)
+  const stream = contents.lookup(0, PDFRawStream)
+  const operators = Buffer.from(decodePDFRawStream(stream).decode()).toString()
+  const font = fontkit.create(await readFile(new URL('../assets/fonts/NotoSansJP-Regular.ttf', import.meta.url)))
+  const encode = (text: string) => [...text].map(char => font.glyphForCodePoint(char.codePointAt(0) ?? 0).id.toString(16).padStart(4, '0')).join('')
+  assert.ok(operators.toLowerCase().includes(`<${encode('-1週')}>`))
+  assert.ok(operators.toLowerCase().includes(`<${encode('1週')}>`))
+})
+
+test('PDF renders every line pattern and end cap combination without error', async () => {
+  for (const linePattern of ['solid', 'wavy', 'dotted', 'dashed', 'double'] as const) {
+    for (const lineEndCap of ['none', 'arrow', 'dot', 'bar'] as const) {
+      const bytes = await renderSchedulePdf({
+        project: { name: '設備工事', client_name: null, project_number: null },
+        versionName: '現在',
+        tasks,
+        settings: config,
+        appearance: { ...DEFAULT_BAR_PREFERENCES, defaults: { color: '#4f56c8', style: 'line', linePattern, lineEndCap } },
+      })
+      const doc = await PDFDocument.load(bytes)
+      assert.equal(doc.getPageCount(), 1)
+    }
+  }
+})

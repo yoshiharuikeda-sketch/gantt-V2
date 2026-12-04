@@ -29,6 +29,7 @@ import { BarAppearanceContextMenu } from './BarAppearanceContextMenu'
 import { toggleCollapsedPhase } from '@/lib/utils/collapsedPreferences'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { DEFAULT_BAR_PREFERENCES, resolveBarAppearance } from '@/lib/utils/barAppearance'
+import { DEFAULT_ELAPSED_TIME, isElapsedTimeActive, validIsoDate, type ElapsedTimeSettings } from '@/lib/utils/elapsedTime'
 import { GanttLeftPanel } from './GanttLeftPanel'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
@@ -79,7 +80,7 @@ export function GanttChart() {
   const [appearanceOpen, setAppearanceOpen] = useState(false)
   const appearanceButtonRef = useRef<HTMLButtonElement>(null)
   const closeAppearance = () => { setAppearanceOpen(false); appearanceButtonRef.current?.focus() }
-  const [barMenu, setBarMenu] = useState<{ taskId: string; anchorRect: PopupAnchor } | null>(null)
+  const [barMenu, setBarMenu] = useState<{ taskId: string; taskIds?: string[]; anchorRect: PopupAnchor } | null>(null)
   const closeBarMenu = useCallback(() => setBarMenu(null), [])
   const openBarMenu = (e: React.MouseEvent<HTMLDivElement>, taskId: string) => {
     if (!appearanceKey || !canEditAppearance) return
@@ -90,6 +91,10 @@ export function GanttChart() {
     setSelectedBarIds(ids => barContextTargets(ids.filter(id => selectableBarIds.has(id)), taskId))
     setBarMenu({ taskId, anchorRect: { left: bounds.left, top: bounds.top, right: bounds.right, bottom: bounds.bottom } })
   }
+  const openTaskAppearanceMenu = useCallback((taskIds: string[], anchorRect: PopupAnchor) => {
+    if (!appearanceKey || !canEditAppearance || taskIds.length === 0) return
+    setBarMenu({ taskId: taskIds[0], taskIds, anchorRect })
+  }, [appearanceKey, canEditAppearance])
   const foldedRanges = useMemo(() => readFoldedRanges(preferences.foldedRanges), [preferences.foldedRanges])
   const separators = useMemo(() => preferences.separators ?? [], [preferences.separators])
   const saveSeparators = (next: GanttSeparator[]) => {
@@ -417,6 +422,18 @@ export function GanttChart() {
   const totalRows = Math.max(leftRowCount, Math.max(MIN_ROWS, taskRows.length) + visibleRows.length - taskRows.length)
   const totalHeight = totalRows * ROW_HEIGHT
   const todayDate = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const earliestTaskStartDate = useMemo(() => {
+    const starts = storeTasks.map(t => t.start_date).filter((d): d is string => validIsoDate(d)).sort()
+    return starts[0] ?? null
+  }, [storeTasks])
+  const defaultElapsedStartDate = validIsoDate(currentProject?.start_date) ? currentProject.start_date : earliestTaskStartDate ?? todayDate
+  const activeElapsedTime = isElapsedTimeActive(preferences.elapsedTime) ? preferences.elapsedTime : undefined
+  const saveElapsedTime = (patch: Partial<ElapsedTimeSettings>) => {
+    if (!appearanceKey || !canEditAppearance) return
+    const latest = useBarAppearanceStore.getState().preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES
+    const current = latest.elapsedTime ?? DEFAULT_ELAPSED_TIME
+    void saveAppearance(appearanceKey, { ...latest, elapsedTime: { ...current, ...patch } })
+  }
   const todayAnchorX = Math.max(0, Math.min(totalWidth, todayX))
   const progressPoints = [`${todayAnchorX},0`, ...visibleRows.flatMap((entry, index) => {
     if (entry.kind === 'task' && entry.row.task.children.length) return []
@@ -434,10 +451,14 @@ export function GanttChart() {
         if (e.key === 'Escape' && !bulkAppearanceOpen && !barMenu && !barDetail) setSelectedBarIds([])
       }}>
       {barDetail && <TaskDetailModal task={barDetail} open onClose={() => setBarDetailId(null)} />}
-      {bulkAppearanceOpen && canEditAppearance && <BulkBarAppearanceDialog groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} ids={activeBarIds} preferences={preferences}
+      {bulkAppearanceOpen && canEditAppearance && <BulkBarAppearanceDialog groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)}
+        milestoneIds={displayRows.tasks.filter(task => task.children.length === 0 && task.start_date && task.start_date === task.end_date).map(task => task.id)}
+        ids={activeBarIds} preferences={preferences}
         onApply={commitAppearance} onClose={() => setBulkAppearanceOpen(false)} />}
-      {barMenu && barMenuTask && canEditAppearance && <BarAppearanceContextMenu key={barMenu.taskId}
-        groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)} anchorRect={barMenu.anchorRect} selectedIds={barContextTargets(activeBarIds, barMenuTask.id)}
+      {barMenu && barMenuTask && canEditAppearance && <BarAppearanceContextMenu key={`${barMenu.taskId}:${barMenu.taskIds?.join(',') ?? ''}`}
+        groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)}
+        milestoneIds={displayRows.tasks.filter(task => task.children.length === 0 && task.start_date && task.start_date === task.end_date).map(task => task.id)}
+        anchorRect={barMenu.anchorRect} selectedIds={barMenu.taskIds ?? barContextTargets(activeBarIds, barMenuTask.id)}
         isGroup={displayRows.tasks.some(t => t.id === barMenuTask.id && t.children.length > 0)} task={barMenuTask} preferences={preferences}
         onChange={commitAppearance} onClose={closeBarMenu} />}
       {/* Top bar */}
@@ -510,8 +531,8 @@ export function GanttChart() {
       {appearanceStatus?.error && <div role="alert" className="flex items-center gap-2 bg-red-50 px-3 py-2 text-sm text-red-700">
         {appearanceStatus.error}<Button variant="outline" size="xs" onClick={() => { if (appearanceKey) void loadAppearance(appearanceKey, canManageAppearance && currentUserId ? `gantt-bars:${currentUserId}:${appearanceKey}` : undefined, canManageAppearance && currentUserId ? `gantt-collapsed:${currentUserId}:${appearanceKey}` : undefined) }}>再読み込み</Button>
       </div>}
-      {(!appearanceStatus || appearanceStatus.loading || appearanceStatus.saving) && <p role="status" className="px-3 text-xs text-muted-foreground">
-        {!appearanceStatus || appearanceStatus.loading ? '表示設定を読み込み中…' : '表示設定を保存中…'}
+      {(!appearanceStatus || appearanceStatus.loading) && <p role="status" className="px-3 text-xs text-muted-foreground">
+        表示設定を読み込み中…
       </p>}
       {(hierarchyError || undoError) && <p role="alert" className="px-3 py-2 text-sm text-red-700 bg-red-50">{hierarchyError || undoError}</p>}
       {/* Main area */}
@@ -552,6 +573,8 @@ export function GanttChart() {
             members={members}
             outerScrollRef={leftGridRef}
             onRowCountChange={setLeftRowCount}
+            headerHeight={activeElapsedTime ? 80 : 56}
+            onOpenAppearance={openTaskAppearanceMenu}
           />
         </div>
 
@@ -591,6 +614,7 @@ export function GanttChart() {
             {/* Sticky header */}
             <div className="sticky top-0 z-20">
               <GanttHeader key={zoomLevel} axis={axis} columns={gridColumns} foldedRanges={foldedRanges}
+                elapsedTime={activeElapsedTime}
                 disabled={draggingTaskId !== null || !canEditAppearance}
                 onFold={range => saveFoldedRanges([...foldedRanges, range])}
                 onRestore={range => saveFoldedRanges(foldedRanges.filter(item => item.start !== range.start || item.end !== range.end))}
@@ -673,7 +697,9 @@ export function GanttChart() {
         </div>
         {appearanceOpen && canEditAppearance && appearanceKey && <BarAppearanceSettings key={appearanceKey} onClose={closeAppearance}
           groups={displayRows.tasks.filter(t => t.children.length > 0)} preferences={preferences}
-          onChange={commitAppearance} />}
+          projectStartDate={currentProject?.start_date} earliestTaskStartDate={earliestTaskStartDate}
+          defaultElapsedStartDate={defaultElapsedStartDate}
+          onChange={commitAppearance} onChangeElapsedTime={saveElapsedTime} />}
       </div>
     </div>
   )

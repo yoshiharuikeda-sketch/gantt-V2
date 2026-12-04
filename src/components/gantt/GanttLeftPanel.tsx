@@ -112,6 +112,8 @@ interface GanttLeftPanelProps {
   /** Parent ref to also attach to the inner scroll grid so the parent can sync scrollTop */
   outerScrollRef?: React.RefObject<HTMLDivElement | null>
   onRowCountChange?: (count: number) => void
+  headerHeight?: number
+  onOpenAppearance?: (taskIds: string[], anchorRect: { left: number; top: number; right: number; bottom: number }) => void
 }
 
 // ─── TaskRow ──────────────────────────────────────────────────────────────────
@@ -630,7 +632,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const upsertTask = useTaskStore((s) => s.upsertTask)
@@ -2948,7 +2950,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         <GanttColumnMenu disabled={columnMenuDisabled}>
         <div
           className="flex items-center border-b border-slate-200 bg-slate-50 flex-shrink-0 sticky top-0 z-10"
-          style={{ height: 56 }}
+          style={{ height: headerHeight }}
         >
           {/* Row number header */}
           <div
@@ -3170,8 +3172,19 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         />
       )}
 
-      {contextMenu != null && (
+      {contextMenu != null && (() => {
+        const appearanceTargetIds = effectiveSelectedIds.has(contextMenu.taskId) && effectiveSelectedIds.size > 1
+          ? [...effectiveSelectedIds]
+          : [contextMenu.taskId]
+        return (
         <ContextMenu
+          onOpenAppearance={!appearanceReadOnly && onOpenAppearance
+            ? () => {
+              const anchor = { left: contextMenu.x, top: contextMenu.y, right: contextMenu.x, bottom: contextMenu.y }
+              closeContextMenu()
+              onOpenAppearance(appearanceTargetIds, anchor)
+            } : undefined}
+          appearanceTargetCount={appearanceTargetIds.length}
           onInsertSeparatorAbove={!appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'before')
             ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'before') } : undefined}
           onInsertSeparatorBelow={!appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'after')
@@ -3257,7 +3270,8 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
             }
           }}
         />
-      )}
+        )
+      })()}
 
       {emptyRowContextMenu != null && (
         <EmptyRowContextMenu

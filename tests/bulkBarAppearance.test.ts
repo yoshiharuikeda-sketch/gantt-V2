@@ -83,6 +83,23 @@ test('shared controls identify mixed fields without changing the selected settin
   assert.deepEqual(preferences, before)
 })
 
+test('shared controls detect mixed line patterns and end caps and apply bulk updates cleanly', () => {
+  const preferences = readBarPreferences({
+    defaults: { style: 'line', linePattern: 'solid', lineEndCap: 'none' },
+    tasks: {
+      a: { linePattern: 'wavy', lineEndCap: 'arrow' },
+      b: { linePattern: 'dotted', lineEndCap: 'arrow' },
+    },
+  })
+  const shared = sharedBarAppearance(preferences, ['a', 'b'])
+  assert.deepEqual(shared.mixed, ['linePattern'])
+  assert.equal(shared.value.lineEndCap, 'arrow')
+  const updated = applyBarAppearance(preferences, ['a', 'b'], { linePattern: 'double', lineEndCap: 'bar' })
+  assert.deepEqual(sharedBarAppearance(updated, ['a', 'b']).mixed, [])
+  assert.equal(updated.tasks.a.linePattern, 'double')
+  assert.equal(updated.tasks.b.lineEndCap, 'bar')
+})
+
 test('resetting the shared form removes all selected overrides and preserves unrelated settings', () => {
   const preferences = readBarPreferences({ defaults: { color: '#123456' }, tasks: {
     a: { color: '#ffffff', labelAlign: 'left' }, b: { style: 'line' }, other: { color: '#ff0000' },

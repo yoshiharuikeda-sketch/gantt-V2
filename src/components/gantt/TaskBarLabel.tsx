@@ -16,7 +16,7 @@ export function TaskBarLabel({ name, appearance, width, above = false, minimumWi
   const viewport = useTimelineViewport()
   return <span data-bar-label className={`pointer-events-none absolute z-[2] flex items-center font-medium ${compact ? 'text-[10px]' : 'text-xs'}`}
     style={{ ...barLabelLayout(width, appearance.labelAlign, minimumWidth ?? (above ? 120 : 0), originX, viewport),
-      top: top ?? (above ? -6 : 0), height: above ? (compact ? 10 : 14) : '100%',
+      top: top ?? 0, height: above ? (compact ? 10 : 14) : '100%',
       paddingInline: above ? 0 : 6, color: barLabelColor({ ...appearance, style: above ? 'line' : appearance.style }) }}>
     <span className="block w-full truncate">{name}</span>
   </span>

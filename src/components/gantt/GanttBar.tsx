@@ -11,6 +11,7 @@ import type { TaskWithBaseline, UserPermissions } from '@/types'
 import type { Task } from '@/types'
 import { TaskBarLabel } from './TaskBarLabel'
 import { MilestoneLabel } from './MilestoneLabel'
+import { LineBarGraphic } from './LineBarGraphic'
 
 import { barSurface, resolveBarAppearance, type BarPreferences } from '@/lib/utils/barAppearance'
 
@@ -70,15 +71,17 @@ export function GanttBar({
   if (isPhase) {
     if (appearance.hidden) return null
     const standard = appearance.style === 'standard'
+    const isLine = appearance.style === 'line'
     return <div data-gantt-bar={task.id} role="button" aria-pressed={selected} tabIndex={0} aria-label={`${task.name}のバー`} onContextMenu={e => onBarContextMenu(e, task.id)} className="absolute"
       title={`${task.name}（グループ） ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`}
       style={{ outline: selected ? '2px solid #2563eb' : undefined, outlineOffset: 3, left: x, top: standard ? rowHeight * 0.35 : top, width, height: standard ? rowHeight * 0.3 : height }}>
-      <div className="absolute inset-0" style={standard ? { backgroundColor: barColor,
-        clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)' }
-        : barSurface(barColor, appearance.style)} />
+      {isLine ? <LineBarGraphic width={width} color={barColor} pattern={appearance.linePattern} endCap={appearance.lineEndCap} />
+        : <div className="absolute inset-0" style={standard ? { backgroundColor: barColor,
+          clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)' }
+          : barSurface(barColor, appearance.style)} />}
       <FoldedBarMarks axis={axis} x={x} width={width} />
       <TaskBarLabel name={task.name} appearance={appearance} width={width} originX={x}
-        above={standard || appearance.style === 'line'} top={standard ? -14 : undefined} />
+        above={standard || isLine} top={standard ? -14 : undefined} />
     </div>
   }
 
@@ -140,7 +143,9 @@ export function GanttBar({
                   top,
                   width,
                   height,
-                  ...barSurface(barColor, appearance.style),
+                  ...(appearance.style === 'line'
+                    ? { borderRadius: 0, backgroundColor: 'transparent', border: 'none' }
+                    : barSurface(barColor, appearance.style)),
                   transition: isDragging ? 'none' : undefined,
                   zIndex: 2,
                 }}
@@ -148,6 +153,9 @@ export function GanttBar({
               />
             }
           >
+            {appearance.style === 'line' && (
+              <LineBarGraphic width={width} color={barColor} pattern={appearance.linePattern} endCap={appearance.lineEndCap} />
+            )}
             {/* Resize handle left */}
             {canEdit && (
               <div

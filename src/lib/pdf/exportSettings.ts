@@ -1,12 +1,13 @@
 import { normalizeProjectTitle } from '../utils/projectTitle.ts'
 import { collapsedRows } from '../utils/collapsedTasks.ts'
+import { validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings } from '../utils/elapsedTime.ts'
 import { orderHierarchy } from '../utils/taskHierarchy.ts'
 
 export const PDF_COLUMNS = { wbs: 'WBS', name: 'タスク名', start_date: '開始日', end_date: '終了日', progress: '進捗', status: '状態' } as const
 export type PdfColumn = keyof typeof PDF_COLUMNS
 export const PDF_COLUMN_ORDER = Object.keys(PDF_COLUMNS) as PdfColumn[]
 export type PdfTask = { id: string; name: string; parent_task_id: string | null; display_order: number; start_date: string | null; end_date: string | null; progress: number; status: string }
-export type PdfExportSettings = { title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null }
+export type PdfExportSettings = { title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; elapsedTime?: ElapsedTimeSettings; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null }
 export type PdfPreset = { id: string; name: string; settings: PdfExportSettings; taskNames?: Record<string, string> }
 export const MAX_LOGO_LENGTH = 250_000
 const DAY = 86_400_000
@@ -40,9 +41,16 @@ export function parsePdfSettings(value: unknown): PdfExportSettings {
     header[key] = text.trim()
   }
   if (v.referenceLine !== undefined && v.referenceLine !== 'today' && v.referenceLine !== 'progress') throw new Error('基準線の設定が不正です。')
+  let elapsedTime: { elapsedTime: ElapsedTimeSettings } | Record<string, never> = {}
+  if (v.elapsedTime !== undefined) {
+    if (!v.elapsedTime || typeof v.elapsedTime !== 'object' || Array.isArray(v.elapsedTime)) throw new Error('経過日数の設定が不正です。')
+    const e = v.elapsedTime as Record<string, unknown>
+    if (typeof e.enabled !== 'boolean' || !validElapsedTimeUnit(e.unit) || (e.startDate !== null && !validIsoDate(e.startDate))) throw new Error('経過日数の設定が不正です。')
+    elapsedTime = { elapsedTime: { enabled: e.enabled, unit: e.unit, startDate: e.startDate } }
+  }
   const referenceLine = v.referenceLine === 'progress' ? { referenceLine: 'progress' as const } : {}
   const columns = new Set(v.columns)
-  return { ...referenceLine, ...header, title: normalizeProjectTitle(v.title ?? null), alternatingRowColors: v.alternatingRowColors ?? true, separatorHeight: v.separatorHeight ?? 26, separatorTopLine: v.separatorTopLine ?? false, separatorBottomLine: v.separatorBottomLine ?? true, sourceId: v.sourceId, startDate: v.startDate, endDate: v.endDate, columns: PDF_COLUMN_ORDER.filter(column => columns.has(column)), taskIds: [...new Set(v.taskIds)] as string[], collapsedPhaseIds: v.collapsedPhaseIds === undefined ? [] : [...new Set(v.collapsedPhaseIds as string[])], paper: v.paper, orientation: v.orientation ?? 'landscape', showTodayLine: v.showTodayLine ?? false, logo: v.logo as string | null }
+  return { ...referenceLine, ...elapsedTime, ...header, title: normalizeProjectTitle(v.title ?? null), alternatingRowColors: v.alternatingRowColors ?? true, separatorHeight: v.separatorHeight ?? 26, separatorTopLine: v.separatorTopLine ?? false, separatorBottomLine: v.separatorBottomLine ?? true, sourceId: v.sourceId, startDate: v.startDate, endDate: v.endDate, columns: PDF_COLUMN_ORDER.filter(column => columns.has(column)), taskIds: [...new Set(v.taskIds)] as string[], collapsedPhaseIds: v.collapsedPhaseIds === undefined ? [] : [...new Set(v.collapsedPhaseIds as string[])], paper: v.paper, orientation: v.orientation ?? 'landscape', showTodayLine: v.showTodayLine ?? false, logo: v.logo as string | null }
 }
 export function sourceTasks(tasks: PdfTask[]) {
   const ordered = orderHierarchy(tasks)

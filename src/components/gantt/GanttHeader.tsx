@@ -6,6 +6,7 @@ import { TimelineContextMenu } from './TimelineContextMenu'
 import { createTimelineAxis, type TimelineAxis, type FoldedDateRange } from '@/lib/utils/timelineAxis'
 import { timelineColumns } from '@/lib/utils/timelineColumns'
 import { barLabelLayout } from '@/lib/utils/barAppearance'
+import { elapsedTimelineColumns, isElapsedTimeActive, type ElapsedTimeSettings } from '@/lib/utils/elapsedTime'
 
 type Column = ReturnType<typeof timelineColumns>[number]
 const describe = (range: FoldedDateRange) => `${range.start.replaceAll('-', '/')}〜${range.end.replaceAll('-', '/')}`
@@ -13,10 +14,11 @@ function extend(a: FoldedDateRange, b: FoldedDateRange): FoldedDateRange {
   return { start: a.start < b.start ? a.start : b.start, end: a.end > b.end ? a.end : b.end }
 }
 
-export function GanttHeader({ axis, columns, foldedRanges, disabled, onFold, onRestore, onRestoreAll }: {
+export function GanttHeader({ axis, columns, foldedRanges, elapsedTime, disabled, onFold, onRestore, onRestoreAll }: {
   axis: TimelineAxis
   columns: Column[]
   foldedRanges: FoldedDateRange[]
+  elapsedTime?: ElapsedTimeSettings
   disabled: boolean
   onFold: (range: FoldedDateRange) => void
   onRestore: (range: FoldedDateRange) => void
@@ -67,14 +69,16 @@ export function GanttHeader({ axis, columns, foldedRanges, disabled, onFold, onR
     const rect = event.currentTarget.getBoundingClientRect()
     setMenu({ x: event.clientX || rect.left, y: event.clientY || rect.bottom, range: target, folded })
   }
-  return <div ref={headerRef} className="relative h-14 border-b border-slate-200 bg-slate-50" style={{ width: axis.width }} aria-label="日付ヘッダー"
+  const showElapsed = isElapsedTimeActive(elapsedTime)
+  const elapsedColumns = useMemo(() => showElapsed ? elapsedTimelineColumns(axis, elapsedTime) : [], [axis, elapsedTime, showElapsed])
+  return <div ref={headerRef} className={`relative border-b border-slate-200 bg-slate-50 ${showElapsed ? 'h-20' : 'h-14'}`} style={{ width: axis.width }} aria-label="日付ヘッダー"
     onKeyDown={event => { if (event.key === 'Escape') { setSelection(null); anchor.current = null } }}>
     {columns.map((column, index) => {
       const selected = !!selection && selection.start <= column.start && selection.end >= column.end
       const label = barLabelLayout(column.width, 'center', 0, column.x, { left: column.x, right: column.x + column.width, gaps: axis.gaps })
       const groupStart = index === 0 || column.sublabel !== columns[index - 1].sublabel
       const groupWidth = groupStart ? (columns.slice(index + 1).find(next => next.sublabel !== column.sublabel)?.x ?? axis.width) - column.x : 0
-      return <div key={column.key} className="absolute inset-y-0" style={{ left: column.x, width: column.width }}>
+      return <div key={column.key} className={`absolute top-0 ${showElapsed ? 'bottom-6' : 'bottom-0'}`} style={{ left: column.x, width: column.width }}>
         {groupStart && <span className="pointer-events-none absolute left-1 top-0.5 block truncate text-xs text-slate-400" style={{ width: Math.max(0, groupWidth - 4) }}>{column.sublabel}</span>}
         <button type="button" data-date-column aria-label={`${describe(column)}を選択`} aria-pressed={selected}
           title={describe(column)} disabled={disabled}
@@ -100,6 +104,17 @@ export function GanttHeader({ axis, columns, foldedRanges, disabled, onFold, onR
           </span></button>
       </div>
     })}
+    {showElapsed && <div aria-label="経過日数ヘッダー" className="absolute inset-x-0 bottom-0 h-6 border-t border-slate-200 bg-slate-50">
+      {elapsedColumns.map(column => {
+        const label = barLabelLayout(column.width, column.align, 0, column.x, { left: column.x, right: column.x + column.width, gaps: axis.gaps })
+        return <div key={column.key} data-elapsed-column title={column.title}
+          className={`absolute inset-y-0 flex items-center overflow-hidden border-r border-slate-200 text-[11px] tabular-nums ${column.isOrigin ? 'bg-indigo-50 font-semibold text-indigo-700' : 'text-slate-500'}`}
+          style={{ left: column.x, width: column.width }}>
+          {column.label && <span className={`pointer-events-none absolute truncate ${column.align === 'left' ? 'pl-1 text-left' : 'text-center'}`}
+            style={{ left: label.left, width: label.width }}>{column.label}</span>}
+        </div>
+      })}
+    </div>}
     {axis.folds.map(fold => {
       const days = differenceInCalendarDays(parseISO(fold.range.end), parseISO(fold.range.start)) + 1
       return <button type="button" key={fold.range.start} aria-label={`折りたたみ期間 ${describe(fold.range)}`} disabled={disabled}

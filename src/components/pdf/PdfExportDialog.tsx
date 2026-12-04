@@ -11,6 +11,7 @@ import { useSnapshotStore } from '@/store/snapshotStore'
 import { useVendorFilter } from '@/hooks/useVendorFilter'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
+import { DEFAULT_ELAPSED_TIME, ELAPSED_TIME_UNITS, elapsedHeaderCaption, isElapsedTimeActive, validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings } from '@/lib/utils/elapsedTime'
 import { pdfHeaderTexts, PDF_COLUMN_ORDER, PDF_COLUMNS, MAX_LOGO_LENGTH, dateDay, parsePdfSettings, taskDateRange, sourceTasks, type PdfColumn, type PdfExportSettings, type PdfPreset, type PdfTask } from '@/lib/pdf/exportSettings'
 import { loadPdfPresets, savePdfPresets } from '@/lib/pdf/presetStorage'
 import type { Project, Snapshot } from '@/types'
@@ -195,6 +196,8 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   else if (!selectedCount) previewReason = 'プレビューするタスクを選択してください。'
   else if (logoLoading) previewReason = 'ロゴを読み込んでいます…'
   if (!appearanceReady) previewReason = appearanceStatus?.error || '表示設定を読み込み・保存しています…'
+  const effectiveElapsed: ElapsedTimeSettings = settings.elapsedTime ?? appearance.elapsedTime ?? DEFAULT_ELAPSED_TIME
+  const updateElapsed = (patch: Partial<ElapsedTimeSettings>) => update({ elapsedTime: { ...effectiveElapsed, ...patch } })
   const header = pdfHeaderTexts(project, settings)
   const previewPayload = JSON.stringify({ settings: { ...settings, collapsedPhaseIds: [...collapsedPhaseIds] }, appearance })
   return <>
@@ -264,12 +267,32 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
         </div>
       </section>
       </PdfSettingsSection>
-      <PdfSettingsSection title="表示・装飾" summary={`${settings.columns.length}列 ・ ${!settings.showTodayLine ? '基準線なし' : settings.referenceLine === 'progress' ? '稲妻線' : '今日の日付線'} ・ 区切り${settings.separatorHeight ?? 26}pt`}>
+      <PdfSettingsSection title="表示・装飾" summary={`${settings.columns.length}列 ・ ${!settings.showTodayLine ? '基準線なし' : settings.referenceLine === 'progress' ? '稲妻線' : '今日の日付線'}${isElapsedTimeActive(effectiveElapsed) ? ` ・ ${elapsedHeaderCaption(effectiveElapsed)}` : ''} ・ 区切り${settings.separatorHeight ?? 26}pt`}>
       <fieldset className="space-y-2"><legend className="text-sm font-medium">表示列</legend><div className="flex flex-wrap gap-4">{Object.entries(PDF_COLUMNS).map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-indigo-600" disabled={key === 'name'} checked={settings.columns.includes(key as PdfColumn)} onChange={e => update({ columns: PDF_COLUMN_ORDER.filter(column => column === key ? e.target.checked : settings.columns.includes(column)) })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">タスク名は必須です。列は上記の順に出力します。</p></fieldset>
       <div className="space-y-1">
         <label className="grid gap-1 text-xs">基準線<select className={inputClass} value={!settings.showTodayLine ? 'none' : settings.referenceLine ?? 'today'} onChange={event => update({ showTodayLine: event.target.value !== 'none', referenceLine: event.target.value === 'progress' ? 'progress' : 'today' })}><option value="none">表示しない</option><option value="today">今日の日付線</option><option value="progress">稲妻線</option></select></label>
         <p className="text-xs text-muted-foreground">稲妻線は各行の開始日〜終了日の進捗%位置を結びます。フェーズ行は対象外とし、日付のない行・区切り行は今日の位置を通ります。</p>
       </div>
+      <section className="space-y-2" aria-label="PDFの経過日数設定">
+        <label className="flex items-center gap-2 text-sm font-medium">
+          <input type="checkbox" className="accent-indigo-600" checked={effectiveElapsed.enabled}
+            onChange={e => updateElapsed({ enabled: e.target.checked, startDate: e.target.checked ? (effectiveElapsed.startDate ?? (validIsoDate(project.start_date) ? project.start_date : settings.startDate)) : effectiveElapsed.startDate })} />
+          時間行の下に経過日数を表示
+        </label>
+        {effectiveElapsed.enabled && <div className="grid gap-2 sm:grid-cols-2">
+          <label className="grid gap-1 text-xs">単位<select className={inputClass} value={effectiveElapsed.unit}
+            onChange={e => { if (validElapsedTimeUnit(e.target.value)) updateElapsed({ unit: e.target.value }) }}>
+            {Object.entries(ELAPSED_TIME_UNITS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+          </select></label>
+          <label className="grid gap-1 text-xs">カウント開始日<input type="date" className={inputClass} value={effectiveElapsed.startDate ?? ''}
+            onChange={e => {
+              const value = e.target.value
+              if (!value) updateElapsed({ startDate: null })
+              else if (validIsoDate(value)) updateElapsed({ startDate: value })
+            }} /></label>
+        </div>}
+        <p className="text-xs text-muted-foreground">未変更時はガントチャートの表示設定を引き継ぎます。開始日当日を1、開始日より前をマイナス表示します。</p>
+      </section>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-indigo-600" checked={settings.alternatingRowColors ?? true} onChange={e => update({ alternatingRowColors: e.target.checked })} />行の背景色を交互に表示</label>
       <section className="space-y-2" aria-label="PDFの区切り行設定">
         <h3 className="text-sm font-medium">区切り行</h3>
