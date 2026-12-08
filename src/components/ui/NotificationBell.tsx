@@ -14,8 +14,12 @@ import {
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
 import type { AppNotification } from '@/types'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
+import { intlLocale } from '@/lib/i18n/locale'
 
 export function NotificationBell() {
+  const locale = useLocale()
+  const t = useT()
   const { notifications, setNotifications, markRead, markAllRead } =
     useNotificationStore()
 
@@ -72,7 +76,7 @@ export function NotificationBell() {
     <DropdownMenu>
       <DropdownMenuTrigger
         className="relative flex items-center justify-center size-8 rounded-full hover:bg-slate-100 text-slate-600 transition-colors outline-none"
-        aria-label="通知を開く"
+        aria-label={t('通知を開く', 'Open notifications')}
       >
         <Bell className="size-4" />
         {unreadCount > 0 && (
@@ -88,13 +92,13 @@ export function NotificationBell() {
       <DropdownMenuContent align="end" side="bottom" className="w-80">
         <DropdownMenuGroup>
           <div className="flex items-center justify-between px-1.5 py-1">
-            <DropdownMenuLabel className="px-0 py-0">通知</DropdownMenuLabel>
+            <DropdownMenuLabel className="px-0 py-0">{t('通知', 'Notifications')}</DropdownMenuLabel>
             {unreadCount > 0 && (
               <button
                 onClick={handleMarkAllRead}
                 className="text-xs text-indigo-600 hover:text-indigo-800 transition-colors"
               >
-                すべて既読
+                {t('すべて既読', 'Mark all read')}
               </button>
             )}
           </div>
@@ -103,7 +107,7 @@ export function NotificationBell() {
 
         {notifications.length === 0 ? (
           <p className="px-2 py-4 text-center text-sm text-muted-foreground">
-            通知はありません
+            {t('通知はありません', 'No notifications')}
           </p>
         ) : (
           <DropdownMenuGroup className="max-h-80 overflow-y-auto">
@@ -129,7 +133,7 @@ export function NotificationBell() {
                   </p>
                 )}
                 <time className="text-[10px] text-muted-foreground/70 pl-3.5">
-                  {new Date(n.created_at).toLocaleString('ja-JP', {
+                  {new Date(n.created_at).toLocaleString(intlLocale(locale), {
                     month: 'numeric',
                     day: 'numeric',
                     hour: '2-digit',

@@ -4,6 +4,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { MemberWithProfile, ProjectVendorCompany, VendorUpdateRequestWithRecipients } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
+import { formatLocalizedDate, formatLocalizedDateTime } from '@/lib/i18n/locale'
 import { useProjectStore } from '@/store/projectStore'
 
 
@@ -15,6 +17,8 @@ interface Props {
 }
 
 export function VendorUpdateControl({ projectId, role, members }: Props) {
+  const locale = useLocale()
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [companies, setCompanies] = useState<ProjectVendorCompany[]>([])
   const [guestCompanyIds, setGuestCompanyIds] = useState<string[]>([])
@@ -35,7 +39,7 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
   const refresh = useCallback(async (signal?: AbortSignal) => {
     const res = await fetch(`/api/vendor-update-requests?projectId=${encodeURIComponent(projectId)}`, { signal })
     const json = await res.json() as { data?: VendorUpdateRequestWithRecipients[]; companies?: ProjectVendorCompany[]; companyId?: string | null; guestCompanyIds?: string[]; error?: string }
-    if (!res.ok || !json.data) throw new Error(json.error ?? '更新リクエストを取得できませんでした。')
+    if (!res.ok || !json.data) throw new Error(json.error ?? t('更新リクエストを取得できませんでした。', 'Failed to load update requests.'))
     if (signal?.aborted) return
     setGuestCompanyIds(json.guestCompanyIds ?? [])
     setRequests(json.data)
@@ -49,19 +53,19 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
       signature.current = next
       window.dispatchEvent(new Event('vendor-update-change'))
     }
-  }, [projectId])
+  }, [projectId, t])
 
   useEffect(() => {
     if (!enabled) return
     const controller = new AbortController()
     const run = () => { void refresh(controller.signal).catch(err => {
-      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : '取得に失敗しました。')
+      if (!controller.signal.aborted) setError(err instanceof Error ? err.message : t('取得に失敗しました。', 'Failed to load.'))
     }) }
     run()
     const timer = window.setInterval(run, 15000)
     window.addEventListener('focus', run)
     return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('focus', run) }
-  }, [enabled, refresh])
+  }, [enabled, refresh, t])
 
   if (!enabled) return null
   const recipients = requests.flatMap(request => request.recipients)
@@ -69,10 +73,10 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
   const pendingVendorIds = new Set(pending.map(recipient => recipient.company_id))
   const ownPending = pending.some(recipient => recipient.company_id !== null && recipient.company_id === companyId)
   const hasParticipants = (id: string) => members.some(m => m.role === 'vendor' && m.vendor_company_id === id) || guestCompanyIds.includes(id)
-  const companyName = (id: string) => companies.find(c => c.id === id)?.name ?? '会社'
+  const companyName = (id: string) => companies.find(c => c.id === id)?.name ?? t('会社', 'Company')
   const vendorName = (id: string | null) => {
     const profile = members.find(member => member.user_id === id)?.profiles
-    return profile?.display_name || profile?.email || '退会済みベンダー'
+    return profile?.display_name || profile?.email || t('退会済みベンダー', 'Removed vendor')
   }
 
   async function createRequest(event: React.FormEvent) {
@@ -84,11 +88,11 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
         body: JSON.stringify({ project_id: projectId, name, message, company_ids: selected, due_date: dueDate || undefined }),
       })
       const json = await res.json() as { error?: string }
-      if (!res.ok) throw new Error(json.error ?? '依頼に失敗しました。')
+      if (!res.ok) throw new Error(json.error ?? t('依頼に失敗しました。', 'Failed to send request.'))
       setName(''); setMessage(''); setDueDate(''); setSelected([])
-      setNotice('更新リクエストを送信しました。')
+      setNotice(t('更新リクエストを送信しました。', 'Update request sent.'))
       await refresh()
-    } catch (err) { setError(err instanceof Error ? err.message : '依頼に失敗しました。') }
+    } catch (err) { setError(err instanceof Error ? err.message : t('依頼に失敗しました。', 'Failed to send request.')) }
     finally { setBusy(false) }
   }
 
@@ -99,67 +103,67 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, action }),
       })
       const json = await res.json() as { error?: string }
-      if (!res.ok) throw new Error(json.error ?? '処理に失敗しました。')
+      if (!res.ok) throw new Error(json.error ?? t('処理に失敗しました。', 'Action failed.'))
       window.dispatchEvent(new Event('vendor-update-change'))
-      setNotice(action === 'complete' ? '会社の更新完了を通知しました。引き続き編集できます。' : '依頼を取り消しました。')
+      setNotice(action === 'complete' ? t('会社の更新完了を通知しました。引き続き編集できます。', 'Notified completion for your company. You can continue editing.') : t('依頼を取り消しました。', 'Request cancelled.'))
       await refresh()
-    } catch (err) { setError(err instanceof Error ? err.message : '処理に失敗しました。') }
+    } catch (err) { setError(err instanceof Error ? err.message : t('処理に失敗しました。', 'Action failed.')) }
     finally { setBusy(false) }
   }
 
   return <>
     {role === 'vendor' && <span className="text-xs text-slate-500" role="status">
-      {!loaded ? '編集権限を確認中' : ownPending ? '会社への更新依頼があります' : '担当範囲はいつでも編集できます'}
+      {!loaded ? t('編集権限を確認中', 'Checking edit permissions') : ownPending ? t('会社への更新依頼があります', 'Your company has a pending update request') : t('担当範囲はいつでも編集できます', 'You can edit your assigned scope anytime')}
     </span>}
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" size="sm">更新{pending.length > 0 ? ` (${pending.length}件)` : ''}</Button>} />
+      <DialogTrigger render={<Button variant="outline" size="sm">{t('更新', 'Updates')}{pending.length > 0 ? t(` (${pending.length}件)`, ` (${pending.length})`) : ''}</Button>} />
       <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto">
-        <DialogHeader><DialogTitle>更新リクエスト</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{t('更新リクエスト', 'Update Requests')}</DialogTitle></DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}
         {canManage && <form onSubmit={event => void createRequest(event)} className="space-y-3 border-b pb-4">
-          <label className="block text-sm">リクエスト名
-            <input required maxLength={100} value={name} onChange={e => setName(e.target.value)} placeholder="例：月次報告" className="mt-1 w-full rounded border px-3 py-2" />
+          <label className="block text-sm">{t('リクエスト名', 'Request Title')}
+            <input required maxLength={100} value={name} onChange={e => setName(e.target.value)} placeholder={t('例：月次報告', 'e.g. Monthly report')} className="mt-1 w-full rounded border px-3 py-2" />
           </label>
-          <label className="block text-sm">メッセージ（任意）
+          <label className="block text-sm">{t('メッセージ（任意）', 'Message (optional)')}
             <textarea maxLength={4000} value={message} onChange={e => setMessage(e.target.value)} rows={2} className="mt-1 w-full rounded border px-3 py-2" />
           </label>
-          <label className="block text-sm">期限（任意）
+          <label className="block text-sm">{t('期限（任意）', 'Due Date (optional)')}
             <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)} className="ml-2 rounded border px-2 py-1" />
           </label>
           <fieldset disabled={busy || !loaded} className="space-y-2">
-            <legend className="mb-2 text-sm font-medium">送信先の会社</legend>
+            <legend className="mb-2 text-sm font-medium">{t('送信先の会社', 'Recipient Companies')}</legend>
             {companies.map(company => <label key={company.id} className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={selected.includes(company.id)} disabled={pendingVendorIds.has(company.id) || !hasParticipants(company.id)}
                 onChange={e => setSelected(prev => e.target.checked ? [...prev, company.id] : prev.filter(id => id !== company.id))} />
-              {company.name}{pendingVendorIds.has(company.id) && <span className="text-xs text-slate-500">依頼中</span>}
-              {!hasParticipants(company.id) && <span className="text-xs text-slate-500">参加者なし</span>}
+              {company.name}{pendingVendorIds.has(company.id) && <span className="text-xs text-slate-500">{t('依頼中', 'Pending')}</span>}
+              {!hasParticipants(company.id) && <span className="text-xs text-slate-500">{t('参加者なし', 'No members')}</span>}
             </label>)}
-            {!companies.length && <p className="text-xs text-slate-500">会社が未設定です。設定画面で会社と所属を設定してください。</p>}
+            {!companies.length && <p className="text-xs text-slate-500">{t('会社が未設定です。設定画面で会社と所属を設定してください。', 'No companies configured. Set up companies and memberships in Project Settings.')}</p>}
           </fieldset>
-          <p className="text-xs text-slate-500">依頼は会社単位で管理します。一人が完了すると会社の依頼が完了します。完了後も担当範囲の編集は可能です。</p>
+          <p className="text-xs text-slate-500">{t('依頼は会社単位で管理します。一人が完了すると会社の依頼が完了します。完了後も担当範囲の編集は可能です。', 'Requests are tracked per company. When one member marks it complete, it completes for the company. Editing assigned tasks remains available afterward.')}</p>
           <Button type="submit" disabled={busy || !loaded || !name.trim() || selected.length === 0 || selected.some(id => pendingVendorIds.has(id))}>
-            {busy ? '処理中…' : '更新を依頼する'}
+            {busy ? t('処理中…', 'Sending…') : t('更新を依頼する', 'Send Update Request')}
           </Button>
         </form>}
         <div className="space-y-3">
-          {!loaded && !error && <p className="text-sm text-slate-500">読み込み中…</p>}
-          {loaded && requests.length === 0 && <p className="text-sm text-slate-500">更新リクエストはありません。</p>}
+          {!loaded && !error && <p className="text-sm text-slate-500">{t('読み込み中…', 'Loading…')}</p>}
+          {loaded && requests.length === 0 && <p className="text-sm text-slate-500">{t('更新リクエストはありません。', 'No update requests.')}</p>}
           {requests.map(request => <article key={request.id} className="space-y-2 rounded border p-3">
             <h3 className="text-sm font-semibold">{request.name}</h3>
             {request.message && <p className="whitespace-pre-wrap text-sm text-slate-600">{request.message}</p>}
-            <p className="text-xs text-slate-500">依頼日：{new Date(request.created_at).toLocaleDateString('ja-JP')}{request.due_date && ` ／ 期限：${request.due_date}`}</p>
+            <p className="text-xs text-slate-500">{t('依頼日：', 'Requested: ')}{formatLocalizedDate(request.created_at, locale)}{request.due_date && t(` ／ 期限：${request.due_date}`, ` / Due: ${request.due_date}`)}</p>
             {request.recipients.map(recipient => <div key={recipient.id} className="flex flex-wrap items-center gap-2 text-sm">
-              <span>{recipient.company_id ? companyName(recipient.company_id) : `${vendorName(recipient.vendor_id)}（旧個人宛）`}</span>
+              <span>{recipient.company_id ? companyName(recipient.company_id) : t(`${vendorName(recipient.vendor_id)}（旧個人宛）`, `${vendorName(recipient.vendor_id)} (legacy individual)`)}</span>
               <span className={recipient.status === 'pending' ? 'text-amber-700' : 'text-slate-500'}>
-                {recipient.status === 'pending' ? '未完了' : recipient.status === 'completed' ? '完了' : '取消済み'}
+                {recipient.status === 'pending' ? t('未完了', 'Pending') : recipient.status === 'completed' ? t('完了', 'Completed') : t('取消済み', 'Cancelled')}
               </span>
-              {recipient.responded_email && <span className="text-xs text-slate-500">操作：{recipient.responded_email}</span>}
-              {recipient.responded_by && <span className="text-xs text-slate-500">操作：{vendorName(recipient.responded_by)}</span>}
-              {recipient.responded_at && <time className="text-xs text-slate-500">{new Date(recipient.responded_at).toLocaleString('ja-JP')}</time>}
+              {recipient.responded_email && <span className="text-xs text-slate-500">{t(`操作：${recipient.responded_email}`, `By: ${recipient.responded_email}`)}</span>}
+              {recipient.responded_by && <span className="text-xs text-slate-500">{t(`操作：${vendorName(recipient.responded_by)}`, `By: ${vendorName(recipient.responded_by)}`)}</span>}
+              {recipient.responded_at && <time className="text-xs text-slate-500">{formatLocalizedDateTime(recipient.responded_at, locale)}</time>}
               {recipient.status === 'pending' && (canManage
-                ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void finish(recipient.id, 'cancel')}>依頼を取り消す</Button>
-                : recipient.company_id !== null && recipient.company_id === companyId && <Button size="sm" disabled={busy} onClick={() => void finish(recipient.id, 'complete')}>編集完了を通知</Button>)}
+                ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void finish(recipient.id, 'cancel')}>{t('依頼を取り消す', 'Cancel Request')}</Button>
+                : recipient.company_id !== null && recipient.company_id === companyId && <Button size="sm" disabled={busy} onClick={() => void finish(recipient.id, 'complete')}>{t('編集完了を通知', 'Mark Complete')}</Button>)}
             </div>)}
           </article>)}
         </div>

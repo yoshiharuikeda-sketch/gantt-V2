@@ -1,0 +1,244 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { TaskEditSession } from '../src/lib/utils/taskEditSession.ts'
+import { EditHistory } from '../src/lib/utils/editHistory.ts'
+import type { Task } from '../src/types/database.ts'
+
+const task = (id = 'a', patch: Partial<Task> = {}): Task => ({
+  id, project_id: 'p', phase_id: null, parent_task_id: null, name: id, description: null,
+  assignee_id: null, assigned_company_id: null, vendor_id: null, start_date: '2026-01-01', end_date: '2026-01-05',
+  progress: 0, delay_days: null, status: 'not_started', display_order: 0, dependencies: [], version: 1,
+  updated_by: null, created_at: '', updated_at: '', ...patch,
+})
+const tick = () => new Promise(resolve => setTimeout(resolve, 0))
+function fixture(rows: Task[] = [task()]) {
+  const db = new Map(rows.map(row => [row.id, structuredClone(row)]))
+  const calls: { url: string; method?: string; body: Record<string, unknown> }[] = []
+  let fail = false
+  let hold: Promise<void> | null = null
+  let visible = rows
+  const send: typeof fetch = async (input, init) => {
+    const url = String(input), body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    calls.push({ url, method: init?.method, body })
+    if (init?.method === 'GET') return Response.json({ data: [...db.values()] })
+    if (hold) await hold
+    if (fail) return Response.json({ error: 'offline' }, { status: 503 })
+    if (init?.method === 'PATCH') {
+      const row = db.get(String(body.id))
+      if (!row || row.version !== body.version) return Response.json({ error: 'CONFLICT' }, { status: 409 })
+      const next = { ...row, ...body, version: row.version + 1 } as Task
+      if (next.start_date && next.end_date && next.start_date > next.end_date) return Response.json({ error: 'dates' }, { status: 400 })
+      db.set(next.id, next)
+      return Response.json({ data: next })
+    }
+    if (init?.method === 'DELETE') {
+      const params = new URL(url, 'http://localhost').searchParams
+      const row = db.get(params.get('id') ?? '')
+      if (row && params.has('version') && row.version !== Number(params.get('version'))) return Response.json({ error: 'CONFLICT' }, { status: 409 })
+      const ids = new Set([params.get('id')])
+      for (let i = 0; i < db.size; i++) for (const row of db.values()) if (ids.has(row.parent_task_id)) ids.add(row.id)
+      for (const id of ids) if (id) db.delete(id)
+      return Response.json({ data: null })
+    }
+    if (url.endsWith('/hierarchy') || url.endsWith('/reorder')) {
+      for (const position of (body.positions ?? body.items) as Partial<Task>[]) {
+        const row = db.get(position.id!)
+        if (row) db.set(row.id, { ...row, ...position })
+      }
+      return Response.json({ data: url.endsWith('/hierarchy') ? [...db.values()] : null })
+    }
+    const created = (Array.isArray(body.tasks) ? body.tasks : [body]) as Task[]
+    for (const row of created) {
+      if (db.has(row.id)) return Response.json({ error: 'duplicate' }, { status: 400 })
+      if (row.parent_task_id && !db.has(row.parent_task_id)) return Response.json({ error: 'parent missing' }, { status: 400 })
+      db.set(row.id, { ...row, version: 1 })
+    }
+    return Response.json({ data: Array.isArray(body.tasks) ? created : created[0] })
+  }
+  const history = new EditHistory()
+  const session = new TaskEditSession('p', rows, history, send, value => { visible = value })
+  const request = (method: string, body: unknown, url = '/api/tasks') => session.request(url, { method, body: body === null ? undefined : JSON.stringify(body) })
+  const settle = async () => { for (let i = 0; i < 100 && session.snapshot().pending && !session.snapshot().error; i++) await tick() }
+  return { db, calls, history, session, request, settle, visible: () => visible,
+    fail: (value: boolean) => { fail = value }, hold: (value: Promise<void> | null) => { hold = value } }
+}
+
+test('undo and redo update immediately while original write is pending; late responses cannot replace intent', async () => {
+  const f = fixture(); let release!: () => void
+  f.hold(new Promise<void>(resolve => { release = resolve }))
+  await f.request('PATCH', { id: 'a', version: 1, name: 'new' })
+  assert.equal(f.history.canUndo, true)
+  f.history.undo(); assert.equal(f.visible()[0].name, 'a')
+  f.history.redo(); assert.equal(f.visible()[0].name, 'new')
+  f.history.undo(); assert.equal(f.visible()[0].name, 'a')
+  release(); await f.settle()
+  assert.equal(f.db.get('a')?.name, 'a')
+  assert.equal(f.visible()[0].name, 'a')
+  assert.equal(f.session.snapshot().error, null)
+  assert.deepEqual(f.calls.map(call => call.body.version), [1, 2, 3, 4])
+})
+
+test('multi-row paste is one command and restores both date fields in one valid PATCH', async () => {
+  const f = fixture([task(), task('b')])
+  await Promise.all(['a', 'b'].map(id => f.request('PATCH', { id, version: 1, start_date: '2026-02-01', end_date: '2026-02-05', delay_days: -3 })))
+  await f.settle(); f.history.undo(); await f.settle()
+  assert.equal(f.history.canUndo, false)
+  assert.equal(f.history.canRedo, true)
+  for (const row of f.db.values()) { assert.equal(row.start_date, '2026-01-01'); assert.equal(row.end_date, '2026-01-05'); assert.equal(row.delay_days, null) }
+  assert.ok(f.calls.slice(2).every(call => call.body.start_date && call.body.end_date))
+})
+
+test('subtree deletion restores stable IDs, assignments, dependencies and children parent first', async () => {
+  const rows = [task('parent', { assignee_id: 'user', assigned_company_id: 'company', vendor_id: 'vendor' }),
+    task('child', { parent_task_id: 'parent', dependencies: ['other'], display_order: 1 }), task('grandchild', { parent_task_id: 'child', display_order: 2 })]
+  const f = fixture(rows)
+  await f.request('DELETE', null, '/api/tasks?id=parent'); await f.settle()
+  f.history.undo(); assert.equal(f.visible().length, 3); await f.settle()
+  assert.equal(f.session.snapshot().error, null)
+  for (const row of rows) assert.deepEqual(f.db.get(row.id), row)
+  f.history.redo(); await f.settle(); assert.equal(f.db.size, 0)
+})
+
+test('insert plus reorder is one command; undo removes the new row and restores order', async () => {
+  const f = fixture([task('a'), task('b', { display_order: 1 })])
+  await f.request('POST', task('new', { display_order: 1 }))
+  await f.request('POST', { projectId: 'p', items: [{ id: 'a', display_order: 0 }, { id: 'new', display_order: 1 }, { id: 'b', display_order: 2 }] }, '/api/tasks/reorder')
+  await f.settle(); f.history.undo(); await f.settle()
+  assert.equal(f.history.canUndo, false)
+  assert.equal(f.db.has('new'), false); assert.equal(f.db.get('b')?.display_order, 1)
+  f.history.redo(); await f.settle(); assert.equal(f.db.has('new'), true); assert.equal(f.db.get('b')?.display_order, 2)
+})
+
+test('multi-field details and hierarchy edits share history and preserve unrelated later server fields', async () => {
+  const f = fixture([task('a'), task('b', { display_order: 1 })])
+  await f.request('PATCH', { id: 'b', version: 1, name: 'detail', description: 'memo', status: 'blocked', assignee_id: 'u' })
+  await f.request('POST', { projectId: 'p', positions: [{ id: 'a', parent_task_id: null, display_order: 0 }, { id: 'b', parent_task_id: 'a', display_order: 1 }], versions: [{ id: 'a', version: 1 }, { id: 'b', version: 1 }] }, '/api/tasks/hierarchy')
+  await f.settle(); f.history.undo(); await f.settle()
+  assert.equal(f.db.get('b')?.parent_task_id, null); assert.equal(f.db.get('b')?.assignee_id, null)
+  assert.equal(f.db.get('b')?.description, null); assert.equal(f.db.get('b')?.name, 'b')
+})
+
+test('failed save remains visibly unsaved and retry saves the retained intent', async () => {
+  const f = fixture(); f.fail(true)
+  const acknowledgement = await f.request('PATCH', { id: 'a', version: 1, name: 'retained' })
+  assert.equal(acknowledgement.headers.get('X-Local-Edit'), 'queued')
+  await f.settle()
+  assert.equal(f.session.tasks[0].name, 'retained'); assert.equal(f.session.snapshot().pending, 1)
+  assert.equal(f.session.snapshot().error, 'offline'); assert.equal(f.history.canUndo, true)
+  f.fail(false); await f.session.retry(); await f.settle()
+  assert.equal(f.db.get('a')?.name, 'retained'); assert.equal(f.session.snapshot().pending, 0)
+})
+
+test('retry does not overwrite a concurrently changed field', async () => {
+  const f = fixture(); f.fail(true)
+  await f.request('PATCH', { id: 'a', version: 1, name: 'local' }); await f.settle()
+  f.db.set('a', task('a', { name: 'remote', version: 2 })); f.fail(false)
+  await f.session.retry(); await f.settle()
+  assert.match(f.session.snapshot().error ?? '', /競合/); assert.equal(f.db.get('a')?.name, 'remote')
+})
+
+test('retry recognizes a creation committed before a lost response', async () => {
+  const f = fixture(); f.fail(true)
+  await f.request('POST', task('new')); await f.settle()
+  f.db.set('new', task('new')); f.fail(false)
+  await f.session.retry(); await f.settle()
+  assert.equal(f.session.snapshot().pending, 0); assert.equal(f.db.size, 2)
+})
+
+test('real-time messages cannot overwrite unsaved intent or resurrect an undone insertion', async () => {
+  const f = fixture(); let release!: () => void
+  f.hold(new Promise<void>(resolve => { release = resolve }))
+  await f.request('PATCH', { id: 'a', version: 1, name: 'local' })
+  f.session.receiveRow(task('a', { name: 'old' }), 'a')
+  assert.equal(f.session.tasks[0].name, 'local')
+  f.history.undo(); f.session.receiveRow(task('a', { name: 'local', version: 2 }), 'a')
+  assert.equal(f.session.tasks[0].name, 'a')
+  release(); await f.settle(); assert.equal(f.db.get('a')?.name, 'a')
+})
+
+test('history survives view subscriptions and retains more than twenty gestures', () => {
+  const history = new EditHistory(); let value = '0'
+  for (let i = 1; i <= 30; i++) {
+    history.record({ key: 'view', before: String(i - 1), after: String(i), apply: next => { value = next } }); history.seal()
+  }
+  for (let i = 0; i < 30; i++) history.undo()
+  assert.equal(value, '0'); assert.equal(history.canUndo, false); assert.equal(history.canRedo, true)
+})
+
+test('a pointer gesture groups updates across frames and removes no-op gestures', async () => {
+  const history = new EditHistory(); let value = '0'
+  history.beginGesture()
+  history.record({ key: 'color', before: '0', after: '1', apply: next => { value = next } })
+  await tick()
+  history.record({ key: 'color', before: '1', after: '2', apply: next => { value = next } })
+  history.endGesture(); history.undo()
+  assert.equal(value, '0'); assert.equal(history.canUndo, false)
+  history.record({ key: 'noop', before: 'a', after: 'b', apply: () => {} })
+  history.record({ key: 'noop', before: 'b', after: 'a', apply: () => {} })
+  history.seal(); assert.equal(history.canUndo, false)
+})
+
+test('undo of a failed edit can retry directly to the original DB state without resending the failed intermediate edit', async () => {
+  const f = fixture(); f.fail(true)
+  await f.request('PATCH', { id: 'a', version: 1, name: 'invalid intermediate' }); await f.settle()
+  f.history.undo(); assert.equal(f.visible()[0].name, 'a')
+  f.fail(false); await f.session.retry(); await f.settle()
+  assert.equal(f.session.snapshot().pending, 0); assert.equal(f.session.snapshot().error, null)
+  assert.equal(f.calls.filter(call => call.method === 'PATCH').length, 1)
+  assert.equal(f.db.get('a')?.name, 'a')
+})
+
+test('retry coalesces later edits while preserving an unrelated remote field', async () => {
+  const f = fixture(); f.fail(true)
+  await f.request('PATCH', { id: 'a', version: 1, name: 'first' }); await f.settle()
+  f.history.seal()
+  await f.request('PATCH', { id: 'a', version: 1, name: 'final' })
+  f.db.set('a', task('a', { description: 'remote memo', version: 2 })); f.fail(false)
+  await f.session.retry(); await f.settle()
+  assert.equal(f.db.get('a')?.name, 'final'); assert.equal(f.db.get('a')?.description, 'remote memo')
+  f.history.undo(); await f.settle()
+  assert.equal(f.db.get('a')?.name, 'first'); assert.equal(f.db.get('a')?.description, 'remote memo')
+})
+
+test('a failed original POST followed by undo does not leave a phantom DB row on retry', async () => {
+  const f = fixture(); f.fail(true)
+  await f.request('POST', task('new')); await f.settle(); f.history.undo()
+  f.fail(false); await f.session.retry(); await f.settle()
+  assert.equal(f.db.has('new'), false); assert.equal(f.session.snapshot().error, null)
+})
+
+
+test('background deletion rejects a task changed concurrently after it was displayed', async () => {
+  const f = fixture()
+  f.db.set('a', task('a', { name: 'remote', version: 2 }))
+  await f.request('DELETE', null, '/api/tasks?id=a'); await f.settle()
+  assert.equal(f.session.snapshot().error, 'CONFLICT'); assert.equal(f.db.get('a')?.name, 'remote')
+  await f.session.retry(); assert.match(f.session.snapshot().error ?? '', /競合/)
+})
+
+test('disposing an old account session stops queued work and ignores late responses and realtime data', async () => {
+  const f = fixture(); let release!: () => void
+  f.hold(new Promise<void>(resolve => { release = resolve }))
+  await f.request('PATCH', { id: 'a', version: 1, name: 'first' })
+  await f.request('PATCH', { id: 'a', version: 1, name: 'second' })
+  f.session.dispose(); release(); await tick()
+  assert.equal(f.calls.length, 1)
+  f.session.receive([task('a', { name: 'old account' })])
+  assert.equal(f.session.tasks[0].name, 'second')
+  await assert.rejects(f.request('PATCH', { id: 'a', version: 1, name: 'late' }), /終了/)
+})
+
+test('a refresh started before an edit cannot overwrite it after the write has already completed', async () => {
+  let resolveRead!: (value: Response) => void
+  const delayedRead = new Promise<Response>(resolve => { resolveRead = resolve })
+  const session = new TaskEditSession('p', [task()], new EditHistory(), async (_input, init) => {
+    if (init?.method === 'GET') return delayedRead
+    return Response.json({ data: task('a', { name: 'new', version: 2 }) })
+  }, () => {})
+  const reading = session.refresh()
+  await session.request('/api/tasks', { method: 'PATCH', body: JSON.stringify({ id: 'a', version: 1, name: 'new' }) })
+  await tick()
+  assert.equal(session.snapshot().pending, 0)
+  resolveRead(Response.json({ data: [task()] })); await reading
+  assert.equal(session.tasks[0].name, 'new')
+})

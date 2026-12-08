@@ -89,6 +89,7 @@ export type Task = {
   start_date: string | null
   end_date: string | null
   progress: number
+  delay_days?: number | null
   status: TaskStatus
   display_order: number
   dependencies: string[]
@@ -108,6 +109,7 @@ export type TaskSnapshot = {
   readonly start_date: string | null
   readonly end_date: string | null
   readonly progress: number
+  readonly delay_days?: number | null
   readonly status: TaskStatus
   readonly vendor_id: string | null
   readonly display_order: number

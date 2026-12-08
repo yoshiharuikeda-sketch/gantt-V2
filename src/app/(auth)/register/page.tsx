@@ -7,8 +7,10 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/components/i18n/LocaleController'
 
 function RegisterForm() {
+  const t = useT()
   const searchParams = useSearchParams()
   const requested = searchParams.get('next') || '/'
   const next = requested.startsWith('/join/') && !requested.startsWith('//') ? requested : '/'
@@ -72,12 +74,12 @@ function RegisterForm() {
     return (
       <div className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8 text-center">
         <div className="text-4xl mb-4">📧</div>
-        <h2 className="text-lg font-semibold text-slate-900 mb-2">確認メールを送信しました</h2>
+        <h2 className="text-lg font-semibold text-slate-900 mb-2">{t('確認メールを送信しました', 'Confirmation Email Sent')}</h2>
         <p className="text-sm text-slate-500 mb-6">
-          {email} に確認メールを送りました。メール内のリンクをクリックしてアカウントを有効化してください。
+          {t(`${email} に確認メールを送りました。メール内のリンクをクリックしてアカウントを有効化してください。`, `We sent a confirmation email to ${email}. Click the link in the email to activate your account.`)}
         </p>
         <Link href={`/login?next=${encodeURIComponent(next)}`} className="text-indigo-600 hover:underline text-sm font-medium">
-          ログインページへ戻る
+          {t('ログインページへ戻る', 'Back to Sign In')}
         </Link>
       </div>
     )
@@ -85,11 +87,11 @@ function RegisterForm() {
 
   return (
     <div className="w-full max-w-sm bg-white rounded-xl shadow-sm border border-slate-200 p-8">
-      <h1 className="text-xl font-semibold text-slate-900 mb-6">アカウント作成</h1>
+      <h1 className="text-xl font-semibold text-slate-900 mb-6">{t('アカウント作成', 'Create Account')}</h1>
 
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
-          <Label htmlFor="displayName">表示名</Label>
+          <Label htmlFor="displayName">{t('表示名', 'Display Name')}</Label>
           <Input
             id="displayName"
             type="text"
@@ -97,12 +99,12 @@ function RegisterForm() {
             required
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
-            placeholder="山田 太郎"
+            placeholder={t('山田 太郎', 'Jane Doe')}
           />
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="email">メールアドレス</Label>
+          <Label htmlFor="email">{t('メールアドレス', 'Email')}</Label>
           <Input
             id="email"
             type="email"
@@ -115,7 +117,7 @@ function RegisterForm() {
         </div>
 
         <div className="space-y-1.5">
-          <Label htmlFor="password">パスワード</Label>
+          <Label htmlFor="password">{t('パスワード', 'Password')}</Label>
           <Input
             id="password"
             type="password"
@@ -124,7 +126,7 @@ function RegisterForm() {
             minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="8文字以上"
+            placeholder={t('8文字以上', 'At least 8 characters')}
           />
         </div>
 
@@ -135,14 +137,14 @@ function RegisterForm() {
         )}
 
         <Button type="submit" className="w-full" disabled={loading}>
-          {loading ? '登録中...' : 'アカウントを作成する'}
+          {loading ? t('登録中...', 'Creating account...') : t('アカウントを作成する', 'Create Account')}
         </Button>
       </form>
 
       <p className="mt-6 text-center text-sm text-slate-500">
-        すでにアカウントをお持ちの方は{' '}
+        {t('すでにアカウントをお持ちの方は', 'Already have an account?')}{' '}
         <Link href={`/login?next=${encodeURIComponent(next)}`} className="text-indigo-600 hover:underline font-medium">
-          ログインはこちら
+          {t('ログインはこちら', 'Sign in')}
         </Link>
       </p>
     </div>

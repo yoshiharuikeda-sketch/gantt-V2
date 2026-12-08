@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { BookmarkPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,6 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/components/i18n/LocaleController'
 import { useSnapshotStore } from '@/store/snapshotStore'
 import type { Snapshot } from '@/types'
 
@@ -22,6 +24,7 @@ interface CreateSnapshotDialogProps {
 }
 
 export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }: CreateSnapshotDialogProps) {
+  const t = useT()
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -50,7 +53,7 @@ export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }:
 
       if (!res.ok) {
         const body = await res.json() as { error?: string }
-        throw new Error(body.error ?? '保存に失敗しました')
+        throw new Error(body.error ?? t('保存に失敗しました', 'Failed to save snapshot'))
       }
 
       const body = await res.json() as { data: string }
@@ -59,7 +62,7 @@ export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }:
       // 作成されたスナップショットを取得
       const snapshotRes = await fetch(`/api/snapshots?projectId=${projectId}`)
       if (!snapshotRes.ok) {
-        throw new Error('保存内容の取得に失敗しました')
+        throw new Error(t('保存内容の取得に失敗しました', 'Failed to load saved snapshot'))
       }
       const snapshotBody = await snapshotRes.json() as { data: Snapshot[] }
       const created = snapshotBody.data.find((s) => s.id === snapshotId)
@@ -73,7 +76,7 @@ export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }:
       setDescription('')
       setOpen(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'エラーが発生しました')
+      setError(err instanceof Error ? err.message : t('エラーが発生しました', 'An error occurred'))
     } finally {
       setLoading(false)
     }
@@ -81,30 +84,30 @@ export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }:
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="default" size="sm" className={triggerClassName}>報告時点を保存</Button>} />
+      <DialogTrigger render={<Button variant="default" size="sm" className={triggerClassName}><BookmarkPlus aria-hidden="true" className="h-4 w-4" />{t('版を保存', 'Save Version')}</Button>} />
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>報告時点を保存</DialogTitle>
-          <p className="text-xs text-slate-500">現在の工程表を保存します。比較で選択した過去の工程表は変更しません。</p>
+          <DialogTitle>{t('版を保存', 'Save Version')}</DialogTitle>
+          <p className="text-xs text-slate-500">{t('現在の工程表を保存します。比較で選択した過去の工程表は変更しません。', 'Saves a version of the current schedule. Previously saved versions remain unchanged.')}</p>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="snapshot-name">報告名 *</Label>
+            <Label htmlFor="snapshot-name">{t('版の名前 *', 'Version Name *')}</Label>
             <Input
               id="snapshot-name"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="例: 9月末 定例報告"
+              placeholder={t('例: 9月末 定例版', 'e.g., End of September Version')}
               required
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="snapshot-description">メモ（任意）</Label>
+            <Label htmlFor="snapshot-description">{t('メモ（任意）', 'Notes (Optional)')}</Label>
             <textarea
               id="snapshot-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="保存内容の説明を入力..."
+              placeholder={t('保存内容の説明を入力...', 'Enter notes about this snapshot...')}
               rows={3}
               className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 resize-none"
             />
@@ -119,10 +122,10 @@ export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }:
               onClick={() => setOpen(false)}
               disabled={loading}
             >
-              キャンセル
+              {t('キャンセル', 'Cancel')}
             </Button>
             <Button type="submit" disabled={loading || !name.trim()}>
-              {loading ? '保存中...' : '保存'}
+              {loading ? t('保存中...', 'Saving...') : t('保存', 'Save')}
             </Button>
           </DialogFooter>
         </form>

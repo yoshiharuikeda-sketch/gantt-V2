@@ -1,4 +1,5 @@
 import type { TimelineAxis } from './timelineAxis.ts'
+import type { Locale } from '../i18n/locale.ts'
 
 export const ELAPSED_TIME_UNITS = {
   day: '日',
@@ -72,8 +73,9 @@ export function elapsedNumber(index: number): number {
   return index >= 0 ? index + 1 : index
 }
 
-export function formatElapsedLabel(num: number, unit: ElapsedTimeUnit, compact = false): string {
+export function formatElapsedLabel(num: number, unit: ElapsedTimeUnit, compact = false, locale: Locale = 'ja'): string {
   if (compact) return unit === 'day' ? String(num) : unit === 'week' ? `${num}W` : `${num}M`
+  if (locale === 'en') return unit === 'day' ? `${num}d` : unit === 'week' ? `${num}w` : `${num}mo`
   return unit === 'day' ? `${num}日` : unit === 'week' ? `${num}週` : `${num}ヶ月`
 }
 
@@ -168,16 +170,17 @@ export type ElapsedColumn = {
   align: 'center' | 'left'
 }
 
-function buildTitle(span: RawSpan, unit: ElapsedTimeUnit): string {
+function buildTitle(span: RawSpan, unit: ElapsedTimeUnit, locale: Locale): string {
   const first = elapsedNumber(span.index)
   const last = elapsedNumber(span.index + span.step - 1)
+  const rangeSep = locale === 'en' ? ' - ' : '〜'
   const labelRange = span.step === 1
-    ? formatElapsedLabel(first, unit)
-    : `${formatElapsedLabel(first, unit)}〜${formatElapsedLabel(last, unit)}`
+    ? formatElapsedLabel(first, unit, false, locale)
+    : `${formatElapsedLabel(first, unit, false, locale)}${rangeSep}${formatElapsedLabel(last, unit, false, locale)}`
   const dateRange = span.startIso === span.endIso
     ? span.startIso.replaceAll('-', '/')
-    : `${span.startIso.replaceAll('-', '/')}〜${span.endIso.replaceAll('-', '/')}`
-  return `${labelRange}（${dateRange}）`
+    : `${span.startIso.replaceAll('-', '/')}${rangeSep}${span.endIso.replaceAll('-', '/')}`
+  return locale === 'en' ? `${labelRange} (${dateRange})` : `${labelRange}（${dateRange}）`
 }
 
 function axisStartIso(start: Date): string {
@@ -187,7 +190,7 @@ function axisStartIso(start: Date): string {
   return `${y}-${m}-${d}`
 }
 
-export function elapsedTimelineColumns(axis: TimelineAxis, settings: ElapsedTimeSettings): ElapsedColumn[] {
+export function elapsedTimelineColumns(axis: TimelineAxis, settings: ElapsedTimeSettings, locale: Locale = 'ja'): ElapsedColumn[] {
   if (!isElapsedTimeActive(settings)) return []
   const rangeStartDay = isoToDay(axisStartIso(axis.start))
   const rangeEndDayExclusive = rangeStartDay + axis.days
@@ -201,7 +204,7 @@ export function elapsedTimelineColumns(axis: TimelineAxis, settings: ElapsedTime
     const x = axis.xAtDay(a)
     const width = axis.xAtDay(b) - x
     const num = elapsedNumber(span.index)
-    const fullLabel = formatElapsedLabel(num, settings.unit)
+    const fullLabel = formatElapsedLabel(num, settings.unit, false, locale)
     const clippedLeft = span.startDay < rangeStartDay
     // When grouping multiple units (step > 1), avoid placing the start label on a clipped stub.
     const showLabel = !(step > 1 && clippedLeft)
@@ -209,7 +212,7 @@ export function elapsedTimelineColumns(axis: TimelineAxis, settings: ElapsedTime
       ? ''
       : estimateLabelWidth(fullLabel) <= width
         ? fullLabel
-        : formatElapsedLabel(num, settings.unit, true)
+        : formatElapsedLabel(num, settings.unit, true, locale)
     return [{
       key: `${settings.unit}:${span.index}:${span.step}`,
       index: span.index,
@@ -220,7 +223,7 @@ export function elapsedTimelineColumns(axis: TimelineAxis, settings: ElapsedTime
       width,
       label,
       fullLabel,
-      title: buildTitle(span, settings.unit),
+      title: buildTitle(span, settings.unit, locale),
       isOrigin: span.index === 0,
       align: step === 1 ? 'center' as const : 'left' as const,
     }]
@@ -238,7 +241,7 @@ export type PdfElapsedSpan = {
   clippedLeft: boolean
 }
 
-export function elapsedPdfSpans(rangeStartIso: string, rangeEndIso: string, dayWidthPt: number, settings: ElapsedTimeSettings): PdfElapsedSpan[] {
+export function elapsedPdfSpans(rangeStartIso: string, rangeEndIso: string, dayWidthPt: number, settings: ElapsedTimeSettings, locale: Locale = 'ja'): PdfElapsedSpan[] {
   if (!isElapsedTimeActive(settings) || !validIsoDate(rangeStartIso) || !validIsoDate(rangeEndIso)) return []
   const rangeStartDay = isoToDay(rangeStartIso)
   const rangeEndDay = isoToDay(rangeEndIso)
@@ -258,14 +261,18 @@ export function elapsedPdfSpans(rangeStartIso: string, rangeEndIso: string, dayW
       step: span.step,
       offset: a,
       days: b - a,
-      label: step > 1 && clippedLeft ? '' : formatElapsedLabel(num, settings.unit),
-      compactLabel: step > 1 && clippedLeft ? '' : formatElapsedLabel(num, settings.unit, true),
+      label: step > 1 && clippedLeft ? '' : formatElapsedLabel(num, settings.unit, false, locale),
+      compactLabel: step > 1 && clippedLeft ? '' : formatElapsedLabel(num, settings.unit, true, locale),
       isOrigin: span.index === 0,
       clippedLeft,
     }]
   })
 }
 
-export function elapsedHeaderCaption(settings: ElapsedTimeSettings): string {
+export function elapsedHeaderCaption(settings: ElapsedTimeSettings, locale: Locale = 'ja'): string {
+  if (locale === 'en') {
+    const unit = settings.unit === 'day' ? 'Days' : settings.unit === 'week' ? 'Weeks' : 'Months'
+    return `Elapsed (${unit})`
+  }
   return `経過（${ELAPSED_TIME_UNITS[settings.unit]}）`
 }

@@ -1,19 +1,69 @@
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
-import { PDFDocument, LineCapStyle, rgb, degrees, type Color, type PDFPage, type PDFFont } from 'pdf-lib'
+import { PDFDocument, LineCapStyle, rgb, type Color, type PDFPage, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
-import { PDF_COLUMNS, pdfHeaderTexts, pdfTodayLineOffset, selectedPdfRows, clippedTaskRange, dateDay, type PdfExportSettings, type PdfTask } from './exportSettings.ts'
-import { taskProgressOffset } from '../utils/progressLine.ts'
+import { pdfHeaderTexts, pdfTodayLineOffset, selectedPdfRows, clippedTaskRange, dateDay, type PdfExportSettings, type PdfTask } from './exportSettings.ts'
+import { taskDelayOffset, formatDelayDays } from '../utils/delayDays.ts'
 import { collapsedLineCapPlacement, intervalLanes } from '../utils/collapsedTasks.ts'
 import { interleaveGanttSeparators } from '../utils/ganttSeparators.ts'
 import { lineBarSpan, resolveBarAppearance, wavyLinePath, type BarPreferences, type LineCapPlacement, type LineEndCap, type LinePattern } from '../utils/barAppearance.ts'
 import { elapsedPdfSpans, isElapsedTimeActive } from '../utils/elapsedTime.ts'
+import { readTodayLineAppearance, resolvePdfTodayLine, todayLinePdfDash } from '../utils/todayLineAppearance.ts'
+import { DEFAULT_CALENDAR_STYLE, calendarShadingEnabled, dayShadeKind, shadeColorForKind, weekdayShortLabel, type CalendarShadePattern } from '../utils/calendarStyle.ts'
+import type { Locale } from '../i18n/locale.ts'
+import { pdfColumnLabel, statusLabel } from '../i18n/messages.ts'
+import { pdfCalendarTicks, pdfMonthTicks, pdfYearSpans } from './calendarTicks.ts'
+import { milestoneExtent, type MilestoneAppearance } from '../utils/milestoneAppearance.ts'
 
 type ProjectHeader = { name: string; client_name: string | null; project_number: string | null }
 let fontBytes: Promise<Buffer> | undefined
 const colors = { ink: rgb(.13, .17, .24), muted: rgb(.34, .39, .46), grid: rgb(.85, .88, .92), surface: rgb(.96, .97, .99), group: rgb(.93, .94, .98), white: rgb(1, 1, 1) }
-const statuses: Record<string, string> = { not_started: '未着手', in_progress: '進行中', completed: '完了', blocked: '保留' }
 function hex(value: string) { return rgb(parseInt(value.slice(1, 3), 16) / 255, parseInt(value.slice(3, 5), 16) / 255, parseInt(value.slice(5, 7), 16) / 255) }
+function drawMilestone(page: PDFPage, centerX: number, centerY: number, appearance: MilestoneAppearance, color: Color, maximum = Infinity) {
+  const extent = Math.min(milestoneExtent(appearance) / 3.3, maximum), half = extent / 2
+  const shape = appearance.milestoneShape ?? 'diamond'
+  if (shape === 'circle') page.drawCircle({ x: centerX, y: centerY, size: half, color })
+  else if (shape === 'square') page.drawRectangle({ x: centerX - half, y: centerY - half, width: extent, height: extent, color })
+  else page.drawSvgPath(shape === 'triangle'
+    ? `M ${half} 0 L ${extent} ${extent} L 0 ${extent} Z`
+    : `M ${half} 0 L ${extent} ${half} L ${half} ${extent} L 0 ${half} Z`,
+  { x: centerX - half, y: centerY + half, color })
+}
+function mixWhite(value: string, amount: number) {
+  const r = parseInt(value.slice(1, 3), 16) / 255
+  const g = parseInt(value.slice(3, 5), 16) / 255
+  const b = parseInt(value.slice(5, 7), 16) / 255
+  return rgb(1 - (1 - r) * amount, 1 - (1 - g) * amount, 1 - (1 - b) * amount)
+}
+function drawCalendarShade(page: PDFPage, x: number, y: number, w: number, h: number, hexColor: string, pattern: CalendarShadePattern, drawPattern: boolean) {
+  page.drawRectangle({ x, y, width: w, height: h, color: mixWhite(hexColor, 0.28) })
+  if (!drawPattern || pattern === 'solid' || w < 3 || h < 3) return
+  const strokeColor = mixWhite(hexColor, 0.55)
+  if (pattern === 'diagonal' || pattern === 'cross') {
+    const step = pattern === 'cross' ? Math.max(5.5, Math.min(7, w)) : Math.max(4.5, Math.min(6, w))
+    for (let d = -w; d < h; d += step) {
+      const x1 = Math.max(0, -d), x2 = Math.min(w, h - d)
+      if (x2 > x1 + 0.1) {
+        page.drawLine({ start: { x: x + x1, y: y + x1 + d }, end: { x: x + x2, y: y + x2 + d }, thickness: 0.45, color: strokeColor })
+      }
+    }
+    if (pattern === 'cross') {
+      for (let d = 0; d < w + h; d += step) {
+        const x1 = Math.max(0, d - h), x2 = Math.min(w, d)
+        if (x2 > x1 + 0.1) {
+          page.drawLine({ start: { x: x + x1, y: y + d - x1 }, end: { x: x + x2, y: y + d - x2 }, thickness: 0.45, color: strokeColor })
+        }
+      }
+    }
+  } else if (pattern === 'dots') {
+    const step = Math.max(4.5, Math.min(6, w))
+    for (let dy = step / 2; dy < h; dy += step) {
+      for (let dx = step / 2; dx < w; dx += step) {
+        page.drawCircle({ x: x + dx, y: y + dy, size: 0.55, color: strokeColor })
+      }
+    }
+  }
+}
 function printable(value: string) { return value.replace(/[\u0000-\u001f\u007f]/g, ' ') }
 function shortened(font: PDFFont, value: string, size: number, width: number) {
   const text = printable(value)
@@ -35,11 +85,7 @@ function drawStyledLine(page: PDFPage, left: number, barWidth: number, lineY: nu
     if (pattern === 'solid') page.drawLine({ start: { x: startX, y: lineY }, end: { x: endX, y: lineY }, thickness, color })
     else if (pattern === 'dotted') page.drawLine({ start: { x: startX, y: lineY }, end: { x: endX, y: lineY }, thickness, color, dashArray: [0.4, compact ? 2.2 : 2.8], lineCap: LineCapStyle.Round })
     else if (pattern === 'dashed') page.drawLine({ start: { x: startX, y: lineY }, end: { x: endX, y: lineY }, thickness, color, dashArray: compact ? [2.8, 1.8] : [4, 2.6] })
-    else if (pattern === 'double') {
-      const gap = compact ? 0.8 : 1.2, sub = Math.max(0.5, thickness * 0.65)
-      page.drawLine({ start: { x: startX, y: lineY + gap }, end: { x: endX, y: lineY + gap }, thickness: sub, color })
-      page.drawLine({ start: { x: startX, y: lineY - gap }, end: { x: endX, y: lineY - gap }, thickness: sub, color })
-    } else if (pattern === 'wavy') {
+    else if (pattern === 'wavy') {
       const path = wavyLinePath(0, span, 0, compact ? 1.0 : 1.5, compact ? 2.8 : 3.8)
       if (path) page.drawSvgPath(path, { x: startX, y: lineY, borderColor: color, borderWidth: Math.max(0.7, thickness * 0.85) })
     }
@@ -68,7 +114,9 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   // Keep the full Japanese font: fontkit subsetting can omit glyphs from Noto Sans JP.
   // Localized Latin digits have no width entries in pdf-lib's full-font embedding.
   const font = await doc.embedFont(await fontBytes, { subset: false, features: { locl: false } })
-  const header = pdfHeaderTexts(project, settings)
+  const locale: Locale = settings.locale ?? 'ja'
+  const headingLocale: Locale = settings.headingLocale ?? locale
+  const header = pdfHeaderTexts(project, settings, headingLocale)
   const title = settings.title?.trim() || ''
   const hasTitle = !!settings.title?.trim()
   doc.setTitle(`${hasTitle ? `${title} - ` : ''}${project.name} - ${versionName}`)
@@ -76,6 +124,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   doc.setCreator('GanttV2')
   const resolvedElapsed = settings.elapsedTime ?? appearance.elapsedTime
   const activeElapsed = isElapsedTimeActive(resolvedElapsed) ? resolvedElapsed : undefined
+  const calendarStyle = appearance.calendarStyle ?? DEFAULT_CALENDAR_STYLE
   const size: [number, number] = settings.paper === 'A3' ? [1190.55, 841.89] : [841.89, 595.28]
   if (settings.orientation === 'portrait') size.reverse()
   const [width, height] = size, margin = 28, available = width - margin * 2, rowHeight = 26, dateHeaderHeight = 34, elapsedRowHeight = activeElapsed ? 16 : 0, headerHeight = dateHeaderHeight + elapsedRowHeight
@@ -94,18 +143,30 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
     usedHeight += height
   }
   const pages = pageRows.length
-  const baseWidths = { wbs: 38, name: 160, start_date: 66, end_date: 66, progress: 38, status: 46 }
+  const baseWidths = headingLocale === 'en'
+    ? { wbs: 38, name: 160, start_date: 66, end_date: 66, delay_days: 64, progress: 46, status: 56 }
+    : { wbs: 38, name: 160, start_date: 66, end_date: 66, delay_days: 64, progress: 38, status: 46 }
   const sum = settings.columns.reduce((total, c) => total + baseWidths[c], 0)
   const scale = Math.min(1, available * .60 / sum)
   const tableWidth = sum * scale, chartX = margin + tableWidth, chartWidth = available - tableWidth
   const totalDays = dateDay(settings.endDate) - dateDay(settings.startDate) + 1
   const dayWidth = chartWidth / totalDays
-  const elapsedSpans = activeElapsed ? elapsedPdfSpans(settings.startDate, settings.endDate, dayWidth, activeElapsed) : []
+  const drawBarDates = (page: PDFPage, start: string | null, end: string | null, left: number, barWidth: number, y: number) => {
+    if (!start || !end) return
+    const startLabel = start.slice(5).replace('-', '/'), endLabel = end.slice(5).replace('-', '/')
+    const startWidth = font.widthOfTextAtSize(startLabel, 5), endWidth = font.widthOfTextAtSize(endLabel, 5)
+    const narrow = barWidth < startWidth + endWidth + 3
+    const startX = Math.max(chartX, left - (narrow ? startWidth + 1 : 0))
+    const endX = Math.min(chartX + chartWidth - endWidth, left + barWidth - (narrow ? -1 : endWidth))
+    page.drawText(startLabel, { x: startX, y, size: 5, font, color: colors.muted })
+    page.drawText(endLabel, { x: endX, y, size: 5, font, color: colors.muted })
+  }
+  const elapsedSpans = activeElapsed ? elapsedPdfSpans(settings.startDate, settings.endDate, dayWidth, activeElapsed, headingLocale) : []
   const todayOffset = pdfTodayLineOffset(settings)
   let logo
   if (settings.logo) {
     try { logo = settings.logo.startsWith('data:image/png;') ? await doc.embedPng(settings.logo) : await doc.embedJpg(settings.logo) }
-    catch { throw new Error('会社ロゴを読み込めませんでした。画像を選び直してください。') }
+    catch { throw new Error(locale === 'en' ? 'Failed to load company logo. Please select another image.' : '会社ロゴを読み込めませんでした。画像を選び直してください。') }
   }
   for (let index = 0; index < pages; index++) {
     const page = doc.addPage(size), currentRows = pageRows[index]
@@ -128,16 +189,86 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
     const columnLabelY = bodyTop + Math.round((headerHeight - 8) / 2)
     for (const column of settings.columns) {
       const cellWidth = baseWidths[column] * scale
-      drawText(page, font, PDF_COLUMNS[column], columnX + 5, columnLabelY, cellWidth - 10, 8)
+      drawText(page, font, pdfColumnLabel(column, headingLocale), columnX + 5, columnLabelY, cellWidth - 10, 8)
       page.drawLine({ start: { x: columnX, y: tableTop }, end: { x: columnX, y: bottom }, thickness: .4, color: colors.grid })
       columnX += cellWidth
     }
-    const tickStep = Math.max(1, Math.ceil(totalDays / Math.max(2, Math.floor(chartWidth / 52))))
-    for (let day = 0; day < totalDays; day += tickStep) {
-      const x = chartX + day * dayWidth
-      const date = new Date((dateDay(settings.startDate) + day) * 86400000).toISOString().slice(0, 10)
-      drawText(page, font, totalDays > 366 ? date.slice(2).replaceAll('-', '/') : date.slice(5).replace('-', '/'), x + 3, dateHeaderBottom + 13, tickStep * dayWidth - 5, 7)
+    const startDayNum = dateDay(settings.startDate)
+    const pdfDayScale = dayWidth >= 14
+    const pdfWeekScale = dayWidth >= 3.5 && dayWidth < 14
+    const shouldShadeCalendar = calendarShadingEnabled(pdfDayScale ? 'day' : pdfWeekScale ? 'week' : 'month', calendarStyle)
+    if (shouldShadeCalendar && (calendarStyle.shadedWeekdays.length || calendarStyle.shadeHolidays || calendarStyle.customHolidays.length)) {
+      for (let day = 0; day < totalDays; day++) {
+        const dt = new Date((startDayNum + day) * 86_400_000)
+        const kind = dayShadeKind(dt.toISOString().slice(0, 10), dt.getUTCDay(), calendarStyle)
+        if (!kind) continue
+        const shadeHex = shadeColorForKind(kind, calendarStyle)
+        const shadeX = chartX + day * dayWidth
+        drawCalendarShade(page, shadeX, bottom, dayWidth, bodyTop - bottom, shadeHex, calendarStyle.shadePattern, true)
+        if (pdfDayScale) {
+          page.drawRectangle({ x: shadeX, y: dateHeaderBottom, width: dayWidth, height: dateHeaderHeight - 16, color: mixWhite(shadeHex, 0.22), opacity: .7 })
+        }
+      }
+    }
+    const yearRowBottom = tableTop - 16
+    page.drawLine({ start: { x: chartX, y: yearRowBottom }, end: { x: width - margin, y: yearRowBottom }, thickness: .4, color: colors.grid })
+    for (const span of pdfYearSpans(settings.startDate, settings.endDate)) {
+      const x = chartX + span.offset * dayWidth, spanWidth = span.days * dayWidth
+      const label = headingLocale === 'ja' ? `${span.year}年` : String(span.year)
+      const labelWidth = font.widthOfTextAtSize(label, 8)
+      if (labelWidth <= spanWidth - 6) {
+        page.drawText(label, { x: x + (spanWidth - labelWidth) / 2, y: yearRowBottom + 5, size: 8, font, color: colors.ink })
+      }
+      page.drawLine({ start: { x, y: tableTop }, end: { x, y: yearRowBottom }, thickness: .4, color: colors.grid })
+    }
+    const dateLabelY = pdfDayScale && calendarStyle.showWeekdays ? dateHeaderBottom + 10 : dateHeaderBottom + 6
+    const monthlyColumns = dayWidth < 3.5 ? pdfMonthTicks(settings.startDate, settings.endDate, chartWidth, headingLocale, 1) : []
+    for (const tick of pdfCalendarTicks(settings.startDate, settings.endDate, chartWidth, headingLocale, calendarStyle.weekStartsOn, settings.monthLabelInterval)) {
+      const x = chartX + tick.offset * dayWidth
+      const monthColumn = monthlyColumns.find(month => month.offset === tick.offset)
+      const labelWidth = font.widthOfTextAtSize(tick.label, 7)
+      const cellWidth = (monthColumn?.days ?? tick.days) * dayWidth
+      if (labelWidth <= cellWidth - 5) {
+        const labelX = monthColumn ? x + (cellWidth - labelWidth) / 2 : x + 3
+        drawText(page, font, tick.label, labelX, dateLabelY, cellWidth - 5, 7)
+      }
       page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, thickness: .35, color: colors.grid })
+    }
+    if (dayWidth < 3.5) {
+      for (const month of monthlyColumns) {
+        const x = chartX + month.offset * dayWidth
+        page.drawLine({ start: { x, y: yearRowBottom }, end: { x, y: bottom }, thickness: .35, color: colors.grid })
+      }
+    }
+    if (pdfDayScale && calendarStyle.showWeekdays) {
+      for (let day = 0; day < totalDays; day++) {
+        const dt = new Date((startDayNum + day) * 86_400_000)
+        const isoDate = dt.toISOString().slice(0, 10)
+        const dow = dt.getUTCDay()
+        const kind = dayShadeKind(isoDate, dow, calendarStyle)
+        const wdColor = kind === 'sun' ? rgb(.82, .18, .18) : kind === 'sat' ? rgb(.15, .39, .92) : colors.muted
+        const wdLabel = weekdayShortLabel(dow, headingLocale)
+        const wdText = headingLocale === 'en' && dayWidth < 20 ? wdLabel.slice(0, 2) : wdLabel
+        const wdWidth = font.widthOfTextAtSize(wdText, 6)
+        const cellX = chartX + day * dayWidth
+        page.drawText(wdText, { x: cellX + Math.max(1, (dayWidth - wdWidth) / 2), y: dateHeaderBottom + 2, size: 6, font, color: wdColor })
+      }
+    }
+    if (calendarStyle.emphasizeBoundaries) {
+      for (let day = 1; day < totalDays; day++) {
+        const dt = new Date((startDayNum + day) * 86_400_000)
+        const isYear = dt.getUTCMonth() === 0 && dt.getUTCDate() === 1
+        const isMonth = dt.getUTCDate() === 1
+        const isWeek = dt.getUTCDay() === (calendarStyle.weekStartsOn ?? 1)
+        const x = chartX + day * dayWidth
+        if (isYear) {
+          page.drawLine({ start: { x, y: tableTop }, end: { x, y: bottom }, thickness: 1.1, color: rgb(.45, .52, .62) })
+        } else if (isMonth && dayWidth >= 2) {
+          page.drawLine({ start: { x, y: yearRowBottom }, end: { x, y: bottom }, thickness: .85, color: rgb(.58, .64, .72) })
+        } else if (isWeek && pdfDayScale) {
+          page.drawLine({ start: { x, y: yearRowBottom }, end: { x, y: bottom }, thickness: .6, color: rgb(.72, .77, .84) })
+        }
+      }
     }
     if (activeElapsed) {
       page.drawRectangle({ x: chartX, y: bodyTop, width: chartWidth, height: elapsedRowHeight, color: rgb(.95, .97, .99) })
@@ -162,11 +293,11 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
       const y = bodyTop - offset - height
       if (entry.kind === 'separator') return
       const task = entry.row.task
-      if ((settings.alternatingRowColors ?? true) && shaded) page.drawRectangle({ x: margin, y, width: available, height: rowHeight, color: colors.surface, opacity: .65 })
+      if ((settings.alternatingRowColors ?? true) && shaded) page.drawRectangle({ x: margin, y, width: available, height: rowHeight, color: colors.surface, opacity: .45 })
       let x = margin
       for (const column of settings.columns) {
         const w = baseWidths[column] * scale
-        const text = column === 'wbs' ? task.wbs : column === 'name' ? task.name || '名称未設定' : column === 'progress' ? task.isGroup ? '—' : `${task.progress}%` : column === 'status' ? statuses[task.status] ?? task.status : task[column]?.replaceAll('-', '/') ?? '-'
+        const text = column === 'wbs' ? task.wbs : column === 'name' ? task.name || (locale === 'en' ? 'Untitled' : '名称未設定') : column === 'delay_days' ? task.isGroup ? '—' : formatDelayDays(task.delay_days) : column === 'progress' ? task.isGroup ? '—' : `${task.progress}%` : column === 'status' ? statusLabel(task.status, locale) : task[column]?.replaceAll('-', '/') ?? '-'
         const indent = column === 'name' ? Math.min(task.depth, 5) * 7 : 0
         drawText(page, font, text, x + 5 + indent, y + 9, w - 10 - indent, 8)
         x += w
@@ -190,11 +321,12 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
           const { leaf, lane, range, style, left, barWidth } = item
           const barHeight = singleLane ? 16 : Math.max(.5, laneHeight - 2)
           const barY = singleLane ? y + 5 : y + rowHeight - 4 - lane * laneHeight - barHeight
+          if (style.showDates && (singleLane || laneHeight >= 14)) drawBarDates(page, leaf.start_date, leaf.end_date, left, barWidth, singleLane ? y + 1 : barY - 5)
           const color = hex(style.color)
           if (range.milestone) {
-            const side = Math.min(5, barHeight / Math.SQRT2)
-            const center = Math.max(chartX + side, Math.min(chartX + chartWidth - side, left + dayWidth / 2))
-            page.drawRectangle({ x: center, y: barY, width: side, height: side, rotate: degrees(45), color })
+            const extent = Math.min(milestoneExtent(style) / 3.3, barHeight)
+            const center = Math.max(chartX + extent / 2, Math.min(chartX + chartWidth - extent / 2, left + dayWidth / 2))
+            drawMilestone(page, center, barY + extent / 2, style, color, barHeight)
           } else {
             if (style.style === 'line') {
               const { leftCap, rightCap } = collapsedLineCapPlacement(items.map(entry => ({
@@ -222,12 +354,14 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
       const style = resolveBarAppearance(appearance, task, task.isGroup ? 'phase' : range?.milestone ? 'milestone' : 'task')
       if (range && !(task.isGroup && style.hidden)) {
         const left = chartX + range.offset * dayWidth, barWidth = Math.max(1, range.days * dayWidth), color = hex(style.color)
+        if (style.showDates) drawBarDates(page, task.start_date, task.end_date, left, barWidth, y + 1)
         const labelColor = style.labelColor ? hex(style.labelColor) : colors.ink
         const alignment = style.labelAlign ?? 'center'
         const milestone = range.milestone && !task.isGroup
         if (milestone) {
-          const center = Math.max(chartX + 4, Math.min(chartX + chartWidth - 4, left + dayWidth / 2)), midY = alignment === 'center' ? y + 9 : y + 13
-          page.drawRectangle({ x: center, y: midY - 3, width: 4.25, height: 4.25, rotate: degrees(45), color })
+          const half = milestoneExtent(style) / 6.6
+          const center = Math.max(chartX + half, Math.min(chartX + chartWidth - half, left + dayWidth / 2)), midY = alignment === 'center' ? y + 9 : y + 13
+          drawMilestone(page, center, midY, style, color)
           const maxWidth = alignment === 'center' ? Math.min(110, chartWidth) : alignment === 'left' ? Math.min(110, Math.max(0, center - chartX - 7)) : Math.min(110, Math.max(0, chartX + chartWidth - center - 7))
           const label = shortened(font, task.name, 7, maxWidth), labelWidth = font.widthOfTextAtSize(label, 7)
           const labelX = alignment === 'left' ? center - 7 - labelWidth : alignment === 'right' ? center + 7 : Math.max(chartX, Math.min(center - labelWidth / 2, chartX + chartWidth - labelWidth))
@@ -259,21 +393,32 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
     if (settings.showTodayLine && (todayOffset !== null || settings.referenceLine === 'progress')) {
       const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
       const todayDay = dateDay(today) - dateDay(settings.startDate) + .5
-      const x = chartX + Math.max(0, Math.min(totalDays, todayDay)) * dayWidth, color = rgb(.86, .15, .15)
-      const label = today.slice(5).replace('-', '/')
-      const labelWidth = font.widthOfTextAtSize(label, 7)
+      const x = chartX + Math.max(0, Math.min(totalDays, todayDay)) * dayWidth
+      const todayLineStyle = resolvePdfTodayLine(undefined, readTodayLineAppearance(appearance.todayLine))
+      const color = hex(todayLineStyle.color)
+      const { dashArray, roundCap } = todayLinePdfDash(todayLineStyle.style)
+      const lineStyle = {
+        thickness: 1.2,
+        color,
+        ...(dashArray ? { dashArray } : {}),
+        ...(roundCap ? { lineCap: LineCapStyle.Round } : {}),
+      }
       if (settings.referenceLine === 'progress') {
         const points = [{ x, y: bodyTop }, ...currentRows.flatMap(({ entry, height, offset }) => {
           if (entry.kind === 'task' && entry.row.task.isGroup) return []
           const task = entry.kind === 'task' ? entry.row.task : null
-          const progressOffset = task ? taskProgressOffset(task, today) : null
-          if (progressOffset === null) return [{ x, y: bodyTop - offset }, { x, y: bodyTop - offset - height }]
-          const day = task?.start_date && progressOffset !== null ? dateDay(task.start_date) - dateDay(settings.startDate) + progressOffset : todayDay
+          const progressOffset = task ? taskDelayOffset(task) : null
+          if (progressOffset === null) return []
+          const day = todayDay + progressOffset
           return [{ x: chartX + Math.max(0, Math.min(totalDays, day)) * dayWidth, y: bodyTop - offset - height / 2 }]
         }), { x, y: bottom }]
-        for (let i = 1; i < points.length; i++) page.drawLine({ start: points[i - 1], end: points[i], thickness: 1.2, color })
-      } else page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, thickness: 1.2, color })
-      drawText(page, font, label, Math.max(chartX, Math.min(x - labelWidth / 2, width - margin - labelWidth)), dateHeaderBottom + 3, labelWidth + 1, 7, color)
+        for (let i = 1; i < points.length; i++) page.drawLine({ start: points[i - 1], end: points[i], ...lineStyle })
+      } else page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, ...lineStyle })
+      if (todayLineStyle.showDate) {
+        const label = today.slice(5).replace('-', '/')
+        const labelWidth = font.widthOfTextAtSize(label, 7)
+        drawText(page, font, label, Math.max(chartX, Math.min(x - labelWidth / 2, width - margin - labelWidth)), dateHeaderBottom + 3, labelWidth + 1, 7, color)
+      }
     }
     drawText(page, font, `${index + 1} / ${pages}`, width - margin - 60, 18, 60, 8, colors.muted)
   }

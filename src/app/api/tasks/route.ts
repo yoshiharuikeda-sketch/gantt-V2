@@ -46,11 +46,12 @@ export async function POST(req: NextRequest) {
     }
     const values = rows.map(body => {
       const data: TaskInsert = {
-        assignee_id: null, vendor_id: null,
+        assignee_id: body.assignee_id ?? null, vendor_id: body.vendor_id ?? null,
+        assigned_company_id: body.assigned_company_id ?? null,
         project_id: body.project_id, name: body.name ?? '',
         parent_task_id: body.parent_task_id ?? null, phase_id: body.phase_id ?? null,
         description: body.description, start_date: body.start_date, end_date: body.end_date,
-        status: body.status, progress: body.progress, display_order: body.display_order,
+        status: body.status, progress: body.progress, delay_days: body.delay_days, display_order: body.display_order,
         dependencies: body.dependencies ?? [], updated_by: user.id,
       }
       if (body.id) data.id = body.id
@@ -72,7 +73,7 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json() as TaskUpdate & { id: string; version: number }
     if (!body.id || !Number.isInteger(body.version)) return NextResponse.json({ error: 'id and version are required' }, { status: 400 })
     if ('parent_task_id' in body) return NextResponse.json({ error: '階層は階層変更操作から更新してください。' }, { status: 400 })
-    const allowed = ['name', 'description', 'start_date', 'end_date', 'progress', 'status', 'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order']
+    const allowed = ['name', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'status', 'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order']
     const updates = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key))) as TaskUpdate
     const data = await updateTask(supabase, body.id, { ...updates, updated_by: user.id }, body.version)
     const versions = await getTaskMutationVersions(supabase, [data])
@@ -88,10 +89,13 @@ export async function DELETE(req: NextRequest) {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const id = req.nextUrl.searchParams.get('id')
   if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 })
+  const versionParam = req.nextUrl.searchParams.get('version')
+  const version = versionParam === null ? undefined : Number(versionParam)
+  if (version !== undefined && (!Number.isInteger(version) || version < 1)) return NextResponse.json({ error: 'Invalid version' }, { status: 400 })
   try {
     const { data: task, error } = await supabase.from('tasks').select('id,parent_task_id').eq('id', id).maybeSingle()
     if (error) throw new Error(error.message)
-    await deleteTask(supabase, id)
+    await deleteTask(supabase, id, version)
     const versions = await getTaskMutationVersions(supabase, task ? [task] : [])
     return NextResponse.json({ data: null, versions })
   } catch (err) { return failure(err) }

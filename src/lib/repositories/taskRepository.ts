@@ -1,3 +1,4 @@
+import { isDelayDays } from '../utils/delayDays.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
 import type { Task, Phase } from '@/types'
@@ -77,6 +78,7 @@ export async function createTask(
   supabase: TypedSupabaseClient,
   data: Database['public']['Tables']['tasks']['Insert']
 ): Promise<Task> {
+  if (data.delay_days !== undefined && !isDelayDays(data.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   const { data: task, error } = await supabase
     .from('tasks')
     .insert(data)
@@ -92,6 +94,7 @@ export async function createTasks(
   supabase: TypedSupabaseClient,
   rows: Database['public']['Tables']['tasks']['Insert'][]
 ): Promise<Task[]> {
+  if (rows.some(row => row.delay_days !== undefined && !isDelayDays(row.delay_days))) throw new Error('遅延日数は整数で入力してください。')
   const values = rows.map(row => ({ ...row, dependencies: row.dependencies ?? [] }))
   const { data, error } = await supabase.from('tasks').insert(values, { defaultToNull: false }).select()
   if (error) throw new Error(error.message)
@@ -104,10 +107,11 @@ export async function updateTask(
   updates: Database['public']['Tables']['tasks']['Update'],
   currentVersion: number
 ): Promise<Task> {
-  if (updates.progress !== undefined) {
+  if (updates.delay_days !== undefined && !isDelayDays(updates.delay_days)) throw new Error('遅延日数は整数で入力してください。')
+  if (updates.progress !== undefined || updates.delay_days !== undefined) {
     const { data: children, error } = await supabase.from('tasks').select('id').eq('parent_task_id', id).limit(1)
     if (error) throw new Error(error.message)
-    if (children?.length) throw new Error('フェーズタスクの進捗%は変更できません。')
+    if (children?.length) throw new Error('フェーズタスクの進捗%・遅延日数は変更できません。')
   }
   const { data, error } = await supabase
     .from('tasks')
@@ -124,16 +128,18 @@ export async function updateTask(
 
 export async function deleteTask(
   supabase: TypedSupabaseClient,
-  id: string
+  id: string,
+  version?: number,
 ): Promise<void> {
-  const { data, error } = await supabase
+  let query = supabase
     .from('tasks')
     .delete()
     .eq('id', id)
-    .select('id')
+  if (version !== undefined) query = query.eq('version', version)
+  const { data, error } = await query.select('id')
 
   if (error) throw new Error(error.message)
-  if (!data?.length) throw new Error('削除する権限がないか、タスクが存在しません。')
+  if (!data?.length) throw new Error(version === undefined ? '削除する権限がないか、タスクが存在しません。' : 'CONFLICT')
 }
 
 export async function reorderTasks(

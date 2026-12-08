@@ -26,7 +26,7 @@ export default async function DashboardLayout({
   const { data: isAppAdmin } = await supabase.rpc('is_app_admin', {})
 
   const [{ data: profile }, projects, { data: canAccessDirectory }] = await Promise.all([
-    supabase.from('profiles').select('display_name').eq('id', user.id).maybeSingle(),
+    supabase.from('profiles').select('display_name, vendor_contact_info, email').eq('id', user.id).maybeSingle(),
     getProjects(supabase, user.id),
     supabase.rpc('is_directory_staff', {}),
   ])
@@ -35,12 +35,17 @@ export default async function DashboardLayout({
     || (typeof user.user_metadata.name === 'string' ? user.user_metadata.name.trim() : '')
     || user.email
     || '?'
+  const email = user.email ?? profile?.email ?? ''
+  const profileData = {
+    display_name: profile?.display_name ?? displayName,
+    vendor_contact_info: profile?.vendor_contact_info ?? null,
+  }
 
   return (
     <div className="workspace-shell flex h-dvh overflow-hidden">
       <MembershipMonitor /><Sidebar isAppAdmin={isAppAdmin === true} initialProjects={projects} canAccessDirectory={canAccessDirectory === true} />
       <div className="flex min-w-0 flex-col flex-1 overflow-hidden">
-        <Header displayName={displayName} />
+        <Header displayName={displayName} email={email} profile={profileData} />
         <main className="min-h-0 flex-1 overflow-y-auto">{children}</main>
       </div>
     </div>

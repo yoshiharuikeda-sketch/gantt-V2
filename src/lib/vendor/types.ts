@@ -9,7 +9,7 @@ export type GuestLink = {
 }
 export type GuestTask = {
   id: string; parent_task_id: string | null; name: string; description: string | null
-  start_date: string | null; end_date: string | null; progress: number; status: string
+  start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; status: string
   version: number; display_order: number; scope_id: string | null; editable: boolean; can_create: boolean; wbs?: string
 }
 export type GuestData = {

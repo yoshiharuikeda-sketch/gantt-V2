@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/components/i18n/LocaleController'
 
 type FormState = {
   name: string
@@ -33,6 +34,7 @@ const DEFAULT_FORM: FormState = {
 }
 
 export function CreateProjectDialog() {
+  const t = useT()
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState<FormState>(DEFAULT_FORM)
@@ -73,7 +75,7 @@ export function CreateProjectDialog() {
 
       if (!res.ok) {
         const json = await res.json() as { error?: string }
-        throw new Error(json.error ?? 'プロジェクトの作成に失敗しました')
+        throw new Error(json.error ?? t('プロジェクトの作成に失敗しました', 'Failed to create project'))
       }
 
       setOpen(false)
@@ -81,7 +83,7 @@ export function CreateProjectDialog() {
       setNameError(false)
       router.refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'プロジェクトの作成に失敗しました')
+      setError(err instanceof Error ? err.message : t('プロジェクトの作成に失敗しました', 'Failed to create project'))
     } finally {
       setLoading(false)
     }
@@ -104,49 +106,49 @@ export function CreateProjectDialog() {
         }
       >
         <Plus className="size-4" />
-        新規プロジェクト作成
+        {t('新規プロジェクト作成', 'New Project')}
       </DialogTrigger>
 
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>新規プロジェクト作成</DialogTitle>
+          <DialogTitle>{t('新規プロジェクト作成', 'Create New Project')}</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} id="create-project-form" className="grid gap-4 py-2">
           <div className="grid gap-1.5">
             <Label htmlFor="project-name">
-              プロジェクト名
+              {t('プロジェクト名', 'Project Name')}
               <span className="text-destructive ml-1" aria-hidden>*</span>
             </Label>
             <Input
               id="project-name"
               value={form.name}
               onChange={(e) => handleChange('name', e.target.value)}
-              placeholder="例: ウェブサイトリニューアル"
+              placeholder={t('例: ウェブサイトリニューアル', 'e.g. Website Renewal')}
               aria-invalid={nameError}
               aria-describedby={nameError ? 'name-error' : undefined}
               disabled={loading}
             />
             {nameError && (
               <p id="name-error" className="text-xs text-destructive">
-                プロジェクト名は必須です
+                {t('プロジェクト名は必須です', 'Project name is required')}
               </p>
             )}
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="project-description">説明</Label>
+            <Label htmlFor="project-description">{t('説明', 'Description')}</Label>
             <Input
               id="project-description"
               value={form.description}
               onChange={(e) => handleChange('description', e.target.value)}
-              placeholder="プロジェクトの概要（任意）"
+              placeholder={t('プロジェクトの概要（任意）', 'Project summary (optional)')}
               disabled={loading}
             />
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="project-color">カラー</Label>
+            <Label htmlFor="project-color">{t('カラー', 'Color')}</Label>
             <div className="flex items-center gap-3">
               <input
                 id="project-color"
@@ -161,23 +163,23 @@ export function CreateProjectDialog() {
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="project-client">クライアント名</Label>
+            <Label htmlFor="project-client">{t('クライアント名', 'Client Name')}</Label>
             <Input
               id="project-client"
               value={form.client_name}
               onChange={(e) => handleChange('client_name', e.target.value)}
-              placeholder="例: 株式会社○○（任意）"
+              placeholder={t('例: 株式会社○○（任意）', 'e.g. Acme Corp (optional)')}
               disabled={loading}
             />
           </div>
 
           <div className="grid gap-1.5">
-            <Label htmlFor="project-number">プロジェクト番号</Label>
+            <Label htmlFor="project-number">{t('プロジェクト番号', 'Project No.')}</Label>
             <Input
               id="project-number"
               value={form.project_number}
               onChange={(e) => handleChange('project_number', e.target.value)}
-              placeholder="例: PRJ-001（任意）"
+              placeholder={t('例: PRJ-001（任意）', 'e.g. PRJ-001 (optional)')}
               disabled={loading}
             />
           </div>
@@ -191,14 +193,14 @@ export function CreateProjectDialog() {
 
         <DialogFooter>
           <DialogClose render={<Button variant="outline" />} onClick={() => setOpen(false)}>
-            キャンセル
+            {t('キャンセル', 'Cancel')}
           </DialogClose>
           <Button
             type="submit"
             form="create-project-form"
             disabled={loading}
           >
-            {loading ? '作成中…' : '作成'}
+            {loading ? t('作成中…', 'Creating...') : t('作成', 'Create')}
           </Button>
         </DialogFooter>
       </DialogContent>

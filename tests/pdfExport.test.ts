@@ -274,7 +274,7 @@ test('PDF elapsed time option validates presets and renders elapsed header row f
 })
 
 test('PDF renders every line pattern and end cap combination without error', async () => {
-  for (const linePattern of ['solid', 'wavy', 'dotted', 'dashed', 'double'] as const) {
+  for (const linePattern of ['solid', 'wavy', 'dotted', 'dashed'] as const) {
     for (const lineEndCap of ['none', 'arrow', 'dot', 'bar'] as const) {
       const bytes = await renderSchedulePdf({
         project: { name: '設備工事', client_name: null, project_number: null },
@@ -287,4 +287,186 @@ test('PDF renders every line pattern and end cap combination without error', asy
       assert.equal(doc.getPageCount(), 1)
     }
   }
+})
+
+test('PDF inherits Gantt line styles and ignores legacy PDF overrides', async () => {
+  const todayLine = { color: '#0070c0', style: 'dashed' as const, showDate: false }
+  const preset = { id: 'today-custom', name: '日付線カスタム', settings: { ...config, showTodayLine: true, todayLine } }
+  assert.deepEqual(readPdfPresets(JSON.parse(JSON.stringify([preset]))), [preset])
+  for (const bad of [
+    null,
+    [],
+    { color: 'red', style: 'solid', showDate: true },
+    { color: '#0070c0', style: 'wavy', showDate: true },
+    { color: '#0070c0', style: 'solid', showDate: 'yes' },
+  ]) {
+    assert.throws(() => parsePdfSettings({ ...config, todayLine: bad }))
+  }
+
+  const todayIso = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const todayIndex = dateDay(todayIso)
+  const startDate = new Date((todayIndex - 1) * 86_400_000).toISOString().slice(0, 10)
+  const endDate = new Date((todayIndex + 120) * 86_400_000).toISOString().slice(0, 10)
+  const font = fontkit.create(await readFile(new URL('../assets/fonts/NotoSansJP-Regular.ttf', import.meta.url)))
+  const encode = (text: string) => [...text].map(char => font.glyphForCodePoint(char.codePointAt(0) ?? 0).id.toString(16).padStart(4, '0')).join('')
+  const todayLabel = todayIso.slice(5).replace('-', '/')
+
+  const renderOps = async (override: { color: string; style: 'solid' | 'dashed' | 'dotted' | 'dashdot'; showDate: boolean }) => {
+    const bytes = await renderSchedulePdf({
+      project: { name: '設備工事', client_name: null, project_number: null },
+      versionName: '現在',
+      tasks,
+      settings: { ...config, startDate, endDate, showTodayLine: true, todayLine: { color: '#ff0000', style: 'solid', showDate: !override.showDate } },
+      appearance: { ...DEFAULT_BAR_PREFERENCES, todayLine: override },
+    })
+    const doc = await PDFDocument.load(bytes)
+    const contents = doc.getPage(0).node.Contents()
+    assert.ok(contents instanceof PDFArray)
+    const stream = contents.lookup(0, PDFRawStream)
+    return Buffer.from(decodePDFRawStream(stream).decode()).toString()
+  }
+
+  const withDate = await renderOps({ color: '#0070c0', style: 'dashed', showDate: true })
+  assert.ok(withDate.includes('[5 3] 0 d'), 'dashed today line must emit PDF dash pattern')
+  assert.ok(withDate.toLowerCase().includes(`<${encode(todayLabel)}>`), 'today label must render when showDate is true')
+
+  const withoutDate = await renderOps({ color: '#0070c0', style: 'dashdot', showDate: false })
+  assert.ok(withoutDate.includes('[8 3 1.5 3] 0 d'), 'dashdot today line must emit PDF dash pattern')
+  const labelCount = (operators: string) => operators.toLowerCase().split(`<${encode(todayLabel)}>`).length - 1
+  assert.equal(labelCount(withDate), labelCount(withoutDate) + 1, 'showDate adds exactly one date label, even when today is also a calendar tick')
+})
+
+test('PDF locale option validates settings and renders English labels when locale is en', async () => {
+  assert.equal(parsePdfSettings(config).locale, undefined)
+  assert.equal(parsePdfSettings({ ...config, locale: 'en' }).locale, 'en')
+  assert.throws(() => parsePdfSettings({ ...config, locale: 'fr' }))
+
+  const project = { name: 'Plant Upgrade', client_name: 'ACME', project_number: 'P-42' }
+  assert.deepEqual(pdfHeaderTexts(project, {}, 'en'), {
+    projectName: 'Plant Upgrade',
+    clientName: 'Client: ACME',
+    projectNumber: 'Project No.: P-42',
+  })
+
+  const bytes = await renderSchedulePdf({
+    project,
+    versionName: 'Current Schedule (Unsaved)',
+    tasks,
+    settings: {
+      ...config,
+      locale: 'en',
+      columns: ['name', 'progress', 'status'],
+      elapsedTime: { enabled: true, unit: 'week', startDate: '2026-02-08' },
+    },
+    appearance: DEFAULT_BAR_PREFERENCES,
+  })
+  const doc = await PDFDocument.load(bytes)
+  const contents = doc.getPage(0).node.Contents()
+  assert.ok(contents instanceof PDFArray)
+  const stream = contents.lookup(0, PDFRawStream)
+  const operators = Buffer.from(decodePDFRawStream(stream).decode()).toString().toLowerCase()
+  const font = fontkit.create(await readFile(new URL('../assets/fonts/NotoSansJP-Regular.ttf', import.meta.url)))
+  const encode = (text: string) => [...text].map(char => font.glyphForCodePoint(char.codePointAt(0) ?? 0).id.toString(16).padStart(4, '0')).join('')
+  for (const expected of ['Client: ACME', 'Project No.: P-42', 'Task Name', 'Progress', 'Status', 'In Progress', '-1w', '1w']) {
+    assert.ok(operators.includes(`<${encode(expected)}>`), `English PDF must include "${expected}"`)
+  }
+})
+
+test('PDF heading language persists independently from screen language and translates the timeline', async () => {
+  const settings = parsePdfSettings({ ...config, locale: 'ja', headingLocale: 'en', title: '工事工程表', startDate: '2026-01-01', endDate: '2026-12-31', columns: ['name', 'start_date', 'end_date', 'status'] })
+  assert.equal(settings.locale, 'ja')
+  assert.equal(settings.headingLocale, 'en')
+  assert.equal(readPdfPresets(JSON.parse(JSON.stringify([{ id: 'english', name: '英語見出し', settings }])))[0].settings.headingLocale, 'en')
+  assert.equal(parsePdfSettings(config).headingLocale, undefined)
+  for (const bad of ['fr', null, true, 1]) assert.throws(() => parsePdfSettings({ ...config, headingLocale: bad }))
+  const project = { name: '設備工事', client_name: 'ACME', project_number: 'P-42' }
+  assert.equal(pdfHeaderTexts(project, settings).clientName, 'Client: ACME')
+  assert.equal(pdfHeaderTexts(project, { ...settings, clientText: '客先指定' }).clientName, '客先指定')
+  const bytes = await renderSchedulePdf({ project, versionName: '現在', tasks, settings, appearance: DEFAULT_BAR_PREFERENCES })
+  const doc = await PDFDocument.load(bytes)
+  const contents = doc.getPage(0).node.Contents()
+  assert.ok(contents instanceof PDFArray)
+  const operators = Buffer.from(decodePDFRawStream(contents.lookup(0, PDFRawStream)).decode()).toString().toLowerCase()
+  const font = fontkit.create(await readFile(new URL('../assets/fonts/NotoSansJP-Regular.ttf', import.meta.url)))
+  const encode = (text: string) => [...text].map(char => font.glyphForCodePoint(char.codePointAt(0) ?? 0).id.toString(16).padStart(4, '0')).join('')
+  for (const text of ['Task Name', 'Start Date', 'End Date', 'Status', 'Jan', '工事工程表', '子工程', '進行中']) assert.ok(operators.includes(`<${encode(text)}>`), `PDF must include ${text}`)
+  for (const text of ['タスク名', '2026年']) assert.ok(!operators.includes(`<${encode(text)}>`), `PDF must omit Japanese heading ${text}`)
+})
+
+test('PDF calendarStyle validates presets and renders weekend shading, weekdays, and boundaries', async () => {
+  const calendarStyle = {
+    weekStartsOn: 1 as const,
+    showWeekdays: true,
+    shadedWeekdays: [0, 3, 6],
+    shadeHolidays: true,
+    customHolidays: ['2026-02-10'],
+    shadeInWeekView: true,
+    shadeInMonthView: false,
+    emphasizeBoundaries: true,
+    shadePattern: 'cross' as const,
+    satColor: '#93c5fd',
+    sunColor: '#fca5a5',
+    weekdayColor: '#94a3b8',
+  }
+  const { shadeInMonthView: omittedMonth, ...legacyCalendar } = calendarStyle
+  assert.equal(omittedMonth, false)
+  assert.equal(parsePdfSettings({ ...config, calendarStyle: legacyCalendar }).calendarStyle?.shadeInMonthView, false)
+  assert.equal(parsePdfSettings({ ...config, calendarStyle: { ...calendarStyle, shadeInMonthView: true } }).calendarStyle?.shadeInMonthView, true)
+  const preset = { id: 'cal-style', name: 'カレンダー設定', settings: { ...config, calendarStyle } }
+  assert.deepEqual(readPdfPresets(JSON.parse(JSON.stringify([preset]))), [preset])
+  for (const bad of [
+    null,
+    [],
+    { ...calendarStyle, shadedWeekdays: [7] },
+    { ...calendarStyle, customHolidays: ['2026-02-30'] },
+    { ...calendarStyle, shadeInWeekView: 'yes' },
+    { ...calendarStyle, shadeInMonthView: 'yes' },
+    { ...calendarStyle, shadePattern: 'zigzag' },
+    { ...calendarStyle, satColor: 'blue' },
+  ]) {
+    assert.throws(() => parsePdfSettings({ ...config, calendarStyle: bad }))
+  }
+
+  const font = fontkit.create(await readFile(new URL('../assets/fonts/NotoSansJP-Regular.ttf', import.meta.url)))
+  const encode = (text: string) => [...text].map(char => font.glyphForCodePoint(char.codePointAt(0) ?? 0).id.toString(16).padStart(4, '0')).join('')
+
+  // Render every shading pattern without error
+  for (const shadePattern of ['solid', 'diagonal', 'cross', 'dots'] as const) {
+    const bytes = await renderSchedulePdf({
+      project: { name: '設備工事', client_name: null, project_number: null },
+      versionName: '現在',
+      tasks,
+      settings: { ...config, calendarStyle: { ...calendarStyle, shadePattern: 'solid' } },
+      appearance: { ...DEFAULT_BAR_PREFERENCES, calendarStyle: { ...calendarStyle, shadePattern } },
+    })
+    const doc = await PDFDocument.load(bytes)
+    assert.equal(doc.getPageCount(), 1)
+  }
+
+  // Day-scale range (28 days on A4 landscape -> dayWidth > 14pt) renders weekday labels when showWeekdays is true
+  const withWeekdays = await renderSchedulePdf({
+    project: { name: '設備工事', client_name: null, project_number: null },
+    versionName: '現在',
+    tasks,
+    settings: { ...config, calendarStyle: { ...calendarStyle, showWeekdays: false } },
+    appearance: { ...DEFAULT_BAR_PREFERENCES, calendarStyle },
+  })
+  const docWith = await PDFDocument.load(withWeekdays)
+  const contentsWith = docWith.getPage(0).node.Contents()
+  assert.ok(contentsWith instanceof PDFArray)
+  const opsWith = Buffer.from(decodePDFRawStream(contentsWith.lookup(0, PDFRawStream)).decode()).toString().toLowerCase()
+  assert.ok(opsWith.includes(`<${encode('土')}>`), 'day-scale PDF must render weekday label when showWeekdays is true')
+
+  const withoutWeekdays = await renderSchedulePdf({
+    project: { name: '設備工事', client_name: null, project_number: null },
+    versionName: '現在',
+    tasks,
+    settings: { ...config, calendarStyle },
+    appearance: { ...DEFAULT_BAR_PREFERENCES, calendarStyle: { ...calendarStyle, showWeekdays: false, shadedWeekdays: [], shadeHolidays: false, customHolidays: [] } },
+  })
+  const docWithout = await PDFDocument.load(withoutWeekdays)
+  const contentsWithout = docWithout.getPage(0).node.Contents()
+  assert.ok(contentsWithout instanceof PDFArray)
+  const opsWithout = Buffer.from(decodePDFRawStream(contentsWithout.lookup(0, PDFRawStream)).decode()).toString().toLowerCase()
+  assert.ok(!opsWithout.includes(`<${encode('土')}>`), 'weekday label must be omitted when showWeekdays is false')
 })

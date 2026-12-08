@@ -97,3 +97,24 @@ SQLは自動接続コマンド未整備。各ファイルのfixture／権限条�
 ブラウザ確認では、組み込みブラウザは未ログイン、Chromeは別アカウントで対象案件へアクセスできず、閲覧可能なテスト工程表でも編集権限がなかったため、実画面での折りたたみ保存操作は未確認。単体テストの別クライアント確認を実アカウントでの画面確認とは扱わない。
 
 2026-12-03：修正コミット`053fb54`をVercel本番へ配備。ビルド・TypeScript検査成功、デプロイ`dpl_3VvMdoEHPRCraDtn4TpJmvpswptt`がREADYとなり、`gantt-v2.vercel.app`への割当を確認。認証後の実画面保存・別アカウントでの同期は上記のとおり未確認。
+
+
+## 遅延日数（031）
+
+`node --test tests/delayDays.test.ts tests/taskProgress.test.ts tests/taskClipboard.test.ts tests/taskResponsibility.test.ts tests/optimisticCellClear.test.ts tests/pdfExport.test.ts`（52件）と型検査が成功。`PGLITE_MODULE=/private/tmp/gantt-appearance-validation/node_modules/@electric-sql/pglite/dist/index.js node tests/runVendorGuestSql.mjs`で001〜031・`taskDelayDays.sql`・ゲスト回帰を使い捨てDBで検証。＋／−／0／null、予定日と進捗の保持、フェーズ拒否、閲覧者書込拒否、非参加者読取拒否、保存版への記録、ゲスト更新・小数拒否を確認。対象Lintは既存24エラー・13警告、GanttLeftPanel／TaskDetailModal／TaskSheetはHEADと同数・同種で増加なし。画面は遅延列の表示と負数入力・Escape取消まで確認し、実DBへの適用・保存検証は未実施。
+
+
+### 031の共有DB適用（2026-12-06）
+
+ユーザー承認後、ChromeのSQL Editorで `clhhzwfofydvkdgvaanw`（gantt-v2 / main PRODUCTION）を確認。履歴030まで・delay_days未作成を確認し、031と移行履歴登録を同じトランザクションでコミット、PostgRESTへスキーマ再読込を通知した。成功結果 `031 applied`、履歴1件、nullable integer列、2トリガーを確認。履歴のソース記録でドル記号の表記を補正し、記録本文とローカル移行のSHA256が `75479fbfcd6da5f1f6fbe916b937ed020ef301f58647cb58322c1bb4bee94bbc` で一致した。移行本体の再実行はしていない。他の移行は適用していない。
+
+実DBで `taskDelayDays.sql` の検証項目に沿い、使い捨てAuthユーザー・案件・親子タスクをBEGIN〜ROLLBACK内に作成。-2／0／3／nullの保存再取得、予定日と進捗の保持、保存版への記録、古いversionの更新0件、フェーズ更新拒否、viewer更新拒否、非参加者読取拒否が成功。最後のROLLBACKと、案件3件・タスク70件・保存版6件、検証用Authユーザー残存0件を確認。既存タスク（delay_days追加分を除く）のMD5 `d29058aee4b743c90064ebae3e2a9f51` と保存版MD5 `1e5646cccfd9b3a78675062bc5a567b9` が適用前後で一致。社内判定関数MD5も `c20e5aeb14aa7eeebcbf3701f1dd02b9` のまま。既存70タスクのdelay_daysは全件nullで、状況報告値は設定していない。
+
+RESTの `tasks?select=delay_days&limit=0` は200・空配列で列の反映を確認（データ行は取得せず）。制限環境では名前解決に失敗したため、ネットワーク権限付きで確認。画面での実保存／再取得・Undo／Redo・貼付、Realtime／複数接続、PDF目視、本番アプリコード配備は今回未実施。
+
+## 操作履歴・背景保存（2026-12-08）
+
+- `npm test`：272件成功。新規の`taskEditSession.test.ts`は保存待ち中の連続Undo/Redo、複数行／日付の同時復元、全子孫・担当・依存関係、挿入＋並替え、詳細／階層、失敗保持、再試行・競合拒否、応答喪失後の重複作成防止、Realtimeの古い値、20件超の履歴、ドラッグ集約、取り消し済み中間操作の省略、旧アカウントの待機保存停止を検証。`changedValues.test.ts`は他の設定を保持した部分復元、`sharedAppearanceClient.test.ts`の追加ケースは未保存値の保持と自動再取得による消失防止・再試行／競合を検証する。
+- `npx tsc --noEmit --incremental false`：成功。対象Lintは新規共通処理・各ストア・ProjectView／状態表示・ガント本体・列メニュー・Realtime・API／Repositoryで指摘なし。左パネルは修正前と同じ23エラー・9警告、シートは同じ4警告。既存差分を復元した入力を`eslint --stdin --stdin-filename`へ渡し、ルール別件数を比較した。
+- ブラウザ：既存プロジェクトの別タブでセル名を一時変更し、Undo/Redo後に元へ戻して背景保存終了を確認。名称＋開始日＋終了日のTSV貼付を1回のUndoで戻し、再読み込みで`Contract / 26/11/30 / 26/11/30`を確認。折りたたみ・月間／ズームをUndo。ズーム、パネル幅（+40px）、開始日列幅（90→120px）を別ビューからUndoし、戻ったガントで元の100%・パネル位置・90pxを確認。セル選択用の不可視入力にフォーカスがある状態でもCmd+Zが機能。作業用タブを閉じ、元のPDFプレビューは維持。最終版の新規タブでコンソールエラー0件。
+- DBのスキーマ・移行・権限は変更していない。既存セッション／既存API経由の保存・再取得を画面で確認した。複数アカウントの実同時編集・実通信断・IME合成入力は未確認で、単体の疑似通信テストをその代替証拠とは扱わない。

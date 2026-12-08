@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { useT } from '@/components/i18n/LocaleController'
 import { useSnapshotStore } from '@/store/snapshotStore'
 import { usePermissions } from '@/hooks/usePermissions'
 import { SnapshotCard } from './SnapshotCard'
@@ -12,6 +13,7 @@ interface SnapshotListProps {
 }
 
 export function SnapshotList({ initialSnapshots }: SnapshotListProps) {
+  const t = useT()
   const setSnapshots = useSnapshotStore((s) => s.setSnapshots)
   const snapshots = useSnapshotStore((s) => s.snapshots)
   const removeSnapshot = useSnapshotStore((s) => s.removeSnapshot)
@@ -29,10 +31,10 @@ export function SnapshotList({ initialSnapshots }: SnapshotListProps) {
     <div className="space-y-4">
       {snapshots.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border p-8 text-center">
-          <p className="text-sm text-muted-foreground">報告履歴はありません</p>
+          <p className="text-sm text-muted-foreground">{t('履歴はありません', 'No history yet')}</p>
           {permissions.canCreateSnapshot && (
             <p className="text-xs text-muted-foreground mt-1">
-              現在の工程表の「報告時点を保存」ボタンから保存できます
+              {t('現在の工程表の「版を保存」ボタンから保存できます', 'You can save one using the "Save Version" button on the current schedule')}
             </p>
           )}
         </div>

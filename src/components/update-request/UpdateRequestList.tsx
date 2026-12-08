@@ -3,27 +3,47 @@
 import { useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
+import { formatLocalizedDate } from '@/lib/i18n/locale'
 import type { UpdateRequest } from '@/types/database'
 
 interface UpdateRequestListProps {
   projectId: string
 }
 
-const STATUS_LABELS: Record<UpdateRequest['status'], string> = {
+const JA_STATUS_LABELS: Record<UpdateRequest['status'], string> = {
   pending: '承認待ち',
   submitted: '提出済み',
   approved: '承認済み',
   rejected: '却下',
 }
 
-const REQUEST_TYPE_LABELS: Record<UpdateRequest['request_type'], string> = {
+const EN_STATUS_LABELS: Record<UpdateRequest['status'], string> = {
+  pending: 'Pending Approval',
+  submitted: 'Submitted',
+  approved: 'Approved',
+  rejected: 'Rejected',
+}
+
+const JA_REQUEST_TYPE_LABELS: Record<UpdateRequest['request_type'], string> = {
   schedule: 'スケジュール変更',
   progress: '進捗更新',
   status: 'ステータス変更',
   general: 'その他',
 }
 
+const EN_REQUEST_TYPE_LABELS: Record<UpdateRequest['request_type'], string> = {
+  schedule: 'Schedule Change',
+  progress: 'Progress Update',
+  status: 'Status Change',
+  general: 'Other',
+}
+
 export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
+  const locale = useLocale()
+  const t = useT()
+  const statusLabels = locale === 'en' ? EN_STATUS_LABELS : JA_STATUS_LABELS
+  const requestTypeLabels = locale === 'en' ? EN_REQUEST_TYPE_LABELS : JA_REQUEST_TYPE_LABELS
   const [requests, setRequests] = useState<UpdateRequest[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -39,19 +59,19 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
         const res = await fetch(`/api/update-requests?projectId=${projectId}`)
         if (!res.ok) {
           const body = await res.json() as { error?: string }
-          throw new Error(body.error ?? '申請の取得に失敗しました')
+          throw new Error(body.error ?? t('申請の取得に失敗しました', 'Failed to load requests'))
         }
         const body = await res.json() as { data: UpdateRequest[] }
         setRequests(body.data)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'エラーが発生しました')
+        setError(err instanceof Error ? err.message : t('エラーが発生しました', 'An error occurred'))
       } finally {
         setLoading(false)
       }
     }
 
     void fetchRequests()
-  }, [projectId])
+  }, [projectId, t])
 
   async function handleApprove(id: string) {
     setActionLoading(id)
@@ -63,14 +83,14 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
       })
       const json = await res.json() as { error?: string; data?: UpdateRequest }
       if (!res.ok) {
-        throw new Error(json.error ?? '承認に失敗しました')
+        throw new Error(json.error ?? t('承認に失敗しました', 'Failed to approve request'))
       }
       if (json.data) {
         const updated = json.data
         setRequests((prev) => prev.map((r) => (r.id === id ? updated : r)))
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'エラーが発生しました')
+      setError(err instanceof Error ? err.message : t('エラーが発生しました', 'An error occurred'))
     } finally {
       setActionLoading(null)
     }
@@ -86,7 +106,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
       })
       const json = await res.json() as { error?: string; data?: UpdateRequest }
       if (!res.ok) {
-        throw new Error(json.error ?? '却下に失敗しました')
+        throw new Error(json.error ?? t('却下に失敗しました', 'Failed to reject request'))
       }
       if (json.data) {
         const updated = json.data
@@ -95,14 +115,14 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
       setRejectingId(null)
       setRejectionReason('')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'エラーが発生しました')
+      setError(err instanceof Error ? err.message : t('エラーが発生しました', 'An error occurred'))
     } finally {
       setActionLoading(null)
     }
   }
 
   if (loading) {
-    return <p className="text-sm text-muted-foreground p-4">読み込み中...</p>
+    return <p className="text-sm text-muted-foreground p-4">{t('読み込み中...', 'Loading...')}</p>
   }
 
   if (error) {
@@ -112,7 +132,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
   if (requests.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-border p-8 text-center">
-        <p className="text-sm text-muted-foreground">申請はまだありません</p>
+        <p className="text-sm text-muted-foreground">{t('申請はまだありません', 'No requests yet')}</p>
       </div>
     )
   }
@@ -124,7 +144,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
           <div key={request.id} className="rounded-lg border border-border bg-card p-4 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm font-medium">
-                {REQUEST_TYPE_LABELS[request.request_type]}
+                {requestTypeLabels[request.request_type]}
               </span>
               <span className={[
                 'text-xs px-2 py-0.5 rounded-full font-medium',
@@ -133,7 +153,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
                 request.status === 'rejected' ? 'bg-red-100 text-red-700' :
                 'bg-slate-100 text-slate-600',
               ].join(' ')}>
-                {STATUS_LABELS[request.status]}
+                {statusLabels[request.status]}
               </span>
             </div>
 
@@ -142,15 +162,15 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
             )}
 
             {request.due_date && (
-              <p className="text-xs text-muted-foreground">希望期限: {request.due_date}</p>
+              <p className="text-xs text-muted-foreground">{t(`希望期限: ${request.due_date}`, `Desired due date: ${request.due_date}`)}</p>
             )}
 
             {request.rejection_reason && (
-              <p className="text-xs text-destructive">却下理由: {request.rejection_reason}</p>
+              <p className="text-xs text-destructive">{t(`却下理由: ${request.rejection_reason}`, `Rejection reason: ${request.rejection_reason}`)}</p>
             )}
 
             <p className="text-xs text-muted-foreground">
-              申請日: {new Date(request.created_at).toLocaleDateString('ja-JP')}
+              {t('申請日: ', 'Submitted: ')}{formatLocalizedDate(request.created_at, locale)}
             </p>
 
             {request.status === 'pending' && (
@@ -160,7 +180,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
                     <textarea
                       value={rejectionReason}
                       onChange={(e) => setRejectionReason(e.target.value)}
-                      placeholder="却下理由（任意）"
+                      placeholder={t('却下理由（任意）', 'Rejection reason (optional)')}
                       rows={2}
                       className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 resize-none"
                     />
@@ -171,7 +191,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
                         onClick={() => void handleReject(request.id)}
                         disabled={actionLoading === request.id}
                       >
-                        {actionLoading === request.id ? '処理中...' : '却下を確定'}
+                        {actionLoading === request.id ? t('処理中...', 'Processing...') : t('却下を確定', 'Confirm Rejection')}
                       </Button>
                       <Button
                         size="sm"
@@ -179,7 +199,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
                         onClick={() => { setRejectingId(null); setRejectionReason('') }}
                         disabled={actionLoading === request.id}
                       >
-                        キャンセル
+                        {t('キャンセル', 'Cancel')}
                       </Button>
                     </div>
                   </div>
@@ -190,7 +210,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
                       onClick={() => void handleApprove(request.id)}
                       disabled={actionLoading === request.id}
                     >
-                      {actionLoading === request.id ? '処理中...' : '承認'}
+                      {actionLoading === request.id ? t('処理中...', 'Processing...') : t('承認', 'Approve')}
                     </Button>
                     <Button
                       size="sm"
@@ -198,7 +218,7 @@ export function UpdateRequestList({ projectId }: UpdateRequestListProps) {
                       onClick={() => setRejectingId(request.id)}
                       disabled={actionLoading === request.id}
                     >
-                      却下
+                      {t('却下', 'Reject')}
                     </Button>
                   </div>
                 )}

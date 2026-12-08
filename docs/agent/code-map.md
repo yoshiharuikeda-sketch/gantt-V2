@@ -41,4 +41,4 @@ rg -n 'commitEditWithValues|handleGridKeyDown' src/components/gantt/GanttLeftPan
 | キーボード・クリップボード | `handleTableKeyDown`, `writeClipboard`, `SheetContextMenu`。複数セル／行の操作分岐はキーハンドラ内 |
 | 列・ソート・WBS・描画 | `columns`, `useReactTable`, `getSortedRowModel`, `wbsNumberMap`と末尾JSX |
 
-両UIの共通依存：`hooks/useUndoRedo.ts`、`lib/utils/{taskResponsibility,taskHierarchy,taskTree}.ts`、task / projectストア、タスクAPI。表はさらに `hooks/usePermissions.ts`, `hooks/useVendorFilter.ts` を利用。
+両UIの共通依存：`hooks/useUndoRedo.ts`（プロジェクト共通履歴の購読）、`lib/taskMutationClient.ts`・`utils/taskEditSession.ts`（即時受理・直列保存・再試行）、`utils/editHistory.ts`（操作の集約）、`hooks/useProjectViewState.ts`（表示履歴）、`lib/utils/{taskResponsibility,taskHierarchy,taskTree}.ts`、task / projectストア、タスクAPI。表はさらに `hooks/usePermissions.ts`, `hooks/useVendorFilter.ts` を利用。

@@ -5,6 +5,7 @@ import { createClient } from '@/lib/supabase/client'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
 import type { Task, Phase } from '@/types'
+import { taskEditSession } from '@/lib/taskMutationClient'
 
 export function useRealtimeProject(projectId: string): void {
   const upsertTask = useTaskStore((s) => s.upsertTask)
@@ -24,10 +25,16 @@ export function useRealtimeProject(projectId: string): void {
       if (pending) return
       pending = true
       try {
+        const editing = taskEditSession(projectId)
+        if (editing) { await editing.refresh(); return }
         const res = await fetch(`/api/tasks?projectId=${encodeURIComponent(projectId)}`)
         if (res.ok) {
           const json = await res.json() as { data: Task[] }
-          if (!cancelled) setTasks(json.data)
+          if (!cancelled) {
+            const session = taskEditSession(projectId)
+            if (session) session.receive(json.data)
+            else setTasks(json.data)
+          }
         }
       } finally { pending = false }
     }
@@ -50,7 +57,9 @@ export function useRealtimeProject(projectId: string): void {
         (payload) => {
           // Custom scopes need server-derived edit access even when ancestors are hidden.
           if (role === 'vendor') { window.dispatchEvent(new Event('focus')); return }
-          upsertTask(payload.new as Task)
+          const session = taskEditSession(projectId)
+          if (session) session.receiveRow(payload.new as Task, (payload.new as Task).id)
+          else upsertTask(payload.new as Task)
         },
       )
       .on(
@@ -59,7 +68,9 @@ export function useRealtimeProject(projectId: string): void {
         (payload) => {
           // Custom scopes need server-derived edit access even when ancestors are hidden.
           if (role === 'vendor') { window.dispatchEvent(new Event('focus')); return }
-          upsertTask(payload.new as Task)
+          const session = taskEditSession(projectId)
+          if (session) session.receiveRow(payload.new as Task, (payload.new as Task).id)
+          else upsertTask(payload.new as Task)
         },
       )
       .on(
@@ -68,7 +79,9 @@ export function useRealtimeProject(projectId: string): void {
         (payload) => {
           const id = payload.old['id']
           if (typeof id !== 'string') return
-          removeTask(id)
+          const session = taskEditSession(projectId)
+          if (session) session.receiveRow(null, id)
+          else removeTask(id)
         },
       )
       .on(

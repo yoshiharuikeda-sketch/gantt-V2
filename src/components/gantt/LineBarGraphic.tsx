@@ -44,12 +44,6 @@ export function LineBarGraphic({ width, color, pattern = 'solid', endCap = 'none
         <line x1={x1} y1={cy} x2={x2} y2={cy} stroke={strokeColor} strokeWidth={strokeWidth}
           strokeDasharray={compact ? '4 2.5' : '6 4'} />
       )}
-      {hasSpan && pattern === 'double' && (
-        <>
-          <line x1={x1} y1={cy - (compact ? 1.2 : 1.8)} x2={x2} y2={cy - (compact ? 1.2 : 1.8)} stroke={strokeColor} strokeWidth={compact ? 1 : 1.25} />
-          <line x1={x1} y1={cy + (compact ? 1.2 : 1.8)} x2={x2} y2={cy + (compact ? 1.2 : 1.8)} stroke={strokeColor} strokeWidth={compact ? 1 : 1.25} />
-        </>
-      )}
       {hasSpan && pattern === 'wavy' && (
         <path
           d={wavyLinePath(x1, x2, cy, compact ? 1.4 : 2.2, compact ? 3.5 : 5)}

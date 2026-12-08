@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { ProjectList } from '@/components/dashboard/ProjectList'
 import { CreateProjectDialog } from '@/components/dashboard/CreateProjectDialog'
+import { LocalizedText } from '@/components/i18n/LocaleController'
 import { ORGANIZATION_KEY, readOrganization } from '@/lib/utils/dashboardOrganization'
 import type { Project } from '@/types/database'
 
@@ -39,7 +40,7 @@ export default async function DashboardPage() {
     <div className="p-3 sm:p-4">
       <div className="flex items-center justify-between gap-3 mb-6">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">プロジェクト</h1>
+          <h1 className="text-xl font-semibold text-slate-900"><LocalizedText ja="プロジェクト" en="Projects" /></h1>
         </div>
         <CreateProjectDialog />
       </div>

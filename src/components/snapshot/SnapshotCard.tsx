@@ -3,6 +3,8 @@
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
+import { formatLocalizedDateTime } from '@/lib/i18n/locale'
 import { formatDateTime } from '@/lib/utils/dateUtils'
 import type { Snapshot } from '@/types'
 
@@ -17,8 +19,14 @@ export function SnapshotCard({
   onDelete,
   canDelete,
 }: SnapshotCardProps) {
+  const locale = useLocale()
+  const t = useT()
+
   async function handleDelete() {
-    const confirmed = window.confirm(`「${snapshot.name}」を削除しますか？この操作は元に戻せません。`)
+    const confirmed = window.confirm(t(
+      `「${snapshot.name}」を削除しますか？この操作は元に戻せません。`,
+      `Delete "${snapshot.name}"? This action cannot be undone.`,
+    ))
     if (!confirmed) return
 
     try {
@@ -27,12 +35,12 @@ export function SnapshotCard({
       })
       if (!res.ok) {
         const body = await res.json() as { error?: string }
-        alert(body.error ?? '削除に失敗しました')
+        alert(body.error ?? t('削除に失敗しました', 'Failed to delete snapshot'))
         return
       }
       onDelete()
     } catch {
-      alert('削除中にエラーが発生しました')
+      alert(t('削除中にエラーが発生しました', 'An error occurred while deleting'))
     }
   }
 
@@ -42,26 +50,28 @@ export function SnapshotCard({
         <div className="flex items-center gap-2">
           <p className="font-medium text-sm truncate">{snapshot.name}</p>
           <Badge variant="secondary">
-            {snapshot.task_snapshots.length} タスク
+            {locale === 'en'
+              ? `${snapshot.task_snapshots.length} task${snapshot.task_snapshots.length === 1 ? '' : 's'}`
+              : `${snapshot.task_snapshots.length} タスク`}
           </Badge>
         </div>
         {snapshot.description && (
           <p className="text-xs text-muted-foreground line-clamp-2">{snapshot.description}</p>
         )}
         <p className="text-xs text-muted-foreground">
-          {formatDateTime(snapshot.created_at)}
+          {locale === 'en' ? formatLocalizedDateTime(snapshot.created_at, 'en') : formatDateTime(snapshot.created_at)}
         </p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
-        <Link className="rounded-md border px-3 py-2 text-sm hover:bg-slate-50" href={`/projects/${snapshot.project_id}?compare=${snapshot.id}`}>この時点と比較</Link>
-        <Link className="rounded-md bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-700" href={`/projects/${snapshot.project_id}/snapshots/${snapshot.id}`}>開く</Link>
+        <Link className="rounded-md border px-3 py-2 text-sm hover:bg-slate-50" href={`/projects/${snapshot.project_id}?compare=${snapshot.id}`}>{t('この時点と比較', 'Compare')}</Link>
+        <Link className="rounded-md bg-indigo-600 px-3 py-2 text-sm text-white hover:bg-indigo-700" href={`/projects/${snapshot.project_id}/snapshots/${snapshot.id}`}>{t('開く', 'Open')}</Link>
         {canDelete && (
           <Button
             variant="destructive"
             size="sm"
             onClick={handleDelete}
           >
-            削除
+            {t('削除', 'Delete')}
           </Button>
         )}
       </div>

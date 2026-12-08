@@ -94,9 +94,9 @@ test('shared controls detect mixed line patterns and end caps and apply bulk upd
   const shared = sharedBarAppearance(preferences, ['a', 'b'])
   assert.deepEqual(shared.mixed, ['linePattern'])
   assert.equal(shared.value.lineEndCap, 'arrow')
-  const updated = applyBarAppearance(preferences, ['a', 'b'], { linePattern: 'double', lineEndCap: 'bar' })
+  const updated = applyBarAppearance(preferences, ['a', 'b'], { linePattern: 'dashed', lineEndCap: 'bar' })
   assert.deepEqual(sharedBarAppearance(updated, ['a', 'b']).mixed, [])
-  assert.equal(updated.tasks.a.linePattern, 'double')
+  assert.equal(updated.tasks.a.linePattern, 'dashed')
   assert.equal(updated.tasks.b.lineEndCap, 'bar')
 })
 

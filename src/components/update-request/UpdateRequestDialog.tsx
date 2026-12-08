@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
 import type { RequestType } from '@/types/database'
 
 interface UpdateRequestDialogProps {
@@ -26,14 +27,24 @@ interface UpdateRequestDialogProps {
   projectId: string
 }
 
-const REQUEST_TYPE_LABELS: Record<RequestType, string> = {
+const JA_REQUEST_TYPE_LABELS: Record<RequestType, string> = {
   schedule: 'スケジュール変更',
   progress: '進捗更新',
   status: 'ステータス変更',
   general: 'その他',
 }
 
+const EN_REQUEST_TYPE_LABELS: Record<RequestType, string> = {
+  schedule: 'Schedule Change',
+  progress: 'Progress Update',
+  status: 'Status Change',
+  general: 'Other',
+}
+
 export function UpdateRequestDialog({ taskId, taskName, projectId }: UpdateRequestDialogProps) {
+  const locale = useLocale()
+  const t = useT()
+  const requestTypeLabels = locale === 'en' ? EN_REQUEST_TYPE_LABELS : JA_REQUEST_TYPE_LABELS
   const [open, setOpen] = useState(false)
   const [requestType, setRequestType] = useState<RequestType>('general')
   const [message, setMessage] = useState('')
@@ -61,7 +72,7 @@ export function UpdateRequestDialog({ taskId, taskName, projectId }: UpdateReque
 
       if (!res.ok) {
         const body = await res.json() as { error?: string }
-        throw new Error(body.error ?? '申請の送信に失敗しました')
+        throw new Error(body.error ?? t('申請の送信に失敗しました', 'Failed to submit request'))
       }
 
       setMessage('')
@@ -69,7 +80,7 @@ export function UpdateRequestDialog({ taskId, taskName, projectId }: UpdateReque
       setRequestType('general')
       setOpen(false)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'エラーが発生しました')
+      setError(err instanceof Error ? err.message : t('エラーが発生しました', 'An error occurred'))
     } finally {
       setLoading(false)
     }
@@ -77,18 +88,18 @@ export function UpdateRequestDialog({ taskId, taskName, projectId }: UpdateReque
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" size="sm">変更申請</Button>} />
+      <DialogTrigger render={<Button variant="outline" size="sm">{t('変更申請', 'Request Change')}</Button>} />
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>変更申請: {taskName}</DialogTitle>
+          <DialogTitle>{t(`変更申請: ${taskName}`, `Change Request: ${taskName}`)}</DialogTitle>
         </DialogHeader>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-1.5">
-            <Label htmlFor="request-type">申請種別</Label>
+            <Label htmlFor="request-type">{t('申請種別', 'Request Type')}</Label>
             <Select
               value={requestType}
               onValueChange={(v) => {
-                if (v !== null && Object.keys(REQUEST_TYPE_LABELS).includes(v)) {
+                if (v !== null && Object.keys(requestTypeLabels).includes(v)) {
                   setRequestType(v as RequestType)
                 }
               }}
@@ -97,25 +108,25 @@ export function UpdateRequestDialog({ taskId, taskName, projectId }: UpdateReque
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {(Object.entries(REQUEST_TYPE_LABELS) as [RequestType, string][]).map(([value, label]) => (
+                {(Object.entries(requestTypeLabels) as [RequestType, string][]).map(([value, label]) => (
                   <SelectItem key={value} value={value}>{label}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="request-message">メッセージ（任意）</Label>
+            <Label htmlFor="request-message">{t('メッセージ（任意）', 'Message (optional)')}</Label>
             <textarea
               id="request-message"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="変更内容や理由を入力..."
+              placeholder={t('変更内容や理由を入力...', 'Describe the requested change or reason...')}
               rows={4}
               className="w-full rounded-lg border border-input bg-transparent px-2.5 py-1.5 text-sm transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 resize-none"
             />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="request-due-date">希望期限（任意）</Label>
+            <Label htmlFor="request-due-date">{t('希望期限（任意）', 'Desired Due Date (optional)')}</Label>
             <input
               id="request-due-date"
               type="date"
@@ -134,10 +145,10 @@ export function UpdateRequestDialog({ taskId, taskName, projectId }: UpdateReque
               onClick={() => setOpen(false)}
               disabled={loading}
             >
-              キャンセル
+              {t('キャンセル', 'Cancel')}
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading ? '送信中...' : '申請を送信'}
+              {loading ? t('送信中...', 'Submitting...') : t('申請を送信', 'Submit Request')}
             </Button>
           </DialogFooter>
         </form>

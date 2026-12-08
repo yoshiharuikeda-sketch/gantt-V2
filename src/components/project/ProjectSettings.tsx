@@ -1,11 +1,12 @@
 'use client'
 
 import { taskRequest } from '@/lib/taskMutationClient'
+import Link from 'next/link'
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -23,6 +24,9 @@ import { VendorMemberSheet } from '@/components/vendor/VendorMemberSheet'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
+import { formatLocalizedDate } from '@/lib/i18n/locale'
+import { roleLabel } from '@/lib/i18n/messages'
 import type {
   Project,
   ProjectVendorCompany,
@@ -47,14 +51,6 @@ interface ProjectSettingsProps {
 
 const CHANGEABLE_ROLES: UserRole[] = ['owner', 'editor', 'viewer']
 
-const ROLE_LABELS: Record<UserRole, string> = {
-  owner: 'オーナー',
-  editor: '編集者',
-  viewer: '閲覧者',
-  limited_viewer: '限定閲覧者',
-  vendor: 'ベンダー',
-}
-
 export function ProjectSettings({
   project,
   members: initialMembers,
@@ -66,6 +62,8 @@ export function ProjectSettings({
   permissions,
 }: ProjectSettingsProps) {
   const router = useRouter()
+  const locale = useLocale()
+  const t = useT()
 
   const [infoName, setInfoName] = useState(project.name)
   const [infoDescription, setInfoDescription] = useState(project.description ?? '')
@@ -103,7 +101,7 @@ export function ProjectSettings({
   async function refreshMembers() {
     const res = await fetch(`/api/members?projectId=${project.id}`)
     const json = await res.json()
-    if (!res.ok) throw new Error('メンバー一覧を更新できませんでした。画面を再読み込みしてください。')
+    if (!res.ok) throw new Error(t('メンバー一覧を更新できませんでした。画面を再読み込みしてください。', 'Failed to refresh the member list. Please reload the page.'))
     setPendingInvites(json.pending ?? [])
     setMembers(json.data)
     setStoreMembers(json.data)
@@ -127,17 +125,17 @@ export function ProjectSettings({
       })
       const postJson = await postRes.json() as { error?: string; pending?: boolean }
       if (!postRes.ok) throw new Error(
-        (postJson.error) ?? '招待に失敗しました'
+        (postJson.error) ?? t('招待に失敗しました', 'Failed to send invitation')
       )
 
       setVendorEmail('')
       setVendorSuccess(postJson.pending
-        ? '登録待ちとして保存しました。同じメールアドレスでアカウント登録すると参加できます。'
-        : 'ベンダーを追加しました。「タスク割当」で担当タスクを設定できます。')
+        ? t('登録待ちとして保存しました。同じメールアドレスでアカウント登録すると参加できます。', 'Saved as pending. They can join after registering an account with the same email address.')
+        : t('ベンダーを追加しました。「タスク割当」で担当タスクを設定できます。', 'Vendor added. You can assign tasks under "Task Assignment".'))
       await refreshMembers()
     } catch (err) {
       console.error('Vendor invite failed:', err)
-      setVendorError(err instanceof Error ? err.message : '招待に失敗しました')
+      setVendorError(err instanceof Error ? err.message : t('招待に失敗しました', 'Failed to send invitation'))
     } finally {
       setVendorInviting(false)
     }
@@ -162,7 +160,7 @@ export function ProjectSettings({
         body: JSON.stringify({ id: memberId, role: newRole }),
       })
       const json = await res.json() as { error?: string; data?: MemberWithProfile }
-      if (!res.ok) throw new Error(json.error ?? 'ロール変更に失敗しました')
+      if (!res.ok) throw new Error(json.error ?? t('ロール変更に失敗しました', 'Failed to update role'))
       if (json.data) {
         setMembers((prev) =>
           prev.map((m) => (m.id === memberId ? { ...m, ...json.data } : m))
@@ -174,7 +172,7 @@ export function ProjectSettings({
       }
     } catch (err) {
       console.error('Role change failed:', err)
-      setGlobalError(err instanceof Error ? err.message : 'ロール変更に失敗しました')
+      setGlobalError(err instanceof Error ? err.message : t('ロール変更に失敗しました', 'Failed to update role'))
       // Revert to the role that was current at the time of this call, not the initial prop value
       setMembers((prev) =>
         prev.map((m) => (m.id === memberId ? { ...m, role: previousRole } : m))
@@ -191,8 +189,11 @@ export function ProjectSettings({
   async function handleDelete(memberId: string) {
     const member = members.find(m => m.id === memberId)
     if (!member) return
-    const name = member.profiles?.display_name ?? member.profiles?.email ?? 'このメンバー'
-    if (!window.confirm(`${name}さんをこのプロジェクトから削除しますか？\n共有が解除され、このプロジェクトにアクセスできなくなります。`)) return
+    const name = member.profiles?.display_name ?? member.profiles?.email ?? t('このメンバー', 'this member')
+    if (!window.confirm(t(
+      `${name}さんをこのプロジェクトから削除しますか？\n共有が解除され、このプロジェクトにアクセスできなくなります。`,
+      `Remove ${name} from this project?\nSharing will be revoked and they will lose access to this project.`,
+    ))) return
     setDeletingIds((prev) => new Set(prev).add(memberId))
     setGlobalError(null)
     try {
@@ -200,13 +201,13 @@ export function ProjectSettings({
         method: 'DELETE',
       })
       const json = await res.json() as { error?: string }
-      if (!res.ok) throw new Error(json.error ?? 'メンバー削除に失敗しました')
+      if (!res.ok) throw new Error(json.error ?? t('メンバー削除に失敗しました', 'Failed to remove member'))
       // DELETE confirms the removal; a second request must not turn it into a failure.
       setMembers((prev) => prev.filter((m) => m.id !== memberId))
       setStoreMembers(useProjectStore.getState().members.filter((m) => m.id !== memberId))
     } catch (err) {
       console.error('Delete failed:', err)
-      setGlobalError(err instanceof Error ? err.message : 'メンバー削除に失敗しました')
+      setGlobalError(err instanceof Error ? err.message : t('メンバー削除に失敗しました', 'Failed to remove member'))
     } finally {
       setDeletingIds((prev) => {
         const next = new Set(prev)
@@ -218,7 +219,7 @@ export function ProjectSettings({
 
   async function handleInfoSave() {
     if (!infoName.trim()) {
-      setInfoError('プロジェクト名は必須です')
+      setInfoError(t('プロジェクト名は必須です', 'Project name is required'))
       return
     }
     setInfoLoading(true)
@@ -239,7 +240,7 @@ export function ProjectSettings({
         }),
       })
       const json = await res.json() as { error?: string; data?: Project }
-      if (!res.ok) throw new Error(json.error ?? '保存に失敗しました')
+      if (!res.ok) throw new Error(json.error ?? t('保存に失敗しました', 'Failed to save'))
       if (json.data) {
         setInfoName(json.data.name)
         if (useProjectStore.getState().currentProject?.id === project.id) useProjectStore.getState().setCurrentProject(json.data)
@@ -250,10 +251,10 @@ export function ProjectSettings({
         setInfoStartDate(json.data.start_date ?? '')
         setInfoEndDate(json.data.end_date ?? '')
       }
-      setInfoSuccess('保存しました')
+      setInfoSuccess(t('保存しました', 'Saved'))
       router.refresh()
     } catch (err) {
-      setInfoError(err instanceof Error ? err.message : '保存に失敗しました')
+      setInfoError(err instanceof Error ? err.message : t('保存に失敗しました', 'Failed to save'))
     } finally {
       setInfoLoading(false)
     }
@@ -267,7 +268,7 @@ export function ProjectSettings({
       body: JSON.stringify({ id: taskId, assigned_company_id: companyId, assignee_id: null, version: task.version }),
     })
     const json = await res.json() as { error?: string; data?: Task }
-    if (!res.ok || !json.data) throw new Error(json.error ?? '会社の割当に失敗しました。')
+    if (!res.ok || !json.data) throw new Error(json.error ?? t('会社の割当に失敗しました。', 'Failed to assign company.'))
     const saved = json.data
     setTasks(prev => prev.map(t => t.id === taskId ? saved : t))
     updateTask(taskId, saved)
@@ -283,7 +284,7 @@ export function ProjectSettings({
       body: JSON.stringify({ project_id: project.id, ...(id ? { id } : {}), name }),
     })
     const json = await res.json() as { data?: ProjectVendorCompany; error?: string }
-    if (!res.ok || !json.data) throw new Error(json.error ?? '会社を保存できませんでした。')
+    if (!res.ok || !json.data) throw new Error(json.error ?? t('会社を保存できませんでした。', 'Failed to save company.'))
     companySaved(json.data)
   }
 
@@ -294,12 +295,12 @@ export function ProjectSettings({
         <table className="w-full min-w-[600px] text-sm">
           <thead className="whitespace-nowrap bg-muted/50">
             <tr>
-              <th className="text-left p-2 font-medium">名前</th>
-              {isVendor && <th className="text-left p-2 font-medium">会社名</th>}
-              <th className="text-left p-2 font-medium">メール</th>
-              <th className="text-left p-2 font-medium">ロール</th>
-              <th className="text-left p-2 font-medium">参加日</th>
-              <th className="text-left p-2 font-medium">操作</th>
+              <th className="text-left p-2 font-medium">{t('名前', 'Name')}</th>
+              {isVendor && <th className="text-left p-2 font-medium">{t('会社名', 'Company')}</th>}
+              <th className="text-left p-2 font-medium">{t('メール', 'Email')}</th>
+              <th className="text-left p-2 font-medium">{t('ロール', 'Role')}</th>
+              <th className="text-left p-2 font-medium">{t('参加日', 'Joined')}</th>
+              <th className="text-left p-2 font-medium">{t('操作', 'Actions')}</th>
             </tr>
           </thead>
           <tbody>
@@ -324,23 +325,26 @@ export function ProjectSettings({
                       <SelectContent>
                         {CHANGEABLE_ROLES.map((role) => (
                           <SelectItem key={role} value={role}>
-                            {ROLE_LABELS[role]}
+                            {roleLabel(role, locale)}
                           </SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
                   ) : (
-                    <Badge variant="outline">{ROLE_LABELS[member.role]}</Badge>
+                    <Badge variant="outline">{roleLabel(member.role, locale)}</Badge>
                   )}
                   {/* ベンダー行に担当タスク数を表示する */}
-                  {member.role === 'vendor' && (
-                    <p className="text-xs text-muted-foreground mt-1">
-                      担当タスク数: {tasks.filter(t => !!member.vendor_company_id && t.assigned_company_id === member.vendor_company_id).length}件
-                    </p>
-                  )}
+                  {member.role === 'vendor' && (() => {
+                    const count = tasks.filter(t => !!member.vendor_company_id && t.assigned_company_id === member.vendor_company_id).length
+                    return (
+                      <p className="text-xs text-muted-foreground mt-1">
+                        {t(`担当タスク数: ${count}件`, `Assigned tasks: ${count}`)}
+                      </p>
+                    )
+                  })()}
                 </td>
                 <td className="whitespace-nowrap p-2 text-muted-foreground">
-                  {new Date(member.joined_at).toLocaleDateString('ja-JP')}
+                  {formatLocalizedDate(member.joined_at, locale)}
                 </td>
                   <td className="p-2">
                     {member.user_id !== currentUserId && (
@@ -349,16 +353,16 @@ export function ProjectSettings({
                         size="sm"
                         onClick={() => handleDelete(member.id)}
                         disabled={!permissions.canManageMembers || deletingIds.has(member.id)}
-                        title={permissions.canManageMembers ? 'このプロジェクトからメンバーを削除' : '共有の解除はオーナーのみ行えます'}
+                        title={permissions.canManageMembers ? t('このプロジェクトからメンバーを削除', 'Remove member from this project') : t('共有の解除はオーナーのみ行えます', 'Only owners can revoke access')}
                       >
-                        {deletingIds.has(member.id) ? '削除中...' : '共有を解除'}
+                        {deletingIds.has(member.id) ? t('削除中...', 'Removing...') : t('共有を解除', 'Revoke Access')}
                       </Button>
                     )}
-                    {member.user_id === currentUserId && <span className="text-xs text-muted-foreground">自分</span>}
+                    {member.user_id === currentUserId && <span className="text-xs text-muted-foreground">{t('自分', 'You')}</span>}
                   </td>
               </tr>
             ))}
-            {groupMembers.length === 0 && <tr><td colSpan={isVendor ? 6 : 5} className="p-6 text-center text-muted-foreground">{isVendor ? 'ベンダーはまだ参加していません。' : '社内メンバーはまだ参加していません。'}</td></tr>}
+            {groupMembers.length === 0 && <tr><td colSpan={isVendor ? 6 : 5} className="p-6 text-center text-muted-foreground">{isVendor ? t('ベンダーはまだ参加していません。', 'No vendors have joined yet.') : t('社内メンバーはまだ参加していません。', 'No internal members have joined yet.')}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -369,10 +373,13 @@ export function ProjectSettings({
     <div className="p-2 sm:p-4 max-w-6xl mx-auto">
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => router.back()}>
-            ← 戻る
-          </Button>
-          <h1 className="text-xl font-semibold">{project.name} — 設定</h1>
+          <Link
+            href={`/projects/${project.id}`}
+            className={buttonVariants({ variant: 'ghost', size: 'sm' })}
+          >
+            {t('← 戻る', '← Back')}
+          </Link>
+          <h1 className="text-xl font-semibold">{t(`${project.name} — 設定`, `${project.name} — Settings`)}</h1>
         </div>
       </div>
 
@@ -382,41 +389,41 @@ export function ProjectSettings({
         </div>
       )}
 
-      {!companyManagementAvailable && <p role="status" className="mb-4 text-sm text-muted-foreground">会社単位の設定はDB反映待ちです。既存の工程表は引き続き利用できます。</p>}
+      {!companyManagementAvailable && <p role="status" className="mb-4 text-sm text-muted-foreground">{t('会社単位の設定はDB反映待ちです。既存の工程表は引き続き利用できます。', 'Company-level settings are pending database migration. Existing schedules remain available.')}</p>}
 
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
-          <TabsTrigger value="info">基本情報</TabsTrigger>
-          <TabsTrigger value="members">メンバー管理</TabsTrigger>
+          <TabsTrigger value="info">{t('基本情報', 'General')}</TabsTrigger>
+          <TabsTrigger value="members">{t('メンバー管理', 'Members')}</TabsTrigger>
           {permissions.canInviteMembers && companyManagementAvailable && (
-            <TabsTrigger value="vendors">タスク割当</TabsTrigger>
+            <TabsTrigger value="vendors">{t('タスク割当', 'Task Assignment')}</TabsTrigger>
           )}
-          {permissions.canManageMembers && companyManagementAvailable && <TabsTrigger value="vendor-view">ベンダー閲覧範囲</TabsTrigger>}
+          {permissions.canManageMembers && companyManagementAvailable && <TabsTrigger value="vendor-view">{t('ベンダー閲覧範囲', 'Vendor View Scope')}</TabsTrigger>}
         </TabsList>
 
         {/* 基本情報タブ */}
         <TabsContent value="info">
           <div className="space-y-4 mt-4 max-w-lg">
             <div className="space-y-1.5">
-              <Label htmlFor="info-name">プロジェクト名 *</Label>
+              <Label htmlFor="info-name">{t('プロジェクト名 *', 'Project Name *')}</Label>
               <Input
                 id="info-name"
                 value={infoName}
                 onChange={(e) => setInfoName(e.target.value)}
-                placeholder="プロジェクト名"
+                placeholder={t('プロジェクト名', 'Project name')}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="info-description">説明</Label>
+              <Label htmlFor="info-description">{t('説明', 'Description')}</Label>
               <Input
                 id="info-description"
                 value={infoDescription}
                 onChange={(e) => setInfoDescription(e.target.value)}
-                placeholder="説明（任意）"
+                placeholder={t('説明（任意）', 'Description (optional)')}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="info-color">カラー</Label>
+              <Label htmlFor="info-color">{t('カラー', 'Color')}</Label>
               <input
                 id="info-color"
                 type="color"
@@ -426,26 +433,26 @@ export function ProjectSettings({
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="info-client-name">クライアント名</Label>
+              <Label htmlFor="info-client-name">{t('クライアント名', 'Client Name')}</Label>
               <Input
                 id="info-client-name"
                 value={infoClientName}
                 onChange={(e) => setInfoClientName(e.target.value)}
-                placeholder="クライアント名（任意）"
+                placeholder={t('クライアント名（任意）', 'Client name (optional)')}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="info-project-number">プロジェクト番号</Label>
+              <Label htmlFor="info-project-number">{t('プロジェクト番号', 'Project Number')}</Label>
               <Input
                 id="info-project-number"
                 value={infoProjectNumber}
                 onChange={(e) => setInfoProjectNumber(e.target.value)}
-                placeholder="プロジェクト番号（任意）"
+                placeholder={t('プロジェクト番号（任意）', 'Project number (optional)')}
               />
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <Label htmlFor="info-start-date">開始日</Label>
+                <Label htmlFor="info-start-date">{t('開始日', 'Start Date')}</Label>
                 <Input
                   id="info-start-date"
                   type="date"
@@ -454,7 +461,7 @@ export function ProjectSettings({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label htmlFor="info-end-date">終了日</Label>
+                <Label htmlFor="info-end-date">{t('終了日', 'End Date')}</Label>
                 <Input
                   id="info-end-date"
                   type="date"
@@ -471,7 +478,7 @@ export function ProjectSettings({
               <p className="text-sm text-green-600">{infoSuccess}</p>
             )}
             <Button onClick={handleInfoSave} disabled={infoLoading}>
-              {infoLoading ? '保存中...' : '保存'}
+              {infoLoading ? t('保存中...', 'Saving...') : t('保存', 'Save')}
             </Button>
           </div>
         </TabsContent>
@@ -480,15 +487,15 @@ export function ProjectSettings({
         <TabsContent value="members">
           <div className="mt-4 space-y-4">
             {!permissions.canManageMembers && (
-              <p className="text-sm text-muted-foreground">メンバーの共有解除は、オーナーのアカウントで行ってください。</p>
+              <p className="text-sm text-muted-foreground">{t('メンバーの共有解除は、オーナーのアカウントで行ってください。', 'Only project owners can revoke member access.')}</p>
             )}
             {permissions.canManageMembers && companyManagementAvailable && <div className="flex justify-end">
               <ProjectDirectorySharing projectId={project.id} companies={companies} endDate={project.end_date} onMembersChanged={refreshMembers} />
             </div>}
             <Tabs defaultValue="internal">
-              <TabsList aria-label="メンバーの区分">
-                <TabsTrigger value="internal">社内（{members.filter(member => member.role !== 'vendor').length}）</TabsTrigger>
-                <TabsTrigger value="vendor">ベンダー（{members.filter(member => member.role === 'vendor').length}）</TabsTrigger>
+              <TabsList aria-label={t('メンバーの区分', 'Member type')}>
+                <TabsTrigger value="internal">{t(`社内（${members.filter(member => member.role !== 'vendor').length}）`, `Internal (${members.filter(member => member.role !== 'vendor').length})`)}</TabsTrigger>
+                <TabsTrigger value="vendor">{t(`ベンダー（${members.filter(member => member.role === 'vendor').length}）`, `Vendors (${members.filter(member => member.role === 'vendor').length})`)}</TabsTrigger>
               </TabsList>
               <TabsContent value="internal" className="mt-4 space-y-4">
                 {renderMemberTable(false)}
@@ -496,32 +503,35 @@ export function ProjectSettings({
               <TabsContent value="vendor" className="mt-4 space-y-4">
                 <div className="flex justify-end">
                   <Dialog>
-                    <DialogTrigger render={<Button variant="outline" size="sm" />}>会社一覧</DialogTrigger>
+                    <DialogTrigger render={<Button variant="outline" size="sm" />}>{t('会社一覧', 'Companies')}</DialogTrigger>
                     <DialogContent className="sm:max-w-xl">
-                      <DialogTitle>会社一覧</DialogTitle>
-                      <DialogDescription>会社名の変更は、この会社の参加者全員に反映されます。所属・担当・追加閲覧・依頼履歴のない会社だけ削除できます。</DialogDescription>
+                      <DialogTitle>{t('会社一覧', 'Companies')}</DialogTitle>
+                      <DialogDescription>{t('会社名の変更は、この会社の参加者全員に反映されます。所属・担当・追加閲覧・依頼履歴のない会社だけ削除できます。', 'Renaming a company updates it for all members in that company. Only companies with no members, assigned tasks, additional view scopes, or request history can be deleted.')}</DialogDescription>
                       {companyError && <p role="alert" className="text-sm text-destructive">{companyError}</p>}
                       {permissions.canManageMembers && companyManagementAvailable && <form className="flex gap-2" onSubmit={async event => {
                         event.preventDefault(); setCompanyError('')
                         try { await saveCompany(null, newCompanyName); setNewCompanyName('') }
-                        catch (cause) { setCompanyError(cause instanceof Error ? cause.message : '会社を登録できませんでした。') }
-                      }}><Input aria-label="新しい会社名" placeholder="新しい会社名" required maxLength={200} value={newCompanyName} onChange={event => setNewCompanyName(event.target.value)} /><Button type="submit">会社を追加</Button></form>}
+                        catch (cause) { setCompanyError(cause instanceof Error ? cause.message : t('会社を登録できませんでした。', 'Failed to add company.')) }
+                      }}><Input aria-label={t('新しい会社名', 'New company name')} placeholder={t('新しい会社名', 'New company name')} required maxLength={200} value={newCompanyName} onChange={event => setNewCompanyName(event.target.value)} /><Button type="submit">{t('会社を追加', 'Add Company')}</Button></form>}
                       <div className="max-h-[60vh] overflow-auto space-y-2">
-                        {companies.map(company => <div key={company.id} className="flex items-center justify-between gap-3 border-b py-2">
+                        {companies.map(company => {
+                          const memberCount = members.filter(member => member.vendor_company_id === company.id).length
+                          return <div key={company.id} className="flex items-center justify-between gap-3 border-b py-2">
                           <VendorCompanyEditor name={company.name} value={company.name} canEdit={permissions.canManageMembers && companyManagementAvailable} onSave={name => saveCompany(company.id, name)} />
-                          <span className="shrink-0 text-xs text-muted-foreground">{members.filter(member => member.vendor_company_id === company.id).length}人</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">{t(`${memberCount}人`, `${memberCount} ${memberCount === 1 ? 'member' : 'members'}`)}</span>
                           {permissions.canManageMembers && companyManagementAvailable && <Button variant="ghost" size="sm" disabled={companyDeleting !== null || members.some(member => member.vendor_company_id === company.id) || tasks.some(task => task.assigned_company_id === company.id) || !!company.view_task_ids?.length} onClick={async () => {
                             setCompanyDeleting(company.id); setCompanyError('')
                             try {
                               const response = await fetch('/api/vendor-companies', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: project.id, id: company.id }) })
                               const json = await response.json() as { error?: string }
-                              if (!response.ok) throw new Error(json.error ?? '会社を削除できませんでした。')
+                              if (!response.ok) throw new Error(json.error ?? t('会社を削除できませんでした。', 'Failed to delete company.'))
                               setCompanies(previous => previous.filter(item => item.id !== company.id))
-                            } catch (cause) { setCompanyError(cause instanceof Error ? cause.message : '削除できませんでした。') }
+                            } catch (cause) { setCompanyError(cause instanceof Error ? cause.message : t('削除できませんでした。', 'Failed to delete.')) }
                             finally { setCompanyDeleting(null) }
-                          }}>削除</Button>}
-                        </div>)}
-                        {!companies.length && <p className="py-4 text-sm text-muted-foreground">会社はまだ登録されていません。一覧の会社セルへ入力すると登録できます。</p>}
+                          }}>{t('削除', 'Delete')}</Button>}
+                        </div>
+                        })}
+                        {!companies.length && <p className="py-4 text-sm text-muted-foreground">{t('会社はまだ登録されていません。一覧の会社セルへ入力すると登録できます。', 'No companies registered yet. You can add one here or by typing in a company cell in the table.')}</p>}
                       </div>
                     </DialogContent>
                   </Dialog>
@@ -534,27 +544,27 @@ export function ProjectSettings({
                   }} onRemove={handleDelete} deletingIds={deletingIds} />
                 {permissions.canInviteMembers && (
                 <div className="border rounded-lg p-3 space-y-2">
-                  <h3 className="font-medium text-sm">ベンダー招待</h3>
+                  <h3 className="font-medium text-sm">{t('ベンダー招待', 'Invite Vendor')}</h3>
                   <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void handleVendorInvite() }}>
-                    <Input type="email" required aria-label="ベンダーのメールアドレス"
-                      placeholder="メールアドレス" value={vendorEmail}
+                    <Input type="email" required aria-label={t('ベンダーのメールアドレス', 'Vendor email address')}
+                      placeholder={t('メールアドレス', 'Email address')} value={vendorEmail}
                       onChange={event => setVendorEmail(event.target.value)} />
                     <Button type="submit" disabled={vendorInviting || !vendorEmail.trim()}>
-                      {vendorInviting ? '処理中...' : '招待'}
+                      {vendorInviting ? t('処理中...', 'Sending...') : t('招待', 'Invite')}
                     </Button>
                   </form>
                   <p className="text-xs text-muted-foreground">
-                    登録済みの方はすぐに参加します。未登録の方は登録待ちになります。メールは自動送信されません。
+                    {t('登録済みの方はすぐに参加します。未登録の方は登録待ちになります。メールは自動送信されません。', 'Registered users join immediately. Unregistered users are saved as pending. No email is sent automatically.')}
                   </p>
                   <Button variant="outline" size="sm" onClick={async () => {
                     try {
                       await navigator.clipboard.writeText(`${window.location.origin}/register`)
-                      setVendorSuccess('登録用URLをコピーしました。相手に共有してください。')
-                    } catch { setVendorError('URLをコピーできませんでした。') }
-                  }}>登録用URLをコピー</Button>
+                      setVendorSuccess(t('登録用URLをコピーしました。相手に共有してください。', 'Registration URL copied. Share it with the recipient.'))
+                    } catch { setVendorError(t('URLをコピーできませんでした。', 'Failed to copy URL.')) }
+                  }}>{t('登録用URLをコピー', 'Copy Registration URL')}</Button>
                   {pendingInvites.filter(i => i.role === 'vendor').map(invite => (
                     <div key={invite.id} className="flex items-center justify-between gap-2 text-sm">
-                      <span className="truncate">{invite.email}</span><Badge variant="secondary">登録待ち</Badge>
+                      <span className="truncate">{invite.email}</span><Badge variant="secondary">{t('登録待ち', 'Pending')}</Badge>
                     </div>
                   ))}
                   {vendorError && (

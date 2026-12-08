@@ -1,5 +1,7 @@
 'use client'
 
+import { parseDelayDays, formatDelayDays } from '@/lib/utils/delayDays'
+import { useProjectViewState } from '@/hooks/useProjectViewState'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
 import { aggregateTaskDates } from '@/lib/utils/taskDates'
@@ -18,7 +20,7 @@ import { ChevronUp, ChevronDown, ChevronsUpDown, Undo2, Redo2 } from 'lucide-rea
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
 import { usePermissions } from '@/hooks/usePermissions'
-import { useVendorFilter } from '@/hooks/useVendorFilter'
+import { useVisibleTasks } from '@/hooks/useVisibleTasks'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
 import { canEditAssignedTask, canCreateAssignedTask } from '@/lib/utils/taskResponsibility'
 import { confirmParentDates } from '@/lib/confirmParentDates'
@@ -33,6 +35,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import type { Task, TaskStatus } from '@/types'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
 
 // ─── Context menu (right-click on task row) ───────────────────────────────────
 
@@ -48,6 +51,7 @@ interface SheetContextMenuProps {
 }
 
 function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
+  const t = useT()
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
@@ -76,13 +80,13 @@ function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, 
     >
       {onAddChild && <button onClick={onAddChild}
         className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground">
-        サブタスクを追加
+        {t('サブタスクを追加', 'Add subtask')}
       </button>}
       <button
         onClick={onCopyRow}
         className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
       >
-        <span>行をコピー</span>
+        <span>{t('行をコピー', 'Copy row')}</span>
         <span className="ml-4 text-muted-foreground">Cmd+C</span>
       </button>
       <button
@@ -90,7 +94,7 @@ function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, 
         onClick={onCutRow}
         className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        <span>行を切り取り</span>
+        <span>{t('行を切り取り', 'Cut row')}</span>
         <span className="ml-4 text-muted-foreground">Cmd+X</span>
       </button>
       <button
@@ -98,7 +102,7 @@ function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, 
         onClick={onDeleteTask}
         className="w-full flex items-center px-3 py-1.5 text-xs text-left text-destructive hover:bg-destructive/10 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
       >
-        行を削除
+        {t('行を削除', 'Delete row')}
       </button>
     </div>
   )
@@ -127,11 +131,11 @@ declare module '@tanstack/react-table' {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const STATUS_LABELS: Record<TaskStatus, string> = {
-  not_started: '未着手',
-  in_progress: '進行中',
-  completed: '完了',
-  blocked: 'ブロック中',
+const STATUS_LABELS: Record<TaskStatus, { ja: string; en: string }> = {
+  not_started: { ja: '未着手', en: 'Not Started' },
+  in_progress: { ja: '進行中', en: 'In Progress' },
+  completed: { ja: '完了', en: 'Completed' },
+  blocked: { ja: 'ブロック中', en: 'Blocked' },
 }
 
 const STATUS_BADGE_CLASSES: Record<TaskStatus, string> = {
@@ -142,7 +146,7 @@ const STATUS_BADGE_CLASSES: Record<TaskStatus, string> = {
 }
 
 // Column order used for Tab/Enter/Arrow navigation
-const COLUMN_ORDER = ['name', 'status', 'start_date', 'end_date', 'progress'] as const
+const COLUMN_ORDER = ['name', 'status', 'start_date', 'end_date', 'progress', 'delay_days'] as const
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—'
@@ -155,6 +159,7 @@ function rawValue(task: Task, columnId: string): string {
     case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
+    case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
     default:           return ''
   }
@@ -281,7 +286,7 @@ function EditableDateCell({ info }: { info: CellContext<Task, string | null> }) 
   )
 }
 
-function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
+function EditableProgressCell({ info }: { info: CellContext<Task, number | null | undefined> }) {
   const { row, column, table } = info
   const meta = table.options.meta!
   const isEditing =
@@ -291,7 +296,7 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
 
   // Printable digit key: start fresh with that digit; otherwise preserve existing value.
   const startValue =
-    isEditing && meta.initialChar !== null ? meta.initialChar : String(info.getValue())
+    isEditing && meta.initialChar !== null ? meta.initialChar : String(info.getValue() ?? '')
 
   useEffect(() => {
     if (!isEditing) return
@@ -302,7 +307,7 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
   if (!isEditing) {
     return (
       <span className={`block w-full h-full px-2 py-1 text-sm leading-5 ${meta.wrapText ? 'whitespace-normal break-words' : ''}`}>
-        {info.getValue()}%
+        {column.id === 'delay_days' ? formatDelayDays(info.getValue()) : `${info.getValue()}%`}
       </span>
     )
   }
@@ -311,9 +316,11 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
     <input
       ref={inputRef}
       autoFocus
-      type="number"
-      min={0}
-      max={100}
+      type={column.id === 'delay_days' ? 'text' : 'number'}
+      min={column.id === 'progress' ? 0 : undefined}
+      max={column.id === 'progress' ? 100 : undefined}
+      step={1}
+      title={column.id === 'delay_days' ? '+ late / − early, 0 on schedule, blank unreported' : undefined}
       defaultValue={startValue}
       className="w-full h-full px-2 py-1 text-sm bg-white outline-none"
       onBlur={(e) => { if (!skipBlurCommit.current) meta.commitCell(row.id, column.id, e.currentTarget.value) }}
@@ -327,6 +334,8 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number> }) {
 }
 
 function EditableStatusCell({ info }: { info: CellContext<Task, TaskStatus> }) {
+  const locale = useLocale()
+  const t = useT()
   const { row, column, table } = info
   const meta = table.options.meta!
   const status = info.getValue()
@@ -343,13 +352,13 @@ function EditableStatusCell({ info }: { info: CellContext<Task, TaskStatus> }) {
   return (
     <span className={`group relative block w-full h-full px-2 py-1 ${meta.wrapText ? 'whitespace-normal' : ''}`}>
       <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[status]}`}>
-        {STATUS_LABELS[status]}
+        {STATUS_LABELS[status][locale]}
       </span>
       {canEdit && <>
         <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-500 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />
         <select
           ref={selectRef}
-          aria-label={`${row.original.name}のステータス`}
+          aria-label={t(`${row.original.name}のステータス`, `Status for ${row.original.name}`)}
           value={status}
           tabIndex={isEditing ? 0 : -1}
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
@@ -374,7 +383,7 @@ function EditableStatusCell({ info }: { info: CellContext<Task, TaskStatus> }) {
           }}
         >
           {(Object.keys(STATUS_LABELS) as TaskStatus[]).map((s) => (
-            <option key={s} value={s}>{STATUS_LABELS[s]}</option>
+            <option key={s} value={s}>{STATUS_LABELS[s][locale]}</option>
           ))}
         </select>
       </>}
@@ -396,6 +405,7 @@ interface EmptyRowProps {
 }
 
 function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClick, onCommit, onCancel, onCellClick }: EmptyRowProps) {
+  const t = useT()
   const inputRef = useRef<HTMLInputElement>(null)
   const isEven = rowIndex % 2 === 0
 
@@ -414,7 +424,7 @@ function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClic
           <input
             ref={inputRef}
             autoFocus
-            placeholder="タスク名を入力"
+            placeholder={t('タスク名を入力', 'Enter task name')}
             className="w-full h-full px-2 py-1 text-sm outline-none"
             onBlur={handleCommit}
             onKeyDown={(e) => {
@@ -436,7 +446,7 @@ function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClic
   }
 
   // Render each column cell individually so clicks can identify which column was clicked
-  const columnIds = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'progress', 'updated_at'] as const
+  const columnIds = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'progress', 'delay_days', 'updated_at'] as const
   return (
     <TableRow
       className={isEven ? 'bg-white' : 'bg-slate-50/60'}
@@ -470,6 +480,7 @@ const columnHelper = createColumnHelper<Task>()
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function TaskSheet() {
+  const t = useT()
   const phases = useTaskStore((s) => s.phases)
   const storeTasks = useTaskStore((s) => s.tasks)
   const upsertTask = useTaskStore((s) => s.upsertTask)
@@ -477,9 +488,9 @@ export function TaskSheet() {
   const permissions = usePermissions()
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
-  const filteredTasks = useVendorFilter()
+  const filteredTasks = useVisibleTasks()
   const tasks = useMemo(() => orderHierarchy(aggregateTaskDates(filteredTasks)), [filteredTasks])
-  const [sorting, setSorting] = useState<SortingState>([])
+  const [sorting, setSorting] = useProjectViewState<SortingState>('sheet-sorting', [])
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
   const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null)
   // Range selection: anchor is the fixed corner, head tracks the moving corner (Shift+Click / Shift+Arrow)
@@ -490,7 +501,7 @@ export function TaskSheet() {
   // Selected empty row (for single-click selection and paste origin)
   const [selectedEmptyRow, setSelectedEmptyRow] = useState<{ rowIndex: number; columnId: string } | null>(null)
   // Extra empty rows added by the "+ 10行追加" button
-  const [extraEmptyRows, setExtraEmptyRows] = useState(0)
+  const [extraEmptyRows, setExtraEmptyRows] = useProjectViewState('sheet-empty-rows', 0)
   // Tracks the printable character that triggered edit mode (null = F2 / double-click)
   const [initialChar, setInitialChar] = useState<string | null>(null)
   // Ref to the focusable table container so we can receive keyboard events when a cell is selected
@@ -589,7 +600,7 @@ export function TaskSheet() {
     (rowId: string, columnId: string, char?: string) => {
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task) || !EDITABLE_COLUMNS.has(columnId as typeof COLUMN_ORDER[number])) return
-      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress') && tasks.some(t => t.parent_task_id === rowId)) return
+      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && tasks.some(t => t.parent_task_id === rowId)) return
       setSelectedCell({ rowId, columnId })
       setEditingCell({ rowId, columnId })
       setInitialChar(char ?? null)
@@ -701,10 +712,11 @@ export function TaskSheet() {
         status?: TaskStatus
         start_date?: string | null
         end_date?: string | null
+        delay_days?: number | null
         progress?: number
       }
 
-      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress') && tasks.some(t => t.parent_task_id === rowId)) return
+      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && tasks.some(t => t.parent_task_id === rowId)) return
       const patch: EditablePayload = { id: task.id, version: task.version }
       // Capture before value for undo
       let beforeValue: string | number | null = null
@@ -735,6 +747,14 @@ export function TaskSheet() {
           beforeValue = task.end_date
           afterValue = patch.end_date
           break
+        case 'delay_days': {
+          const days = parseDelayDays(rawInput)
+          if (days === undefined || days === (task.delay_days ?? null)) return
+          beforeValue = task.delay_days ?? null
+          afterValue = days
+          patch.delay_days = days
+          break
+        }
         case 'progress': {
           const n = Math.min(100, Math.max(0, parseInt(rawInput, 10)))
           if (isNaN(n) || n === task.progress) return
@@ -780,7 +800,7 @@ export function TaskSheet() {
       if (columnId === 'name') return // name is required; cannot be cleared
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task)) return
-      if (columnId === 'progress' && tasks.some(child => child.parent_task_id === rowId)) return
+      if ((columnId === 'progress' || columnId === 'delay_days') && tasks.some(child => child.parent_task_id === rowId)) return
 
       type ClearPayload = {
         id: string
@@ -788,6 +808,7 @@ export function TaskSheet() {
         status?: TaskStatus
         start_date?: null
         end_date?: null
+        delay_days?: number | null
         progress?: number
       }
 
@@ -810,6 +831,11 @@ export function TaskSheet() {
           beforeValue = task.end_date
           afterValue = null
           patch.end_date = null
+          break
+        case 'delay_days':
+          beforeValue = task.delay_days ?? null
+          afterValue = null
+          patch.delay_days = null
           break
         case 'progress':
           beforeValue = task.progress
@@ -879,14 +905,14 @@ export function TaskSheet() {
     try {
       await createRows([{
         project_id: parent.project_id, parent_task_id: parent.id, phase_id: parent.phase_id,
-        name: '新しいサブタスク', display_order: currentTasks.length,
+        name: t('新しいサブタスク', 'New subtask'), display_order: currentTasks.length,
       }], task => {
         setSelectedEmptyRow(null)
         setSelectedCell({ rowId: task.id, columnId: 'name' })
         setEditingCell({ rowId: task.id, columnId: 'name' })
         setInitialChar(null)
       })
-    } catch (error) { window.alert(error instanceof Error ? error.message : '追加に失敗しました。') }
+    } catch (error) { window.alert(error instanceof Error ? error.message : t('追加に失敗しました。', 'Failed to add.')) }
   }
 
   const createRows = useCallback(async (
@@ -903,13 +929,13 @@ export function TaskSheet() {
         body: JSON.stringify({ tasks }),
       })
       const json = await res.json() as { data?: Task[]; error?: string }
-      if (!res.ok || !json.data) throw new Error(json.error ?? 'タスクを追加できませんでした。')
+      if (!res.ok || !json.data) throw new Error(json.error ?? t('タスクを追加できませんでした。', 'Failed to add task.'))
       return json.data
     },
     rollback: ids => {
       useTaskStore.setState(state => ({ tasks: state.tasks.filter(task => !ids.includes(task.id)) }))
     },
-  }), [])
+  }), [t])
 
   const handleNewTask = useCallback(async (name: string) => {
     if (!currentProject) return
@@ -919,14 +945,14 @@ export function TaskSheet() {
         name, display_order: useTaskStore.getState().tasks.length,
       }])
       return rows[0]
-    } catch (error) { window.alert(error instanceof Error ? error.message : '追加に失敗しました。') }
-  }, [currentProject, phases, createRows])
+    } catch (error) { window.alert(error instanceof Error ? error.message : t('追加に失敗しました。', 'Failed to add.')) }
+  }, [currentProject, phases, createRows, t])
 
   const handlePasteIntoEmpty = useCallback(async (text: string, emptyRowIndex: number) => {
     if (!currentProject || !permissions.canEdit) return
     const rows: Parameters<typeof pasteTasksOptimistically>[0] = []
     for (const line of text.split('\n').slice(0, emptyRowCountRef.current - emptyRowIndex)) {
-      const [name, status, start, end, progress] = line.split('\t')
+      const [name, status, start, end, progress, delay] = line.split('\t')
       if (!name?.trim()) continue
       const valid: TaskStatus[] = ['not_started', 'in_progress', 'completed', 'blocked']
       rows.push({ project_id: currentProject.id, phase_id: phases[0]?.id ?? null,
@@ -934,14 +960,15 @@ export function TaskSheet() {
         ...(valid.includes(status as TaskStatus) ? { status: status as TaskStatus } : {}),
         ...(start !== undefined ? { start_date: start || null } : {}),
         ...(end !== undefined ? { end_date: end || null } : {}),
+        ...(delay !== undefined ? { delay_days: parseDelayDays(delay) ?? null } : {}),
         ...(progress !== undefined && !isNaN(parseInt(progress, 10))
           ? { progress: Math.min(100, Math.max(0, parseInt(progress, 10))) } : {}),
       })
     }
     if (!rows.length) return
     try { await createRows(rows) }
-    catch (error) { window.alert(error instanceof Error ? error.message : '貼り付けに失敗しました。') }
-  }, [currentProject, permissions.canEdit, phases, createRows])
+    catch (error) { window.alert(error instanceof Error ? error.message : t('貼り付けに失敗しました。', 'Failed to paste.')) }
+  }, [currentProject, permissions.canEdit, phases, createRows, t])
 
   // Write text to clipboard with execCommand fallback for non-secure contexts
   const writeClipboard = useCallback(async (text: string) => {
@@ -1361,16 +1388,16 @@ export function TaskSheet() {
 
   const columns = useMemo(() => [
     columnHelper.accessor('name', {
-      header: 'タスク名',
+      header: t('タスク名', 'Task Name'),
       cell: (info) => (
         <span className="block" style={{ paddingLeft: (tasks.find(t => t.id === info.row.id)?.depth ?? 0) * 16 }}>
-          {tasks.some(t => t.parent_task_id === info.row.id) && <span className="text-xs text-indigo-600 font-semibold">フェーズ</span>}
+          {tasks.some(t => t.parent_task_id === info.row.id) && <span className="text-xs text-indigo-600 font-semibold">{t('フェーズ', 'Phase')}</span>}
           <EditableTextCell info={info} />
         </span>
       ),
     }),
     columnHelper.accessor('phase_id', {
-      header: 'フェーズ',
+      header: t('フェーズ', 'Phase'),
       enableSorting: false,
       cell: (info) => {
         const id = info.row.original.parent_task_id
@@ -1382,23 +1409,27 @@ export function TaskSheet() {
       },
     }),
     columnHelper.accessor('status', {
-      header: 'ステータス',
+      header: t('ステータス', 'Status'),
       cell: (info) => <EditableStatusCell info={info} />,
     }),
     columnHelper.accessor('start_date', {
-      header: '開始日',
+      header: t('開始日', 'Start Date'),
       cell: (info) => <EditableDateCell info={info} />,
     }),
     columnHelper.accessor('end_date', {
-      header: '終了日',
+      header: t('終了日', 'End Date'),
       cell: (info) => <EditableDateCell info={info} />,
     }),
     columnHelper.accessor('progress', {
-      header: '進捗',
-      cell: (info) => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground" aria-label="フェーズの進捗は対象外">—</span> : <EditableProgressCell info={info} />,
+      header: t('進捗', 'Progress'),
+      cell: (info) => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground" aria-label={t('フェーズの進捗は対象外', 'Progress not applicable to phases')}>—</span> : <EditableProgressCell info={info} />,
+    }),
+    columnHelper.accessor('delay_days', {
+      header: t('遅延日数（＋遅延／−前倒し）', 'Delay days (+ late / − early)'),
+      cell: info => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground">—</span> : <EditableProgressCell info={info} />,
     }),
     columnHelper.accessor('updated_at', {
-      header: '更新日',
+      header: t('更新日', 'Updated'),
       cell: (info) => (
         <span className="block px-2 py-1 text-sm text-slate-500">
           {formatDate(info.getValue())}
@@ -1406,7 +1437,7 @@ export function TaskSheet() {
       ),
     }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [phaseMap, tasks])
+  ], [phaseMap, tasks, t])
 
   const table = useReactTable({
     data: tasks,
@@ -1457,7 +1488,8 @@ export function TaskSheet() {
           type="button"
           disabled={!canUndo}
           onClick={undo}
-          title="元に戻す (Cmd+Z)"
+          title={t('元に戻す (Cmd+Z)', 'Undo (Cmd+Z)')}
+          aria-label={t('元に戻す', 'Undo')}
           className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Undo2 className="h-3.5 w-3.5" />
@@ -1466,7 +1498,8 @@ export function TaskSheet() {
           type="button"
           disabled={!canRedo}
           onClick={redo}
-          title="やり直し (Cmd+Shift+Z)"
+          title={t('やり直し (Cmd+Shift+Z)', 'Redo (Cmd+Shift+Z)')}
+          aria-label={t('やり直す', 'Redo')}
           className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Redo2 className="h-3.5 w-3.5" />
@@ -1536,7 +1569,7 @@ export function TaskSheet() {
                 colSpan={columns.length + 1}
                 className="h-16 text-center text-slate-400 border border-slate-200"
               >
-                タスクがありません
+                {t('タスクがありません', 'No tasks')}
               </TableCell>
             </TableRow>
           )}
@@ -1614,7 +1647,7 @@ export function TaskSheet() {
                   const colId = cell.column.id
                   const isEditable =
                     EDITABLE_COLUMNS.has(colId as typeof COLUMN_ORDER[number]) &&
-                    !(colId === 'progress' && storeTasks.some(task => task.parent_task_id === row.id)) &&
+                    !((colId === 'progress' || colId === 'delay_days') && storeTasks.some(task => task.parent_task_id === row.id)) &&
                     canEditTask(row.original)
                   const isSelected =
                     selectedCell?.rowId === row.id && selectedCell.columnId === colId
@@ -1694,7 +1727,7 @@ export function TaskSheet() {
             className="text-slate-400 hover:text-slate-600 text-sm"
             onClick={() => setExtraEmptyRows((n) => n + 10)}
           >
-            + 10行追加
+            {t('+ 10行追加', '+ Add 10 rows')}
           </button>
         )}
       </div>
@@ -1727,7 +1760,7 @@ export function TaskSheet() {
             const tsv = COLUMN_ORDER.map((col) => rawValue(task, col)).join('\t')
             void writeClipboard(tsv)
             // Clear non-name columns
-            const cols: typeof COLUMN_ORDER[number][] = ['status', 'start_date', 'end_date', 'progress']
+            const cols: typeof COLUMN_ORDER[number][] = ['status', 'start_date', 'end_date', 'progress', 'delay_days']
             for (const col of cols) {
               void clearCell(task.id, col)
             }

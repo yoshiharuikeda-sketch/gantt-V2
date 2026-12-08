@@ -8,8 +8,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { ArrowRight, ChartNoAxesGantt, Layers3, CalendarRange } from 'lucide-react'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
 
 function LoginForm() {
+  const locale = useLocale()
+  const t = useT()
   const searchParams = useSearchParams()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -57,13 +60,13 @@ function LoginForm() {
       })
       if (resetErr) {
         setResetError(resetErr.status === 429
-          ? '送信回数の上限に達しました。時間をおいて再度お試しください。'
-          : `再設定メールを送信できませんでした: ${resetErr.message}`)
+          ? t('送信回数の上限に達しました。時間をおいて再度お試しください。', 'Too many requests. Please wait a moment and try again.')
+          : t(`再設定メールを送信できませんでした: ${resetErr.message}`, `Failed to send reset email: ${resetErr.message}`))
       } else {
-        setResetMessage('再設定を受け付けました。登録済みのアドレスの場合はメールが届きます。迷惑メールフォルダもご確認ください。リンクはこのブラウザで開いてください。')
+        setResetMessage(t('再設定を受け付けました。登録済みのアドレスの場合はメールが届きます。迷惑メールフォルダもご確認ください。リンクはこのブラウザで開いてください。', 'Reset request received. If the email is registered, you will receive a message shortly. Please also check your spam folder and open the link in this browser.'))
       }
     } catch {
-      setResetError('通信に失敗しました。接続を確認して、再度お試しください。')
+      setResetError(t('通信に失敗しました。接続を確認して、再度お試しください。', 'Network error. Please check your connection and try again.'))
     } finally {
       setResetLoading(false)
     }
@@ -71,14 +74,18 @@ function LoginForm() {
 
   return (
     <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_24px_80px_-32px_rgba(15,23,42,0.25)] lg:grid-cols-[1.05fr_1fr]">
-      <section className="relative hidden flex-col justify-between overflow-hidden bg-[#172338] p-10 text-white lg:flex" aria-label="GanttV2について">
+      <section className="relative hidden flex-col justify-between overflow-hidden bg-[#172338] p-10 text-white lg:flex" aria-label={t('GanttV2について', 'About GanttV2')}>
         <div className="pointer-events-none absolute -right-28 -top-32 size-96 rounded-full bg-indigo-400/10 blur-3xl" aria-hidden="true" />
         <div className="relative">
           <div className="mb-8 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-300">
-            <ChartNoAxesGantt className="size-3.5 text-indigo-300" aria-hidden="true" />プロジェクトの工程管理
+            <ChartNoAxesGantt className="size-3.5 text-indigo-300" aria-hidden="true" />{t('プロジェクトの工程管理', 'Project Schedule Management')}
           </div>
-          <h2 className="text-[2rem] font-semibold leading-[1.6] tracking-tight">工程を見渡す。<br />次の一手が見えてくる。</h2>
-          <p className="mt-4 max-w-xs text-sm leading-7 text-slate-300">タスクも、進捗も、チームの動きも。<br />ひとつの工程表で、プロジェクトを前へ。</p>
+          <h2 className="text-[2rem] font-semibold leading-[1.6] tracking-tight">
+            {locale === 'en' ? <>See the whole schedule.<br />Know your next move.</> : <>工程を見渡す。<br />次の一手が見えてくる。</>}
+          </h2>
+          <p className="mt-4 max-w-xs text-sm leading-7 text-slate-300">
+            {locale === 'en' ? <>Tasks, progress, and team alignment.<br />Move projects forward on one timeline.</> : <>タスクも、進捗も、チームの動きも。<br />ひとつの工程表で、プロジェクトを前へ。</>}
+          </p>
         </div>
         <div aria-hidden="true" className="relative my-8 rounded-2xl border border-white/10 bg-white/[0.04] p-5 shadow-xl">
           <div className="mb-5 flex items-center justify-between"><span className="text-xs font-medium text-slate-200">PROJECT TIMELINE</span><span className="flex gap-1.5"><span className="size-1.5 rounded-full bg-indigo-300" /><span className="size-1.5 rounded-full bg-white/20" /><span className="size-1.5 rounded-full bg-white/20" /></span></div>
@@ -93,23 +100,23 @@ function LoginForm() {
             </div>
           </div>
         </div>
-        <div className="relative flex gap-6 text-xs text-slate-300"><span className="flex items-center gap-2"><Layers3 className="size-4 text-indigo-300" aria-hidden="true" />タスクを整理</span><span className="flex items-center gap-2"><CalendarRange className="size-4 text-indigo-300" aria-hidden="true" />進捗を共有</span></div>
+        <div className="relative flex gap-6 text-xs text-slate-300"><span className="flex items-center gap-2"><Layers3 className="size-4 text-indigo-300" aria-hidden="true" />{t('タスクを整理', 'Organize tasks')}</span><span className="flex items-center gap-2"><CalendarRange className="size-4 text-indigo-300" aria-hidden="true" />{t('進捗を共有', 'Share progress')}</span></div>
       </section>
       <section className="flex flex-col justify-center px-6 py-9 sm:px-12 sm:py-12 lg:px-12">
       <div className="mb-8">
         <p className="mb-3 text-xs font-medium tracking-[0.18em] text-indigo-600">YOUR WORKSPACE</p>
-        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">ログイン</h1>
-        <p className="mt-3 text-sm leading-6 text-slate-500">アカウントにログインして、工程管理を始めましょう。</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{t('ログイン', 'Sign In')}</h1>
+        <p className="mt-3 text-sm leading-6 text-slate-500">{t('アカウントにログインして、工程管理を始めましょう。', 'Sign in to your account to manage your schedules.')}</p>
       </div>
 
       {searchParams.get('passwordReset') === 'success' && (
         <p role="status" className="mb-4 text-sm text-green-700">
-          パスワードを更新しました。新しいパスワードでログインしてください。
+          {t('パスワードを更新しました。新しいパスワードでログインしてください。', 'Password updated. Please sign in with your new password.')}
         </p>
       )}
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="space-y-2">
-          <Label htmlFor="email">メールアドレス</Label>
+          <Label htmlFor="email">{t('メールアドレス', 'Email')}</Label>
           <Input
             id="email"
             className="h-11 border-slate-200 bg-slate-50/60 px-3 text-slate-900 placeholder:text-slate-400 focus-visible:border-indigo-400 focus-visible:ring-indigo-100"
@@ -123,7 +130,7 @@ function LoginForm() {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="password">パスワード</Label>
+          <Label htmlFor="password">{t('パスワード', 'Password')}</Label>
           <Input
             id="password"
             className="h-11 border-slate-200 bg-slate-50/60 px-3 text-slate-900 placeholder:text-slate-400 focus-visible:border-indigo-400 focus-visible:ring-indigo-100"
@@ -147,7 +154,7 @@ function LoginForm() {
               aria-controls="password-reset-panel"
               className="py-1 text-xs text-slate-500 transition-colors hover:text-indigo-600 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-500"
             >
-              パスワードをお忘れですか？
+              {t('パスワードをお忘れですか？', 'Forgot your password?')}
             </button>
           </div>
         </div>
@@ -160,7 +167,7 @@ function LoginForm() {
         )}
 
         <Button type="submit" className="h-11 w-full gap-2 bg-indigo-600 text-sm text-white shadow-sm shadow-indigo-600/20 hover:bg-indigo-700" disabled={loading}>
-          {loading ? 'ログイン中...' : <>ログイン<ArrowRight className="size-4" aria-hidden="true" /></>}
+          {loading ? t('ログイン中...', 'Signing in...') : <>{t('ログイン', 'Sign In')}<ArrowRight className="size-4" aria-hidden="true" /></>}
         </Button>
       </form>
 
@@ -168,11 +175,11 @@ function LoginForm() {
         {showReset && (
           <div id="password-reset-panel" className="mt-5 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <p className="text-sm text-slate-600">
-              登録済みのメールアドレスを入力してください。パスワードリセット用のリンクをお送りします。
+              {t('登録済みのメールアドレスを入力してください。パスワードリセット用のリンクをお送りします。', 'Enter your registered email address and we will send you a password reset link.')}
             </p>
             <form onSubmit={handleResetPassword} className="space-y-2">
               <Input
-                aria-label="再設定用メールアドレス"
+                aria-label={t('再設定用メールアドレス', 'Email address for password reset')}
                 type="email"
                 autoComplete="email"
                 required
@@ -196,7 +203,7 @@ function LoginForm() {
                 className="w-full"
                 disabled={resetLoading}
               >
-                {resetLoading ? '送信中...' : 'リセットメールを送信'}
+                {resetLoading ? t('送信中...', 'Sending...') : t('リセットメールを送信', 'Send Reset Email')}
               </Button>
             </form>
           </div>
@@ -204,9 +211,9 @@ function LoginForm() {
 
 
       <div className="mt-8 border-t border-slate-100 pt-6 text-center">
-        <p className="text-xs text-slate-500">アカウントをお持ちでない方</p>
+        <p className="text-xs text-slate-500">{t('アカウントをお持ちでない方', "Don't have an account?")}</p>
         <Link href={`/register?next=${encodeURIComponent(searchParams.get('next') || '/')}`} className="mt-3 inline-flex items-center gap-2 rounded-md text-sm font-medium text-indigo-600 hover:text-indigo-800 hover:underline focus-visible:outline-2 focus-visible:outline-indigo-500">
-          アカウントを作成する<ArrowRight className="size-3.5" aria-hidden="true" />
+          {t('アカウントを作成する', 'Create an account')}<ArrowRight className="size-3.5" aria-hidden="true" />
         </Link>
       </div>
       </section>

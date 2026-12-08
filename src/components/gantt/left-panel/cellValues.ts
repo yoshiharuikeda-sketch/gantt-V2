@@ -1,3 +1,4 @@
+import { formatDelayDays } from '@/lib/utils/delayDays'
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import type { TaskWithBaseline, GanttColKey } from '@/types'
 
@@ -24,6 +25,7 @@ export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
     case 'name':       return task.name
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
+    case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
     default:           return ''
   }
@@ -34,6 +36,7 @@ export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey): strin
     case 'name':       return task.name
     case 'start_date': return fmtDate(task.start_date)
     case 'end_date':   return fmtDate(task.end_date)
+    case 'delay_days': return formatDelayDays(task.delay_days)
     case 'progress':   return `${task.progress}%`
     case 'vendor':     return task.vendor?.display_name ?? ''
     case 'updated_at': return fmtDate(task.updated_at)

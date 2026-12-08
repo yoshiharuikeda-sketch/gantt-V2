@@ -1,4 +1,6 @@
+import { validMilestoneShape, validMilestoneSize, type MilestoneAppearance } from './milestoneAppearance.ts'
 import { readCollapsedPhaseIds } from './collapsedPreferences.ts'
+import { readCalendarStyleSettings, type CalendarStyleSettings } from './calendarStyle.ts'
 import { readElapsedTimeSettings, type ElapsedTimeSettings } from './elapsedTime.ts'
 import { readTodayLineAppearance, type TodayLineAppearance } from './todayLineAppearance.ts'
 import { readGanttSeparators, type GanttSeparator } from './ganttSeparators.ts'
@@ -8,7 +10,7 @@ export const BAR_STYLES = {
   standard: '標準', rounded: '角丸', striped: 'ストライプ', line: '線',
 } as const
 export const LINE_PATTERNS = {
-  solid: '実線', wavy: '波線', dotted: '点線', dashed: '破線', double: '二重線',
+  solid: '実線', wavy: '波線', dotted: '点線', dashed: '破線',
 } as const
 export const LINE_END_CAPS = {
   none: 'なし', arrow: '矢印', dot: '黒丸', bar: '縦線',
@@ -18,8 +20,8 @@ export type LabelAlignment = keyof typeof LABEL_ALIGNMENTS
 export type BarStyle = keyof typeof BAR_STYLES
 export type LinePattern = keyof typeof LINE_PATTERNS
 export type LineEndCap = keyof typeof LINE_END_CAPS
-export type BarAppearance = { color: string | null; style: BarStyle; linePattern?: LinePattern; lineEndCap?: LineEndCap; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
-export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings }
+export type BarAppearance = MilestoneAppearance & { color: string | null; style: BarStyle; linePattern?: LinePattern; lineEndCap?: LineEndCap; showDates?: boolean; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
+export type BarPreferences = { defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; milestoneDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings; calendarStyle?: CalendarStyleSettings }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
 export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
 
@@ -43,11 +45,17 @@ function readAppearance(value: unknown): Partial<BarAppearance> {
     if (validBarStyle(value.style)) result.style = value.style
     else if (value.style === 'square' || value.style === 'outline') result.style = 'standard'
   }
-  if ('linePattern' in value && validLinePattern(value.linePattern)) result.linePattern = value.linePattern
+  if ('linePattern' in value) {
+    if (validLinePattern(value.linePattern)) result.linePattern = value.linePattern
+    else if (value.linePattern === 'double') result.linePattern = 'solid'
+  }
   if ('lineEndCap' in value && validLineEndCap(value.lineEndCap)) result.lineEndCap = value.lineEndCap
   if ('labelColor' in value && validBarColor(value.labelColor)) result.labelColor = value.labelColor
   if ('labelAlign' in value && validLabelAlignment(value.labelAlign)) result.labelAlign = value.labelAlign
+  if ('showDates' in value && typeof value.showDates === 'boolean') result.showDates = value.showDates
   if ('hidden' in value && typeof value.hidden === 'boolean') result.hidden = value.hidden
+  if ('milestoneShape' in value && validMilestoneShape(value.milestoneShape)) result.milestoneShape = value.milestoneShape
+  if ('milestoneSize' in value && validMilestoneSize(value.milestoneSize)) result.milestoneSize = value.milestoneSize
   return result
 }
 export function readBarPreferences(value: unknown): BarPreferences {
@@ -61,14 +69,16 @@ export function readBarPreferences(value: unknown): BarPreferences {
   const defaults = { ...DEFAULT_BAR_PREFERENCES.defaults, ...readAppearance('defaults' in value ? value.defaults : null) }
   return { defaults, groupDefaults: { color: defaults.color, style: 'standard',
     ...('groupDefaults' in value ? readAppearance(value.groupDefaults) : {}) }, tasks,
+    ...('milestoneDefaults' in value ? { milestoneDefaults: readAppearance(value.milestoneDefaults) } : {}),
     ...('todayLine' in value ? { todayLine: readTodayLineAppearance(value.todayLine) } : {}),
     ...('separators' in value ? { separators: readGanttSeparators(value.separators) } : {}),
     ...('collapsedPhaseIds' in value ? { collapsedPhaseIds: readCollapsedPhaseIds(value.collapsedPhaseIds) } : {}),
     ...('elapsedTime' in value ? { elapsedTime: readElapsedTimeSettings(value.elapsedTime) } : {}),
+    ...('calendarStyle' in value ? { calendarStyle: readCalendarStyleSettings(value.calendarStyle) } : {}),
     ...('foldedRanges' in value ? { foldedRanges: readFoldedRanges(value.foldedRanges) } : {}) }
 }
 export function resolveBarAppearance(preferences: BarPreferences, task: { id: string; status: string }, kind: 'task' | 'phase' | 'milestone' = 'task') {
-  const appearance = { ...(kind === 'phase' ? { color: null, style: 'standard' as const, ...preferences.groupDefaults } : preferences.defaults), ...(Object.hasOwn(preferences.tasks, task.id) ? preferences.tasks[task.id] : {}) }
+  const appearance = { ...(kind === 'phase' ? { color: null, style: 'standard' as const, ...preferences.groupDefaults } : kind === 'milestone' ? { ...preferences.defaults, ...preferences.milestoneDefaults } : preferences.defaults), ...(Object.hasOwn(preferences.tasks, task.id) ? preferences.tasks[task.id] : {}) }
   return { ...appearance, color: appearance.color ?? DEFAULT_BAR_COLORS[kind] }
 }
 export function barLineColor(color: string) {
@@ -88,6 +98,13 @@ export function barSurface(color: string, style: BarStyle) {
     backgroundImage: style === 'striped' ? `repeating-linear-gradient(135deg, ${color}33 0px, ${color}33 5px, ${color}66 5px, ${color}66 10px)` : undefined,
     border: `1.5px solid ${color}`,
   }
+}
+
+export function groupBarSurface(color: string, style: BarStyle) {
+  return style === 'standard' ? {
+    backgroundColor: color,
+    clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)',
+  } : barSurface(color, style)
 }
 
 export function setGroupVisibility(preferences: BarPreferences, groupIds: readonly string[], hidden: boolean): BarPreferences {
@@ -183,7 +200,7 @@ export function wavyLinePath(x1: number, x2: number, cy: number, amplitude = 2.2
   while (x < x2 - 0.01) {
     const step = Math.min(halfWave, x2 - x)
     const nx = x + step
-    const ctrlY = cy + sign * amplitude * 2 * (step / halfWave)
+    const ctrlY = cy + sign * amplitude * 0.7 * 2 * (step / halfWave)
     path += ` Q ${fmt((x + nx) / 2)} ${fmt(ctrlY)} ${fmt(nx)} ${fmt(cy)}`
     x = nx
     sign = -sign

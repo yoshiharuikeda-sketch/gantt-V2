@@ -1,4 +1,5 @@
 import { useRef } from 'react'
+import { useT } from '@/components/i18n/LocaleController'
 
 // ─── DatePickerButton ─────────────────────────────────────────────────────────
 
@@ -14,6 +15,7 @@ export function DatePickerButton({
   minDate?: string
   maxDate?: string
 }) {
+  const t = useT()
   const hiddenRef = useRef<HTMLInputElement>(null)
   return (
     <div style={{ position: 'absolute', right: 0, top: 0, height: '100%', display: 'flex', alignItems: 'center', pointerEvents: 'none' }}>
@@ -26,7 +28,7 @@ export function DatePickerButton({
           hiddenRef.current?.showPicker?.()
           hiddenRef.current?.click()
         }}
-        title="日付を選択"
+        title={t('日付を選択', 'Pick date')}
       >
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
           <rect x="1" y="3" width="14" height="12" rx="2" stroke="currentColor" strokeWidth="1.5"/>

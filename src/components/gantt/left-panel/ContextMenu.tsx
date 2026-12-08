@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import { useT } from '@/components/i18n/LocaleController'
 
 // ─── ContextMenu ──────────────────────────────────────────────────────────────
 
@@ -43,6 +44,7 @@ export function ContextMenu({
   onDelete,
   onDeleteRow,
 }: ContextMenuProps) {
+  const t = useT()
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
@@ -65,29 +67,37 @@ export function ContextMenu({
   }
 
   const menuItems: MenuItem[] = []
-  if (onInsertSeparatorAbove) menuItems.push({ label: '区切り行を上に挿入', onClick: onInsertSeparatorAbove, disabled: false })
-  if (onInsertSeparatorBelow) menuItems.push({ label: '区切り行を下に挿入', onClick: onInsertSeparatorBelow, disabled: false, dividerAfter: true })
+  if (onInsertSeparatorAbove) menuItems.push({ label: t('区切り行を上に挿入', 'Insert separator above'), onClick: onInsertSeparatorAbove, disabled: false })
+  if (onInsertSeparatorBelow) menuItems.push({ label: t('区切り行を下に挿入', 'Insert separator below'), onClick: onInsertSeparatorBelow, disabled: false, dividerAfter: true })
 
   if (hasRowClipboard) {
     // When row clipboard is active, show paste-insert options at the top
-    const pasteLabel = rowClipboardMode === 'cut' ? '切り取った行を' : 'コピーした行を'
     menuItems.push(
-      { label: `${pasteLabel}上に挿入`, onClick: onPasteAbove, disabled: !canEdit },
-      { label: `${pasteLabel}下に挿入`, onClick: onPasteBelow, disabled: !canEdit, dividerAfter: true },
+      {
+        label: rowClipboardMode === 'cut' ? t('切り取った行を上に挿入', 'Insert cut row above') : t('コピーした行を上に挿入', 'Insert copied row above'),
+        onClick: onPasteAbove,
+        disabled: !canEdit,
+      },
+      {
+        label: rowClipboardMode === 'cut' ? t('切り取った行を下に挿入', 'Insert cut row below') : t('コピーした行を下に挿入', 'Insert copied row below'),
+        onClick: onPasteBelow,
+        disabled: !canEdit,
+        dividerAfter: true,
+      },
     )
   }
 
   menuItems.push(
-    { label: '行を上に挿入', onClick: onInsertAbove, disabled: !canEdit },
-    { label: '行を下に挿入', onClick: onInsertBelow, disabled: !canEdit },
-    { label: 'コピー', shortcut: 'Ctrl+C', onClick: onCopy, disabled: !canEdit },
-    { label: '切り取り', shortcut: 'Ctrl+X', onClick: onCut, disabled: !canEdit },
-    { label: '貼り付け', shortcut: 'Ctrl+V', onClick: onPaste, disabled: false },
-    { label: '内容をクリア', shortcut: 'Delete', onClick: onDelete, disabled: !canEdit },
-    { label: '行を削除', onClick: onDeleteRow ?? onDelete, disabled: !canEdit || !onDeleteRow, dividerBefore: true },
+    { label: t('行を上に挿入', 'Insert row above'), onClick: onInsertAbove, disabled: !canEdit },
+    { label: t('行を下に挿入', 'Insert row below'), onClick: onInsertBelow, disabled: !canEdit },
+    { label: t('コピー', 'Copy'), shortcut: 'Ctrl+C', onClick: onCopy, disabled: !canEdit },
+    { label: t('切り取り', 'Cut'), shortcut: 'Ctrl+X', onClick: onCut, disabled: !canEdit },
+    { label: t('貼り付け', 'Paste'), shortcut: 'Ctrl+V', onClick: onPaste, disabled: false },
+    { label: t('内容をクリア', 'Clear contents'), shortcut: 'Delete', onClick: onDelete, disabled: !canEdit },
+    { label: t('行を削除', 'Delete row'), onClick: onDeleteRow ?? onDelete, disabled: !canEdit || !onDeleteRow, dividerBefore: true },
   )
   if (onOpenAppearance) menuItems.push({
-    label: appearanceTargetCount && appearanceTargetCount > 1 ? `表示設定（${appearanceTargetCount}件）` : '表示設定',
+    label: appearanceTargetCount && appearanceTargetCount > 1 ? t(`表示設定（${appearanceTargetCount}件）`, `Appearance (${appearanceTargetCount})`) : t('表示設定', 'Appearance'),
     onClick: onOpenAppearance,
     disabled: false,
     dividerBefore: true,
@@ -137,6 +147,7 @@ export function EmptyRowContextMenu({ x, y, rowIndex, onAddTask, onPaste }: {
   onAddTask: (rowIndex: number) => void
   onPaste: (rowIndex: number) => void
 }) {
+  const t = useT()
   // Clamp to viewport so the menu does not overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
@@ -160,13 +171,13 @@ export function EmptyRowContextMenu({ x, y, rowIndex, onAddTask, onPaste }: {
         onClick={() => onAddTask(rowIndex)}
         className="w-full flex items-center px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
       >
-        タスクを追加
+        {t('タスクを追加', 'Add task')}
       </button>
       <button
         onClick={() => onPaste(rowIndex)}
         className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground cursor-pointer"
       >
-        <span>貼り付け</span>
+        <span>{t('貼り付け', 'Paste')}</span>
         <span className="ml-4 text-muted-foreground">Ctrl+V</span>
       </button>
     </div>

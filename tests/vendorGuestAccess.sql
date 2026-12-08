@@ -75,6 +75,15 @@ declare f record; result jsonb; id uuid; v integer; history uuid; versions jsonb
   select tasks.id,version into id,v from public.tasks where name='New child' and project_id=f.project;
   begin perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v-1,'name','Stale')); raise exception 'FAIL version conflict'; exception when serialization_failure then null; end;
   perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'name','Edited','progress',50));
+  if exists(select 1 from information_schema.columns where table_schema='public' and table_name='tasks' and column_name='delay_days') then
+    select version into v from public.tasks where tasks.id=id;
+    perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'delay_days',-2));
+    result:=pg_temp.guest_act('read');
+    if not exists(select 1 from jsonb_array_elements(result->'tasks') x where x->>'id'=id::text and x->>'delay_days'='-2') then raise exception 'FAIL guest delay roundtrip'; end if;
+    select version into v from public.tasks where tasks.id=id;
+    begin perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'delay_days',1.5)); raise exception 'FAIL fractional guest delay'; exception when invalid_parameter_value then null; end;
+    perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'delay_days',null));
+  end if;
   select version into v from public.tasks where tasks.id=id;
   begin perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'assigned_company_id',f.company2)); raise exception 'FAIL assignment escalation'; exception when insufficient_privilege then null; end;
   begin perform pg_temp.guest_act('move',jsonb_build_object('id',id,'version',v,'parent_task_id',f.sibling)); raise exception 'FAIL move outside'; exception when insufficient_privilege then null; end;

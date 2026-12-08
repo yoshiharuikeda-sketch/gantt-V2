@@ -45,3 +45,19 @@ test('a failed phase check does not allow progress writes', async () => {
   await assert.rejects(updateTask(client, 'parent', { progress: 40 }, 3), /DB unavailable/)
   assert.equal(writes.length, 0)
 })
+
+test('delay updates preserve signed whole days and reject invalid values before writing', async () => {
+  for (const delay_days of [-3, 0, 2, null]) {
+    const { client, writes } = fixture(false)
+    await updateTask(client, 'parent', { delay_days }, 3)
+    assert.deepEqual(writes, [{ delay_days, version: 4 }])
+    const phase = fixture(true)
+    await assert.rejects(updateTask(phase.client, 'parent', { delay_days }, 3), /フェーズタスク/)
+    assert.equal(phase.writes.length, 0)
+  }
+  for (const delay_days of [1.5, Infinity, 2147483648]) {
+    const { client, writes } = fixture(false)
+    await assert.rejects(updateTask(client, 'parent', { delay_days }, 3), /整数/)
+    assert.equal(writes.length, 0)
+  }
+})

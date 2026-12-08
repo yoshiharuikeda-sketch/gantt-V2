@@ -95,6 +95,16 @@
   --workspace-hover: #edf2fc;
   --workspace-today: #eff6ff;
   --workspace-today-tint: rgb(219 234 254 / 28%);
+  --workspace-weekend-sat: rgba(147, 197, 253, 0.34);
+  --workspace-weekend-sun: rgba(252, 165, 165, 0.36);
+  --workspace-weekend-day: rgba(148, 163, 184, 0.28);
+  --workspace-weekend-sat-hatch: rgba(59, 130, 246, 0.14);
+  --workspace-weekend-sun-hatch: rgba(239, 68, 68, 0.14);
+  --workspace-weekend-day-hatch: rgba(100, 116, 139, 0.14);
+  --workspace-sat-ink: #1d4ed8;
+  --workspace-sun-ink: #dc2626;
+  --workspace-grid-week: #94a3b8;
+  --workspace-grid-major: #64748b;
 }
 
 :root.dark {
@@ -136,6 +146,16 @@
   --workspace-hover: #252f43;
   --workspace-today: #1d2b44;
   --workspace-today-tint: rgb(29 43 68 / 40%);
+  --workspace-weekend-sat: rgba(59, 130, 246, 0.28);
+  --workspace-weekend-sun: rgba(239, 68, 68, 0.28);
+  --workspace-weekend-day: rgba(148, 163, 184, 0.22);
+  --workspace-weekend-sat-hatch: rgba(147, 197, 253, 0.14);
+  --workspace-weekend-sun-hatch: rgba(252, 165, 165, 0.14);
+  --workspace-weekend-day-hatch: rgba(203, 213, 225, 0.12);
+  --workspace-sat-ink: #93c5fd;
+  --workspace-sun-ink: #fca5a5;
+  --workspace-grid-week: #475569;
+  --workspace-grid-major: #7c8ea8;
 }
 
 @layer base {

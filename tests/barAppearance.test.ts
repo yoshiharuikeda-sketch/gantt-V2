@@ -220,7 +220,7 @@ test('line patterns and end caps persist, inherit, reject invalid values, and co
   assert.equal(resolveBarAppearance(restored, task).lineEndCap, 'dot')
   assert.equal(resolveBarAppearance(restored, { id: 'other', status: 'in_progress' }).linePattern, 'wavy')
   assert.equal(resolveBarAppearance(restored, { id: 'other', status: 'in_progress' }).lineEndCap, 'arrow')
-  assert.equal(resolveBarAppearance(restored, { id: 'group', status: 'in_progress' }, 'phase').linePattern, 'double')
+  assert.equal(resolveBarAppearance(restored, { id: 'group', status: 'in_progress' }, 'phase').linePattern, 'solid')
   assert.equal(resolveBarAppearance(restored, { id: 'group', status: 'in_progress' }, 'phase').lineEndCap, 'bar')
   assert.equal(restored.tasks.bad.linePattern, undefined)
   assert.equal(restored.tasks.bad.lineEndCap, undefined)

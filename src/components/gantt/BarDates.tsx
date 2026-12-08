@@ -1,0 +1,9 @@
+export function BarDates({ start, end, width, top, left = 0 }: {
+  start: string; end: string; width: number; top: number; left?: number
+}) {
+  const narrow = width < 64
+  return <div className="pointer-events-none absolute text-[9px] leading-[10px] text-foreground" style={{ left, top, width }}>
+    <span className="absolute left-0 whitespace-nowrap" style={{ transform: narrow ? 'translateX(-100%)' : undefined }}>{start.slice(5).replace('-', '/')}</span>
+    <span className="absolute right-0 whitespace-nowrap" style={{ transform: narrow ? 'translateX(100%)' : undefined }}>{end.slice(5).replace('-', '/')}</span>
+  </div>
+}

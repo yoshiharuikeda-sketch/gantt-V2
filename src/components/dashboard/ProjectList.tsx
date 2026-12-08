@@ -10,13 +10,8 @@ import { Input } from '@/components/ui/input'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
+import { useT } from '@/components/i18n/LocaleController'
 import type { Project, ProjectStatus } from '@/types/database'
-
-const STATUS_LABELS: Record<ProjectStatus, string> = {
-  active: '進行中',
-  completed: '完了',
-  archived: 'アーカイブ',
-}
 
 const STATUS_VARIANTS: Record<
   ProjectStatus,
@@ -34,7 +29,13 @@ interface ProjectListProps {
 }
 
 export function ProjectList({ projects, initialOrganization, currentUserId }: ProjectListProps) {
+  const t = useT()
   const router = useRouter()
+  const statusLabels: Record<ProjectStatus, string> = {
+    active: t('進行中', 'Active'),
+    completed: t('完了', 'Completed'),
+    archived: t('アーカイブ', 'Archived'),
+  }
   const setCurrentProject = useProjectStore((s) => s.setCurrentProject)
   const setProjects = useProjectStore((s) => s.setProjects)
 
@@ -92,11 +93,11 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
         setOrganization(latest)
         setLabel(value => ['all', 'active', 'archived'].includes(value) || latest.labels.some(item => `label:${item.id}` === value) ? value : 'all')
       }
-      if (!response.ok) throw new Error(json.error ?? '保存できませんでした。')
-      setNotice('保存しました')
+      if (!response.ok) throw new Error(json.error ?? t('保存できませんでした。', 'Failed to save.'))
+      setNotice(t('保存しました', 'Saved'))
       return true
     } catch (error) {
-      setError(error instanceof Error ? error.message : '保存できませんでした。')
+      setError(error instanceof Error ? error.message : t('保存できませんでした。', 'Failed to save.'))
       return false
     } finally { saving.current = false; setBusy(false) }
   }
@@ -119,7 +120,10 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
   }
   async function deleteSelected() {
     if (!canDelete || saving.current) return
-    if (!window.confirm(`${selected.length}件のプロジェクトを完全に削除しますか？\n${selected.map(project => `・${project.name}`).join('\n')}\n工程表・保存履歴も削除され、全メンバーがこのプロジェクトから除外されます。この操作は取り消せません。`)) return
+    if (!window.confirm(t(
+      `${selected.length}件のプロジェクトを完全に削除しますか？\n${selected.map(project => `・${project.name}`).join('\n')}\n工程表・保存履歴も削除され、全メンバーがこのプロジェクトから除外されます。この操作は取り消せません。`,
+      `Permanently delete ${selected.length} project(s)?\n${selected.map(project => `- ${project.name}`).join('\n')}\nAll schedules and saved versions will be deleted and all members removed. This cannot be undone.`,
+    ))) return
     saving.current = true
     refreshVersion.current++
     setBusy(true); setError(''); setNotice('')
@@ -128,7 +132,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
       for (const project of selected) {
         const response = await fetch(`/api/projects/${project.id}`, { method: 'DELETE' })
         const json = await response.json()
-        if (!response.ok) throw new Error(json.error ?? '削除できませんでした。')
+        if (!response.ok) throw new Error(json.error ?? t('削除できませんでした。', 'Failed to delete.'))
         setDeletedIds(prev => [...prev, project.id])
         setProjects(useProjectStore.getState().projects.filter(item => item.id !== project.id))
         if (useProjectStore.getState().currentProject?.id === project.id) {
@@ -137,15 +141,16 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
         setSelectedIds(ids => ids.filter(id => id !== project.id))
         completed++
       }
-      setNotice('プロジェクトを削除しました')
+      setNotice(t('プロジェクトを削除しました', 'Deleted project(s)'))
     } catch (error) {
-      setError(`${completed > 0 ? `${completed}件を削除済みです。残りの処理を停止しました。` : ''}${error instanceof Error ? error.message : '削除できませんでした。'}`)
+      const partial = completed > 0 ? t(`${completed}件を削除済みです。残りの処理を停止しました。`, `Deleted ${completed} project(s). Stopped remaining deletions. `) : ''
+      setError(`${partial}${error instanceof Error ? error.message : t('削除できませんでした。', 'Failed to delete.')}`)
     } finally { saving.current = false; setBusy(false); router.refresh() }
   }
   const views = [
-    { id: 'all', name: 'すべて', icon: Layers },
-    { id: 'active', name: '進行中', icon: CirclePlay, Trash2 },
-    { id: 'archived', name: 'アーカイブ', icon: Archive },
+    { id: 'all', name: t('すべて', 'All'), icon: Layers },
+    { id: 'active', name: t('進行中', 'Active'), icon: CirclePlay, Trash2 },
+    { id: 'archived', name: t('アーカイブ', 'Archived'), icon: Archive },
     ...organization.labels.map(item => ({ id: `label:${item.id}`, name: item.name, icon: Tag })),
   ]
 
@@ -163,7 +168,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
     <div className="space-y-5">
       <div className="workspace-border border-b pb-3">
         <div className="flex flex-wrap items-center gap-2">
-        <nav aria-label="プロジェクトの分類" className="flex min-w-0 flex-1 flex-wrap gap-1">
+        <nav aria-label={t('プロジェクトの分類', 'Project categories')} className="flex min-w-0 flex-1 flex-wrap gap-1">
           {views.map(view => <button key={view.id} type="button" aria-pressed={label === view.id}
             disabled={busy} onClick={() => { setLabel(view.id); setSelectedIds([]) }}
             className={`flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-indigo-500 ${label === view.id ? 'bg-indigo-50 text-indigo-700 font-semibold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'}`}>
@@ -171,49 +176,49 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
             <span className="min-w-4 text-center text-[10px] tabular-nums opacity-70">{visibleProjects.filter(project => matchesProjectView(project, organization, view.id)).length}</span>
           </button>)}
         </nav>
-        <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs text-slate-500" onClick={() => { setManager('labels'); setEditingId(''); setName('') }}>ラベルを作成・管理</Button>
+        <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs text-slate-500" onClick={() => { setManager('labels'); setEditingId(''); setName('') }}>{t('ラベルを作成・管理', 'Manage Labels')}</Button>
         </div>
         <Dialog open={manager !== null} onOpenChange={open => { if (!open && !busy) setManager(null) }}>
         {manager && <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
-          <DialogHeader><DialogTitle>ラベルを作成・管理</DialogTitle></DialogHeader>
+          <DialogHeader><DialogTitle>{t('ラベルを作成・管理', 'Create & Manage Labels')}</DialogTitle></DialogHeader>
           {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-          {(busy || notice) && <p role="status" className="text-xs text-slate-500">{busy ? '保存中…' : notice}</p>}
+          {(busy || notice) && <p role="status" className="text-xs text-slate-500">{busy ? t('保存中…', 'Saving...') : notice}</p>}
           <form className="flex gap-2" onSubmit={async e => {
             e.preventDefault()
             if (await save({ type: 'category', kind: manager, id: editingId || crypto.randomUUID(), name })) { setName(''); setEditingId('') }
           }}>
-            <Input aria-label="ラベル名" placeholder="名前（40文字以内）" maxLength={40} value={name} onChange={e => setName(e.target.value)} required disabled={busy} />
-            <Button type="submit" disabled={busy || !name.trim()}>{editingId ? '名前を保存' : '作成'}</Button>
-            {editingId && <Button type="button" variant="ghost" onClick={() => { setName(''); setEditingId('') }}>取消</Button>}
+            <Input aria-label={t('ラベル名', 'Label name')} placeholder={t('名前（40文字以内）', 'Name (max 40 chars)')} maxLength={40} value={name} onChange={e => setName(e.target.value)} required disabled={busy} />
+            <Button type="submit" disabled={busy || !name.trim()}>{editingId ? t('名前を保存', 'Save Name') : t('作成', 'Create')}</Button>
+            {editingId && <Button type="button" variant="ghost" onClick={() => { setName(''); setEditingId('') }}>{t('取消', 'Cancel')}</Button>}
           </form>
           <ul className="max-h-[50vh] space-y-1 overflow-y-auto">{organization[manager].map(item => <li key={item.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="truncate">{item.name}</span><div className="flex shrink-0 gap-1">
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditingId(item.id); setName(item.name) }}>名前変更</Button>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditingId(item.id); setName(item.name) }}>{t('名前変更', 'Rename')}</Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
-                if (!window.confirm(`「${item.name}」を削除します。プロジェクト自体は削除されません。よろしいですか？`)) return
+                if (!window.confirm(t(`「${item.name}」を削除します。プロジェクト自体は削除されません。よろしいですか？`, `Delete label "${item.name}"? Projects will not be deleted.`))) return
                 if (await save({ type: 'delete', kind: manager, id: item.id })) { setName(''); setEditingId('') }
-              }}>削除</Button>
+              }}>{t('削除', 'Delete')}</Button>
             </div>
           </li>)}</ul>
-          <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setManager(null)}>閉じる</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" disabled={busy} onClick={() => setManager(null)}>{t('閉じる', 'Close')}</Button></DialogFooter>
         </DialogContent>}
         </Dialog>
       </div>
       {!manager && error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-      {!manager && (busy || notice) && <p role="status" className="text-xs text-slate-500">{busy ? '保存中…' : notice}</p>}
-      <h2 className="text-sm font-semibold text-slate-700">{views.find(view => view.id === label)?.name}（{filteredProjects.length}件）</h2>
-      <div role="group" aria-label="選択したプロジェクトの操作" className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2">
+      {!manager && (busy || notice) && <p role="status" className="text-xs text-slate-500">{busy ? t('保存中…', 'Saving...') : notice}</p>}
+      <h2 className="text-sm font-semibold text-slate-700">{t(`${views.find(view => view.id === label)?.name}（${filteredProjects.length}件）`, `${views.find(view => view.id === label)?.name} (${filteredProjects.length})`)}</h2>
+      <div role="group" aria-label={t('選択したプロジェクトの操作', 'Selected project actions')} className="flex items-center gap-2 rounded-lg border bg-white px-3 py-2">
         <Button variant="outline" size="icon-sm" disabled={busy || !hasSelection}
-          title={archived ? 'アーカイブから戻す' : 'アーカイブ'} aria-label={archived ? 'アーカイブから戻す' : 'アーカイブ'}
+          title={archived ? t('アーカイブから戻す', 'Unarchive') : t('アーカイブ', 'Archive')} aria-label={archived ? t('アーカイブから戻す', 'Unarchive') : t('アーカイブ', 'Archive')}
           onClick={async () => { if (hasSelection && await save(selected.map(project => ({ type: 'archive', projectId: project.id, archived: !archived })))) setSelectedIds([]) }}>
           {archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
         </Button>
             <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="outline" size="icon-sm" />} title="ラベルを選択" aria-label={'ラベルを選択'} disabled={busy || !hasSelection}>
+              <DropdownMenuTrigger render={<Button variant="outline" size="icon-sm" />} title={t('ラベルを選択', 'Assign labels')} aria-label={t('ラベルを選択', 'Assign labels')} disabled={busy || !hasSelection}>
                 <Tag size={14} />
               </DropdownMenuTrigger>
               <DropdownMenuContent>
-                {organization.labels.length === 0 && <DropdownMenuItem onClick={() => { setManager('labels'); setEditingId(''); setName('') }}>ラベルを作成</DropdownMenuItem>}
+                {organization.labels.length === 0 && <DropdownMenuItem onClick={() => { setManager('labels'); setEditingId(''); setName('') }}>{t('ラベルを作成', 'Create label')}</DropdownMenuItem>}
                 {organization.labels.map(item => {
                   return <DropdownMenuCheckboxItem key={item.id} checked={hasSelection && selected.every(project => organization.assignments.some(assignment => assignment.projectId === project.id && assignment.labelIds.includes(item.id)))}
                     disabled={busy || !hasSelection} closeOnClick={false}
@@ -224,11 +229,11 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
               </DropdownMenuContent>
             </DropdownMenu>
         <Button variant="destructive" size="icon-sm" disabled={busy || !canDelete}
-          title={hasSelection && !canDelete ? '削除はプロジェクト所有者のみ可能です' : '削除'} aria-label="プロジェクトを削除"
+          title={hasSelection && !canDelete ? t('削除はプロジェクト所有者のみ可能です', 'Only project owners can delete projects') : t('削除', 'Delete')} aria-label={t('プロジェクトを削除', 'Delete project')}
           onClick={() => void deleteSelected()}><Trash2 size={14} /></Button>
-        <span className="min-w-0 truncate text-xs text-slate-500">{hasSelection ? `選択中: ${selected.length}件` : 'プロジェクトを選択してください'}</span>
+        <span className="min-w-0 truncate text-xs text-slate-500">{hasSelection ? t(`選択中: ${selected.length}件`, `Selected: ${selected.length}`) : t('プロジェクトを選択してください', 'Select a project')}</span>
       </div>
-      {filteredProjects.length === 0 && <p className="text-sm text-slate-500 py-8 text-center">{projects.length ? 'この分類のプロジェクトはありません。' : 'プロジェクトがまだありません。「新規プロジェクト作成」から始めてください。'}</p>}
+      {filteredProjects.length === 0 && <p className="text-sm text-slate-500 py-8 text-center">{projects.length ? t('この分類のプロジェクトはありません。', 'No projects in this category.') : t('プロジェクトがまだありません。「新規プロジェクト作成」から始めてください。', 'No projects yet. Click "New Project" to get started.')}</p>}
     <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {filteredProjects.map((project) => {
         const color = project.color || '#6366F1'
@@ -246,7 +251,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
           >
             <button
               onClick={() => handleClick(project)}
-              aria-label={`${project.name}を開く`}
+              aria-label={t(`${project.name}を開く`, `Open ${project.name}`)}
               disabled={busy}
               className="absolute inset-0 h-full w-full cursor-pointer bg-transparent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-500"
             />
@@ -267,7 +272,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {project.status !== 'active' && (
-                  <Badge variant={STATUS_VARIANTS[project.status]}>{STATUS_LABELS[project.status]}</Badge>
+                  <Badge variant={STATUS_VARIANTS[project.status]}>{statusLabels[project.status]}</Badge>
                 )}
                 <label
                   className="pointer-events-auto -m-1 inline-flex cursor-pointer items-center justify-center rounded p-1"
@@ -278,7 +283,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
                     checked={isSelected}
                     onChange={() => toggleSelection(project.id)}
                     disabled={busy}
-                    aria-label={`${project.name}を選択`}
+                    aria-label={t(`${project.name}を選択`, `Select ${project.name}`)}
                     className="size-3.5 cursor-pointer rounded accent-indigo-600"
                   />
                 </label>

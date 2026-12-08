@@ -133,3 +133,31 @@ test('default transport preserves the global fetch receiver for reads and writes
     globalThis.fetch = originalFetch
   }
 })
+
+test('retained unsaved appearance survives automatic reload and can retry the latest undo intent', async () => {
+  let value = 'original', version = 1, fail = false, displayed = '', error: string | null = null
+  const client = new SharedAppearanceClient(v => String(v), (_key, v) => { displayed = v },
+    (_key, next) => { error = next }, async (_input, init) => {
+      if (!init?.method) return json({ data: { preferences: value, version } })
+      if (fail) return json({ error: 'offline' }, 503)
+      value = JSON.parse(String(init.body)).preferences; version++
+      return json({ data: { preferences: value, version } })
+    }, true)
+  await client.load('p'); fail = true
+  assert.equal(await client.save('p', 'changed'), false)
+  assert.equal(displayed, 'changed'); assert.equal(await client.load('p'), false)
+  assert.equal(displayed, 'changed'); assert.equal(error, 'offline')
+  assert.equal(await client.save('p', 'original'), false)
+  fail = false; assert.equal(await client.retry('p'), true)
+  assert.equal(displayed, 'original'); assert.equal(value, 'original'); assert.equal(error, null)
+})
+
+test('appearance retry rejects unrelated remote changes without replacing unsaved local settings', async () => {
+  let remote = 'original', displayed = '', error: string | null = null
+  const client = new SharedAppearanceClient(v => String(v), (_key, v) => { displayed = v },
+    (_key, next) => { error = next }, async (_input, init) => init?.method
+      ? json({ error: 'offline' }, 503) : json({ data: { preferences: remote, version: 1 } }), true)
+  await client.load('p'); await client.save('p', 'local'); remote = 'someone else'
+  assert.equal(await client.retry('p'), false); assert.match(error ?? '', /競合/)
+  assert.equal(displayed, 'local')
+})

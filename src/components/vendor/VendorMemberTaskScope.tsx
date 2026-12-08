@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { useT } from '@/components/i18n/LocaleController'
 import type { Phase, MemberWithProfile } from '@/types'
 
 interface VendorMemberTaskScopeProps {
@@ -17,6 +18,7 @@ export function VendorMemberTaskScope({
   phases,
   onScopeChange,
 }: VendorMemberTaskScopeProps) {
+  const t = useT()
   const [selectedIds, setSelectedIds] = useState<Set<string>>(
     new Set(member.vendor_phase_ids ?? [])
   )
@@ -42,7 +44,7 @@ export function VendorMemberTaskScope({
       await onScopeChange(member.id, Array.from(selectedIds))
     } catch (err) {
       console.error('Failed to update vendor phase scope:', err)
-      setError('保存に失敗しました。再度お試しください。')
+      setError(t('保存に失敗しました。再度お試しください。', 'Failed to save. Please try again.'))
     } finally {
       setSaving(false)
     }
@@ -53,7 +55,7 @@ export function VendorMemberTaskScope({
 
   return (
     <div className="space-y-3">
-      <p className="text-sm font-medium">{memberName} の閲覧スコープ</p>
+      <p className="text-sm font-medium">{t(`${memberName} の閲覧スコープ`, `View Scope for ${memberName}`)}</p>
       <ScrollArea className="max-h-60 border rounded-md p-2">
         <div className="space-y-2 p-1">
           {phases.map((phase) => (
@@ -71,13 +73,13 @@ export function VendorMemberTaskScope({
             </div>
           ))}
           {phases.length === 0 && (
-            <p className="text-sm text-muted-foreground py-2">フェーズがありません</p>
+            <p className="text-sm text-muted-foreground py-2">{t('フェーズがありません', 'No phases found')}</p>
           )}
         </div>
       </ScrollArea>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <Button size="sm" onClick={handleSave} disabled={saving}>
-        {saving ? '保存中...' : '保存'}
+        {saving ? t('保存中...', 'Saving...') : t('保存', 'Save')}
       </Button>
     </div>
   )

@@ -1,5 +1,6 @@
 'use client'
 
+import { useProjectViewState } from '@/hooks/useProjectViewState'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
 import { buildEmptyTaskPaste } from '@/lib/utils/taskClipboard'
@@ -29,25 +30,29 @@ import type { Task } from '@/types'
 import { normalizeDateInput, getRawValue, getDisplayValue, getDefaultRawValue } from './left-panel/cellValues'
 import { DatePickerButton } from './left-panel/DatePickerButton'
 import { ContextMenu, EmptyRowContextMenu } from './left-panel/ContextMenu'
+import { parseDelayDays } from '@/lib/utils/delayDays'
+import { useT } from '@/components/i18n/LocaleController'
 
 const DEFAULT_COL_WIDTHS: Record<GanttColKey, number> = {
   name:       180,
   start_date: 90,
   end_date:   90,
   assignee:   140,
+  delay_days: 90,
   progress:   70,
   vendor:     100,
   updated_at: 100,
 }
 
-const COL_LABELS: Record<GanttColKey, string> = {
-  name:       'タスク名',
-  start_date: '開始日',
-  end_date:   '終了日',
-  assignee:   '担当',
-  progress:   '進捗率',
-  vendor:     'ベンダー',
-  updated_at: '更新日',
+const COL_LABELS: Record<GanttColKey, { ja: string; en: string }> = {
+  name:       { ja: 'タスク名', en: 'Task Name' },
+  start_date: { ja: '開始日', en: 'Start Date' },
+  end_date:   { ja: '終了日', en: 'End Date' },
+  assignee:   { ja: '担当', en: 'Assignee' },
+  delay_days: { ja: '遅延日数', en: 'Delay days' },
+  progress:   { ja: '進捗率', en: 'Progress' },
+  vendor:     { ja: 'ベンダー', en: 'Vendor' },
+  updated_at: { ja: '更新日', en: 'Updated' },
 }
 
 const LOCAL_STORAGE_COL_WIDTHS_KEY = 'gantt-column-widths'
@@ -63,6 +68,7 @@ function loadColWidths(): Record<GanttColKey, number> {
       start_date: typeof parsed.start_date === 'number' ? parsed.start_date : DEFAULT_COL_WIDTHS.start_date,
       end_date:   typeof parsed.end_date   === 'number' ? parsed.end_date   : DEFAULT_COL_WIDTHS.end_date,
       assignee:   typeof parsed.assignee === 'number' ? parsed.assignee : DEFAULT_COL_WIDTHS.assignee,
+      delay_days: typeof parsed.delay_days === 'number' ? parsed.delay_days : DEFAULT_COL_WIDTHS.delay_days,
       progress:   typeof parsed.progress   === 'number' ? parsed.progress   : DEFAULT_COL_WIDTHS.progress,
       vendor:     typeof parsed.vendor     === 'number' ? parsed.vendor     : DEFAULT_COL_WIDTHS.vendor,
       updated_at: typeof parsed.updated_at === 'number' ? parsed.updated_at : DEFAULT_COL_WIDTHS.updated_at,
@@ -214,6 +220,7 @@ function TaskRow({
   onHiddenInputBlur,
   onDatePickerCommit,
 }: TaskRowProps) {
+  const t = useT()
   const isPhase = task.children.length > 0
   const baseRowBg = isSelected
     ? 'bg-indigo-100'
@@ -322,7 +329,7 @@ function TaskRow({
                       {task.vendor.display_name}
                     </Badge>
                   )}
-                  <span className="text-slate-400 text-xs flex-shrink-0" title="このフェーズはベンダーに割り当て済みです">🔒</span>
+                  <span className="text-slate-400 text-xs flex-shrink-0" title={t('このフェーズはベンダーに割り当て済みです', 'This phase is assigned to a vendor')}>🔒</span>
                 </span>
               ) : task.vendor?.display_name ? (
                 <Badge variant="secondary" className="text-xs truncate max-w-full">
@@ -333,6 +340,8 @@ function TaskRow({
               <input
                 autoFocus
                 type={col === 'progress' ? 'number' : 'text'}
+                inputMode={col === 'delay_days' ? 'text' : undefined}
+                title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}
                 min={col === 'progress' ? 0 : undefined}
                 max={col === 'progress' ? 100 : undefined}
                 value={editValue}
@@ -366,7 +375,7 @@ function TaskRow({
                 {col === 'name' && isPhase && <>
                   <button type="button" className="absolute w-5 h-6 inline-flex items-center justify-center text-slate-400 hover:text-indigo-600 hover:bg-indigo-100/60 rounded transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 disabled:opacity-40"
                     style={{ left: 8 + indentPx }}
-                    aria-label={`${task.name}を${collapsed ? '展開' : '折りたたむ'}`}
+                    aria-label={collapsed ? t(`${task.name}を展開`, `Expand ${task.name}`) : t(`${task.name}を折りたたむ`, `Collapse ${task.name}`)}
                     aria-expanded={!collapsed} disabled={collapseDisabled || activeCell !== null}
                     onMouseDown={e => e.stopPropagation()}
                     onDoubleClick={e => e.stopPropagation()}
@@ -382,12 +391,13 @@ function TaskRow({
                 >
                   {col === 'name' && isSelected_ && (confirmedText !== undefined || compositionText !== undefined)
                     ? <>{confirmedText ?? getDisplayValue(task, col)}<u>{compositionText}</u></>
-                    : !wbsNumber ? '' : col === 'progress' && isPhase ? '—' : getDisplayValue(task, col)
+                    : !wbsNumber ? '' : (col === 'progress' || col === 'delay_days') && isPhase ? '—' : getDisplayValue(task, col)
                   }
                 </span>}
                 {/* 隠しinput（名前列・選択時のみ）: IMEフォーカス管理用 */}
                 {col === 'name' && canEdit && isSelected_ && onHiddenInputRef && (
                   <input
+                    data-grid-clipboard
                     ref={(el) => onHiddenInputRef(el, task.id, col)}
                     defaultValue=""
                     style={{
@@ -573,6 +583,7 @@ function EmptyRow({
               // events are captured before the user presses any key.
               // This mirrors the hiddenInputMapRef mechanism used by task rows.
               <input
+                data-grid-clipboard
                 key={inputResetKey}
                 ref={hiddenInputRef}
                 defaultValue=""
@@ -633,6 +644,7 @@ type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
 export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+  const t = useT()
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const upsertTask = useTaskStore((s) => s.upsertTask)
@@ -643,12 +655,12 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
   const reorderTasks = useTaskStore((s) => s.reorderTasks)
 
   // Column widths — loaded from localStorage so they survive page reloads
-  const [colWidths, setColWidths] = useState<Record<GanttColKey, number>>({ ...DEFAULT_COL_WIDTHS })
+  const [colWidths, setColWidths, recordColWidths, initializeColWidths] = useProjectViewState<Record<GanttColKey, number>>('column-widths', { ...DEFAULT_COL_WIDTHS })
   const [colWidthsLoaded, setColWidthsLoaded] = useState(false)
   useEffect(() => {
-    setColWidths(loadColWidths())
+    initializeColWidths(loadColWidths())
     setColWidthsLoaded(true)
-  }, [])
+  }, [initializeColWidths])
 
   const [activeCell, setActiveCell] = useState<ActiveCell | null>(null)
   const [selectedCell, setSelectedCell] = useState<CellId | null>(null)
@@ -705,7 +717,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
   const [editingEmptyRowIndex, setEditingEmptyRowIndex] = useState<number | null>(null)
   const [emptyRowValue, setEmptyRowValue] = useState('')
   // Extra empty rows added by the "+ 10行追加" button
-  const [extraEmptyRows, setExtraEmptyRows] = useState(0)
+  const [extraEmptyRows, setExtraEmptyRows] = useProjectViewState('gantt-empty-rows', 0)
   // Text always wraps (no toggle)
   const wrapText = true
   // Selected empty row cell (single-click selection; paste origin)
@@ -847,13 +859,13 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
   }, [colWidths, colWidthsLoaded])
 
   // Column resize drag state
-  const colResizingRef = useRef<{ col: GanttColKey; startX: number; startWidth: number } | null>(null)
+  const colResizingRef = useRef<{ col: GanttColKey; startX: number; startWidth: number; before: Record<GanttColKey, number> } | null>(null)
 
   const handleColResizeMouseDown = useCallback((col: GanttColKey, e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    colResizingRef.current = { col, startX: e.clientX, startWidth: effectiveColWidths[col] }
-  }, [effectiveColWidths])
+    colResizingRef.current = { col, startX: e.clientX, startWidth: effectiveColWidths[col], before: colWidths }
+  }, [effectiveColWidths, colWidths])
 
   useEffect(() => {
     const onMouseMove = (e: MouseEvent) => {
@@ -861,16 +873,19 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       const { col, startX, startWidth } = colResizingRef.current
       const delta = e.clientX - startX
       const newWidth = Math.max(40, startWidth + delta)
-      setColWidths((prev) => ({ ...prev, [col]: newWidth }))
+      setColWidths((prev) => ({ ...prev, [col]: newWidth }), false)
     }
-    const onMouseUp = () => { colResizingRef.current = null }
+    const onMouseUp = () => {
+      if (colResizingRef.current) recordColWidths(colResizingRef.current.before, colWidths)
+      colResizingRef.current = null
+    }
     window.addEventListener('mousemove', onMouseMove)
     window.addEventListener('mouseup', onMouseUp)
     return () => {
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [])
+  }, [colWidths, recordColWidths, setColWidths])
 
   const canEditTask = useCallback((task: TaskWithBaseline): boolean => {
     if (!permissions) return false
@@ -890,7 +905,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
   // fromKey=true のとき input の onFocus で全選択をスキップする（バグ1対策）
   const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string) => {
     if (!canEditTask(task) || NON_EDITABLE_COLS.has(col)) return
-    if ((col === 'start_date' || col === 'end_date' || col === 'progress') && task.children.length) return
+    if ((col === 'start_date' || col === 'end_date' || col === 'progress' || col === 'delay_days') && task.children.length) return
     const fromKey = initialValue !== undefined
     setSelectedCell(null)
     setSelectionAnchor(null)
@@ -969,8 +984,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       return
     }
 
-    // Keep trusted clipboard shortcuts intact so native copy/cut/paste events fire.
-    if (isMod && ['c', 'x', 'v'].includes(e.key.toLowerCase())) return
+    // Preserve native clipboard events and let shared history handle Undo/Redo
+    // while this invisible input owns the selected cell's focus.
+    if (isMod && ['c', 'x', 'v', 'z', 'y'].includes(e.key.toLowerCase())) return
 
     // 矢印/Tab/Enter/Escape/Delete等はgridへ委譲
     const delegateKeys = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab', 'Enter', 'Escape', 'Delete', 'Backspace', 'F2', 'PageUp', 'PageDown']
@@ -1014,7 +1030,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     currentValue: string,
     task: TaskWithBaseline,
   ) => {
-    if ((cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'progress') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
+    if ((cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
     const latestTask = useTaskStore.getState().tasks.find(t => t.id === task.id)
     const projectState = useProjectStore.getState()
     if (!latestTask || !projectState.permissions || !canEditAssignedTask(
@@ -1037,6 +1053,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       name?: string
       start_date?: string | null
       end_date?: string | null
+      delay_days?: number | null
       progress?: number
     }
     const payload: PatchPayload = { id: taskId, version: task.version }
@@ -1070,6 +1087,13 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       beforeValue = task.end_date
       afterValue = normalized || null
       payload.end_date = normalized || null
+    } else if (field === 'delay_days') {
+      const value = parseDelayDays(currentValue)
+      if (value !== undefined) {
+        beforeValue = task.delay_days ?? null
+        afterValue = value
+        payload.delay_days = value
+      }
     } else if (field === 'progress') {
       const n = parseInt(currentValue, 10)
       if (!isNaN(n)) {
@@ -1685,9 +1709,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       body: JSON.stringify({ tasks: rows }),
     })
     const json = await res.json() as { data: Task[]; error?: string }
-    if (!res.ok) throw new Error(json.error ?? '貼り付けを保存できませんでした。')
+    if (!res.ok) throw new Error(json.error ?? t('貼り付けを保存できませんでした。', 'Failed to save pasted rows.'))
     return json.data
-  }, [])
+  }, [t])
 
   const rollbackPastedTasks = useCallback((ids: string[]) => {
     const removed = new Set(ids)
@@ -1724,8 +1748,8 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       try {
         await pasteTasksOptimistically(taskRows.map((task, index) => ({
           project_id: currentProject.id, phase_id: targetPhaseId,
-          name: `${task.name} のコピー`, status: task.status,
-          start_date: task.start_date, end_date: task.end_date, progress: task.progress,
+          name: t(`${task.name} のコピー`, `${task.name} (Copy)`), status: task.status,
+          start_date: task.start_date, end_date: task.end_date, progress: task.progress, delay_days: task.delay_days,
           display_order: tasks.length + index, dependencies: [],
         })), {
           apply: rows => {
@@ -1744,10 +1768,10 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ projectId: currentProject.id, items: orderedIds.map((id, display_order) => ({ id, display_order })) }),
         })
-        if (!response.ok) throw new Error('貼り付けた行の並び順を保存できませんでした。')
+        if (!response.ok) throw new Error(t('貼り付けた行の並び順を保存できませんでした。', 'Failed to save order of pasted rows.'))
         setRowClipboard(null)
       } catch (err) {
-        window.alert(err instanceof Error ? err.message : '貼り付けを保存できませんでした。')
+        window.alert(err instanceof Error ? err.message : t('貼り付けを保存できませんでした。', 'Failed to save pasted rows.'))
       }
     } else {
       // Cut mode: move tasks by updating phase_id and display_order
@@ -1812,7 +1836,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       setSelectedRowIds(new Set(srcIds))
       setSelectedRowId(srcIds[0] ?? null)
     }
-  }, [rowClipboard, currentProject, tasks, upsertTask, upsertTasks, reorderTasks, savePastedTasks, rollbackPastedTasks])
+  }, [rowClipboard, currentProject, tasks, upsertTask, upsertTasks, reorderTasks, savePastedTasks, rollbackPastedTasks, t])
 
   const deleteSingleRow = useCallback(async (taskId: string): Promise<boolean> => {
     const task = storeTasks.find((t) => t.id === taskId)
@@ -1820,7 +1844,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     if (!permissions || !canEditAssignedTask(permissions.role, currentUserId, task, storeTasks)) return false
     // 楽観更新: fetch を待たずにクリア後の値を即時反映する
     const isPhase = storeTasks.some(child => child.parent_task_id === taskId)
-    const clearedTask = { ...task, name: '', start_date: null, end_date: null, ...(!isPhase ? { progress: 0 } : {}) } as Task
+    const clearedTask = { ...task, name: '', start_date: null, end_date: null, ...(!isPhase ? { progress: 0, delay_days: null } : {}) } as Task
     upsertTask(clearedTask)
     try {
       const res = await taskRequest('/api/tasks', {
@@ -1832,7 +1856,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           name: '',
           start_date: null,
           end_date: null,
-          ...(!isPhase ? { progress: 0 } : {}),
+          ...(!isPhase ? { progress: 0, delay_days: null } : {}),
         }),
       })
       if (res.ok) {
@@ -1910,10 +1934,10 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     setSelectionHead(null)
     try {
       const res = await taskRequest(`/api/tasks?id=${encodeURIComponent(taskId)}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('タスクを削除できませんでした。')
+      if (!res.ok) throw new Error(t('タスクを削除できませんでした。', 'Failed to delete task.'))
     } catch (error) {
       upsertTasks(removed)
-      window.alert(error instanceof Error ? error.message : '削除に失敗しました。')
+      window.alert(error instanceof Error ? error.message : t('削除に失敗しました。', 'Failed to delete.'))
       return
     }
     pushCommand({ type: 'delete_task', task: foundTask })
@@ -1923,9 +1947,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         body: JSON.stringify({ projectId: currentProject.id,
           items: orderHierarchy(useTaskStore.getState().tasks).map((task, display_order) => ({ id: task.id, display_order })) }),
       })
-      if (!res.ok) throw new Error('並び順を保存できませんでした。')
-    } catch (error) { window.alert(error instanceof Error ? error.message : '並び順の保存に失敗しました。') }
-  }, [currentProject, tasks, removeTask, upsertTasks, reorderTasks, pushCommand, canEditTask, permissions])
+      if (!res.ok) throw new Error(t('並び順を保存できませんでした。', 'Failed to save order.'))
+    } catch (error) { window.alert(error instanceof Error ? error.message : t('並び順の保存に失敗しました。', 'Failed to save order.')) }
+  }, [currentProject, tasks, removeTask, upsertTasks, reorderTasks, pushCommand, canEditTask, permissions, t])
 
   const insertRow = useCallback(async (relativeToTaskId: string, position: 'above' | 'below') => {
     if (!currentProject) return
@@ -1959,10 +1983,10 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           body: JSON.stringify({ projectId: currentProject.id,
             items: orderedIds.map((id, display_order) => ({ id, display_order })) }),
         })
-        if (!res.ok) throw new Error('並び順を保存できませんでした。')
+        if (!res.ok) throw new Error(t('並び順を保存できませんでした。', 'Failed to save order.'))
       }
-    } catch (error) { window.alert(error instanceof Error ? error.message : '行を挿入できませんでした。') }
-  }, [currentProject, tasks, upsertTasks, reorderTasks, canEditTask, permissions, savePastedTasks, rollbackPastedTasks])
+    } catch (error) { window.alert(error instanceof Error ? error.message : t('行を挿入できませんでした。', 'Failed to insert row.')) }
+  }, [currentProject, tasks, upsertTasks, reorderTasks, canEditTask, permissions, savePastedTasks, rollbackPastedTasks, t])
 
   // Open the name cell for autofocus after an insert
   useEffect(() => {
@@ -2111,7 +2135,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     } catch {
       // navigator.clipboard.readText is unavailable (non-secure context or permission denied)
       if (localCellClipboard.current === null) {
-        window.alert('クリップボードを読み取れません。セルを選択して Ctrl+V（Macは⌘V）で貼り付けてください。')
+        window.alert(t('クリップボードを読み取れません。セルを選択して Ctrl+V（Macは⌘V）で貼り付けてください。', 'Cannot read clipboard. Select a cell and press Ctrl+V (⌘V on Mac) to paste.'))
         return
       }
       text = localCellClipboard.current
@@ -2140,7 +2164,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         const targetColIdx = originColIdx + c
         if (targetColIdx >= editableCols.length) break
         const col = editableCols[targetColIdx]
-        if (col === 'progress' && task.children.length) continue
+        if ((col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (NON_EDITABLE_COLS.has(col)) continue
         const rawVal = cellPasteRows[r][c] ?? ''
         if (col === 'name') {
@@ -2148,6 +2172,11 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           if (!rawVal.trim()) continue
           beforeValues[col] = task.name
           payload[col] = rawVal.trim()
+        } else if (col === 'delay_days') {
+          const value = parseDelayDays(rawVal)
+          if (value === undefined) continue
+          beforeValues[col] = task.delay_days ?? null
+          payload[col] = value
         } else if (col === 'progress') {
           const n = parseInt(rawVal, 10)
           const clamped = isNaN(n) ? 0 : Math.min(100, Math.max(0, n))
@@ -2188,13 +2217,16 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           : baseTask
         const payload: Record<string, string | number | null> = {}
         for (const col of liveCutRect.cols) {
-          if (col === 'progress' && task.children.length) continue
+          if ((col === 'progress' || col === 'delay_days') && task.children.length) continue
           // Preserve destination cells when source and destination overlap.
           if (patches.some(patch => patch.task.id === rowId && col in patch.payload)) continue
           const defaultVal = getDefaultRawValue(col)
           if (col === 'name') {
             pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
             payload[col] = ''
+          } else if (col === 'delay_days') {
+            pushCommand({ taskId: task.id, field: col, before: task.delay_days ?? null, after: null })
+            payload[col] = null
           } else if (col === 'progress') {
             pushCommand({ taskId: task.id, field: 'progress', before: task.progress, after: 0 })
             payload[col] = parseInt(defaultVal, 10)
@@ -2238,7 +2270,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         const current = useTaskStore.getState().tasks.find(row => row.id === task.id)
         if (current) upsertTask({ ...current, ...Object.fromEntries(Object.keys(payload).map(key => [key, task[key as keyof Task]])) })
       }
-      window.alert('貼り付けを保存できませんでした。編集権限や入力内容を確認してください。')
+      window.alert(t('貼り付けを保存できませんでした。編集権限や入力内容を確認してください。', 'Failed to save pasted cells. Check edit permissions and values.'))
       return
     }
     if (liveCutRect) {
@@ -2275,6 +2307,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     upsertTask,
     upsertTasks,
     pushCommand,
+    t,
   ])
 
   // Clear the selected cell range (Delete/Backspace key, no modifier)
@@ -2289,6 +2322,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       name?: string
       start_date?: null
       end_date?: null
+      delay_days?: number | null
       progress?: number
     }
 
@@ -2298,7 +2332,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       if (!task || !canEditTask(task)) continue
       const payload: ClearPayload = { id: task.id, version: task.version }
       for (const col of rect.cols) {
-        if (col === 'progress' && task.children.length) continue
+        if ((col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (col === 'name') {
           pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
           payload.name = ''
@@ -2309,6 +2343,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         } else if (col === 'end_date') {
           pushCommand({ taskId: task.id, field: 'end_date', before: task.end_date, after: null })
           payload.end_date = null
+        } else if (col === 'delay_days') {
+          pushCommand({ taskId: task.id, field: col, before: task.delay_days ?? null, after: null })
+          payload.delay_days = null
         } else if (col === 'progress') {
           pushCommand({ taskId: task.id, field: 'progress', before: task.progress, after: 0 })
           payload.progress = 0
@@ -2323,6 +2360,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       ...('name' in payload ? { name: payload.name } : {}),
       ...('start_date' in payload ? { start_date: payload.start_date } : {}),
       ...('end_date' in payload ? { end_date: payload.end_date } : {}),
+      ...('delay_days' in payload ? { delay_days: payload.delay_days } : {}),
       ...('progress' in payload ? { progress: payload.progress } : {}),
     } })), {
       apply: rows => flushSync(() => upsertTasks(rows)),
@@ -2332,7 +2370,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ id: task.id, version: task.version, ...changes }),
         })
-        if (!res.ok) throw new Error('保存に失敗しました。')
+        if (!res.ok) throw new Error(t('保存に失敗しました。', 'Failed to save.'))
         const json = await res.json() as { data: Task }
         return json.data
       },
@@ -2341,8 +2379,8 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         if (current) upsertTask(settleCellClear(current, patch, saved))
       },
     })
-    if (failures) window.alert(`${failures}行の削除を保存できませんでした。保存できなかったセルを元に戻しました。`)
-  }, [permissions, resolveSelectionRect, tasks, canEditTask, upsertTask, upsertTasks, pushCommand])
+    if (failures) window.alert(t(`${failures}行の削除を保存できませんでした。保存できなかったセルを元に戻しました。`, `Failed to save clearing ${failures} ${failures === 1 ? 'row' : 'rows'}. Unsaved cells have been reverted.`))
+  }, [permissions, resolveSelectionRect, tasks, canEditTask, upsertTask, upsertTasks, pushCommand, t])
 
   // Paste TSV text into empty rows starting at emptyRowIndex.
   // Used by both the keyboard shortcut (Cmd+V on empty row) and the empty-row context menu.
@@ -2359,9 +2397,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
         apply: rows => flushSync(() => upsertTasks(rows)), save: savePastedTasks, rollback: rollbackPastedTasks,
       })
     } catch (err) {
-      window.alert(err instanceof Error ? err.message : '貼り付けを保存できませんでした。')
+      window.alert(err instanceof Error ? err.message : t('貼り付けを保存できませんでした。', 'Failed to save pasted rows.'))
     }
-  }, [currentProject, phases, storeTasks.length, upsertTasks, editableCols, savePastedTasks, rollbackPastedTasks])
+  }, [currentProject, phases, storeTasks.length, upsertTasks, editableCols, savePastedTasks, rollbackPastedTasks, t])
 
   // ─── Keyboard shortcuts ──────────────────────────────────────────────────────
 
@@ -2981,7 +3019,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
                   gridRef.current?.focus()
                 }}
               >
-                <span className="truncate">{COL_LABELS[col]}</span>
+                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}>{t(COL_LABELS[col].ja, COL_LABELS[col].en)}</span>
                 {/* Drag handle for column resize */}
                 <div
                   className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-indigo-300 z-10"
@@ -3158,7 +3196,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
               className="text-slate-400 hover:text-slate-600 text-sm"
               onClick={() => setExtraEmptyRows((n) => n + 10)}
             >
-              + 10行追加
+              {t('+ 10行追加', '+ Add 10 rows')}
             </button>
           )}
         </div>

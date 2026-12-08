@@ -3,13 +3,10 @@ import assert from 'node:assert/strict'
 import { readThemePreference, resolveTheme, THEME_INIT_SCRIPT, THEME_STORAGE_KEY } from '../src/lib/utils/theme.ts'
 import { runInNewContext } from 'node:vm'
 
-test('saved light and dark choices override the device while unset choices follow it', () => {
-  for (const prefersDark of [true, false]) {
-    assert.equal(resolveTheme('light', prefersDark), 'light')
-    assert.equal(resolveTheme('dark', prefersDark), 'dark')
-    assert.equal(resolveTheme('system', prefersDark), prefersDark ? 'dark' : 'light')
-  }
-  for (const value of [null, undefined, '', 'unknown', {}, 'system']) assert.equal(readThemePreference(value), 'system')
+test('saved choices are explicit and unset or legacy choices default to light', () => {
+  assert.equal(resolveTheme('light'), 'light')
+  assert.equal(resolveTheme('dark'), 'dark')
+  for (const value of [null, undefined, '', 'unknown', {}, 'system']) assert.equal(readThemePreference(value), 'light')
 })
 
 test('the initial script respects stored choices and still works when storage is unavailable', () => {
@@ -28,7 +25,7 @@ test('the initial script respects stored choices and still works when storage is
           assert.equal(name, 'dark'); dark = enabled
         } } } },
       })
-      const expected = resolveTheme(readThemePreference(preference), prefersDark)
+      const expected = resolveTheme(readThemePreference(preference))
       assert.equal(style.colorScheme, expected)
       assert.equal(dark, expected === 'dark')
     }

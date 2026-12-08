@@ -1,3 +1,4 @@
+import { parseDelayDays } from './delayDays.ts'
 export function buildEmptyTaskPaste(text: string, projectId: string, phaseId: string | null, displayOrder: number,
   columns: readonly string[] = ['name']) {
   return text.replace(/\r\n?/g, '\n').split('\n').map((line, index) => {
@@ -12,6 +13,7 @@ export function buildEmptyTaskPaste(text: string, projectId: string, phaseId: st
     end_date: value('end_date') || null,
     status: 'not_started' as const,
     progress: Number.isFinite(progress) ? Math.min(100, Math.max(0, progress)) : 0,
+    delay_days: parseDelayDays(value('delay_days')) ?? null,
     display_order: displayOrder + index,
     dependencies: [],
   } }).filter(row => row.name)

@@ -37,7 +37,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { data: project, error: projectError } = await supabase.from('projects').select('name, client_name, project_number').eq('id', id).maybeSingle()
     if (projectError) throw new Error('プロジェクト情報を取得できませんでした。')
     if (!project) return NextResponse.json({ error: 'プロジェクトが見つかりません。' }, { status: 404 })
-    let tasks: PdfTask[], versionName = '現在の工程表（未保存）'
+    let tasks: PdfTask[], versionName = settings.locale === 'en' ? 'Current Schedule (Unsaved)' : '現在の工程表（未保存）'
     if (settings.sourceId === 'current') tasks = await getTasks(supabase, id)
     else {
       const { data, error } = await supabase.from('snapshots').select('*').eq('id', settings.sourceId).eq('project_id', id).maybeSingle()

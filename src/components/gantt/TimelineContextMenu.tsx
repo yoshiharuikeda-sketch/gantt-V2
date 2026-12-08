@@ -2,12 +2,14 @@
 
 import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
+import { useT } from '@/components/i18n/LocaleController'
 
 export function TimelineContextMenu({ x, y, caption, actions, onClose }: {
   x: number; y: number; caption: string
   actions: { label: string; onClick: () => void; disabled?: boolean }[]
   onClose: () => void
 }) {
+  const t = useT()
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const menu = ref.current
@@ -28,7 +30,7 @@ export function TimelineContextMenu({ x, y, caption, actions, onClose }: {
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
     }
   }, [x, y, onClose])
-  return createPortal(<div ref={ref} role="menu" aria-label="日付列の操作" className="fixed z-50 max-w-[calc(100vw-16px)] rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
+  return createPortal(<div ref={ref} role="menu" aria-label={t('日付列の操作', 'Date column actions')} className="fixed z-50 max-w-[calc(100vw-16px)] rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
     style={{ left: x, top: y }} onContextMenu={event => event.preventDefault()}
     onKeyDown={event => {
       if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); onClose() }

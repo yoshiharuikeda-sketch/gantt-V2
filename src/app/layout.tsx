@@ -1,5 +1,6 @@
 import Script from "next/script";
 import { THEME_INIT_SCRIPT } from "@/lib/utils/theme";
+import { LOCALE_INIT_SCRIPT } from "@/lib/i18n/locale";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -33,6 +34,7 @@ export default function RootLayout({
     >
       <body className="min-h-full flex flex-col">
         <Script id="screen-theme" strategy="beforeInteractive">{THEME_INIT_SCRIPT}</Script>
+        <Script id="screen-locale" strategy="beforeInteractive">{LOCALE_INIT_SCRIPT}</Script>
         <Providers>{children}</Providers>
       </body>
     </html>
