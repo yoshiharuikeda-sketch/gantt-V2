@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { formatLocalizedDate, formatLocalizedDateTime } from '@/lib/i18n/locale'
 import { useProjectStore } from '@/store/projectStore'
+import { Send } from 'lucide-react'
 
 
 interface Props {
@@ -116,8 +117,8 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
       {!loaded ? t('編集権限を確認中', 'Checking edit permissions') : ownPending ? t('会社への更新依頼があります', 'Your company has a pending update request') : t('担当範囲はいつでも編集できます', 'You can edit your assigned scope anytime')}
     </span>}
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="outline" size="sm">{t('更新', 'Updates')}{pending.length > 0 ? t(` (${pending.length}件)`, ` (${pending.length})`) : ''}</Button>} />
-      <DialogContent className="sm:max-w-xl max-h-[85vh] overflow-y-auto">
+      <DialogTrigger render={<Button variant="outline" size="sm"><Send aria-hidden="true" className="size-4" />{t('更新リクエスト', 'Update Requests')}{pending.length > 0 ? t(` (${pending.length}件)`, ` (${pending.length})`) : ''}</Button>} />
+      <DialogContent className="sm:max-w-xl max-h-[calc(var(--app-vh)*85)] overflow-y-auto">
         <DialogHeader><DialogTitle>{t('更新リクエスト', 'Update Requests')}</DialogTitle></DialogHeader>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}

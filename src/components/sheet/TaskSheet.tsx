@@ -1,5 +1,9 @@
 'use client'
 
+import { sideTaskInput, SIDE_TASK_TEXT_STYLE } from '@/lib/utils/sideTasks'
+
+
+import { getLayoutViewport, toLayoutPixels } from '@/lib/utils/appZoom'
 import { parseDelayDays, formatDelayDays } from '@/lib/utils/delayDays'
 import { useProjectViewState } from '@/hooks/useProjectViewState'
 import { taskRequest } from '@/lib/taskMutationClient'
@@ -41,6 +45,8 @@ import { useLocale, useT } from '@/components/i18n/LocaleController'
 
 interface SheetContextMenuProps {
   onAddChild?: () => void
+  sideTask?: boolean
+  onToggleSideTask?: () => void
   canEdit: boolean
   x: number
   y: number
@@ -50,7 +56,7 @@ interface SheetContextMenuProps {
   onClose: () => void
 }
 
-function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
+function SheetContextMenu({ sideTask, onToggleSideTask, x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
   const t = useT()
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
@@ -59,8 +65,8 @@ function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, 
   useEffect(() => {
     if (!menuRef.current) return
     const { offsetWidth, offsetHeight } = menuRef.current
-    const left = Math.min(x, window.innerWidth - offsetWidth - 8)
-    const top = Math.min(y, window.innerHeight - offsetHeight - 8)
+    const left = Math.max(8, Math.min(toLayoutPixels(x), getLayoutViewport().width - offsetWidth - 8))
+    const top = Math.max(8, Math.min(toLayoutPixels(y), getLayoutViewport().height - offsetHeight - 8))
     setPos({ left, top })
   }, [x, y])
 
@@ -78,6 +84,10 @@ function SheetContextMenu({ x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, 
       style={{ left: pos.left, top: pos.top }}
       onClick={(e) => e.stopPropagation()}
     >
+      {onToggleSideTask && <button disabled={!canEdit} onClick={onToggleSideTask}
+        className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent disabled:opacity-40">
+        {sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task')}
+      </button>}
       {onAddChild && <button onClick={onAddChild}
         className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground">
         {t('サブタスクを追加', 'Add subtask')}
@@ -155,7 +165,7 @@ function formatDate(iso: string | null): string {
 
 function rawValue(task: Task, columnId: string): string {
   switch (columnId) {
-    case 'name':       return task.name
+    case 'name':       return task.is_side_task ? `!!${task.name}` : task.name
     case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
@@ -489,6 +499,8 @@ export function TaskSheet() {
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
   const filteredTasks = useVisibleTasks()
+  const numberingTasks = useVisibleTasks(true)
+  const [showSideTasks, setShowSideTasks] = useProjectViewState('show-side-tasks', false)
   const tasks = useMemo(() => orderHierarchy(aggregateTaskDates(filteredTasks)), [filteredTasks])
   const [sorting, setSorting] = useProjectViewState<SortingState>('sheet-sorting', [])
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
@@ -708,6 +720,7 @@ export function TaskSheet() {
       type EditablePayload = {
         id: string
         version: number
+        is_side_task?: boolean
         name?: string
         status?: TaskStatus
         start_date?: string | null
@@ -727,7 +740,8 @@ export function TaskSheet() {
           if (!rawInput.trim() || rawInput.trim() === task.name) return
           beforeValue = task.name
           afterValue = rawInput.trim()
-          patch.name = rawInput.trim()
+          try { Object.assign(patch, sideTaskInput({ name: rawInput.trim() })) }
+          catch (error) { window.alert(error instanceof Error ? error.message : '入力内容を確認してください。'); return }
           break
         case 'status':
           if (rawInput === task.status) return
@@ -942,7 +956,7 @@ export function TaskSheet() {
     try {
       const rows = await createRows([{
         project_id: currentProject.id, phase_id: phases[0]?.id ?? null,
-        name, display_order: useTaskStore.getState().tasks.length,
+        ...sideTaskInput({ name }), display_order: useTaskStore.getState().tasks.length,
       }])
       return rows[0]
     } catch (error) { window.alert(error instanceof Error ? error.message : t('追加に失敗しました。', 'Failed to add.')) }
@@ -1466,8 +1480,8 @@ export function TaskSheet() {
   // Compute WBS numbers keyed by task id based on phase grouping (same logic as GanttLeftPanel).
   // Phase order matches display_order; tasks within each phase follow their rendered order.
   const wbsNumberMap = useMemo(
-    () => buildWbsNumberMap(tasks, phases),
-    [tasks, phases]
+    () => buildWbsNumberMap(numberingTasks, phases),
+    [numberingTasks, phases]
   )
 
   // Number of empty rows to display so that task rows + empty rows = at least 20.
@@ -1503,6 +1517,10 @@ export function TaskSheet() {
           className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
         >
           <Redo2 className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" aria-pressed={showSideTasks} title={t('先頭に !! または ！！ を付けて入力するとサイドタスクになります。', 'Start a task name with !! to create a side task.')} onClick={() => setShowSideTasks(value => !value)}
+          className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100">
+          {t('サイドタスクを表示', 'Show side tasks')}{showSideTasks ? ' ✓' : ''}
         </button>
       </div>
       {/* tabIndex makes the div focusable so it can receive keyboard events for selected-cell navigation */}
@@ -1641,7 +1659,7 @@ export function TaskSheet() {
                     setSelectionHead({ rowId: row.id, columnId: lastCol })
                   }}
                 >
-                  {wbsNumberMap.get(row.id) ?? String(rowIndex + 1)}
+                  {row.original.is_side_task ? '' : wbsNumberMap.get(row.id) ?? ''}
                 </td>
                 {row.getVisibleCells().map((cell) => {
                   const colId = cell.column.id
@@ -1660,7 +1678,8 @@ export function TaskSheet() {
                   return (
                     <TableCell
                       key={cell.id}
-                      className={cellClassName}
+                      className={`${cellClassName} ${row.original.is_side_task ? "side-task-cell" : ""}`}
+                      style={row.original.is_side_task ? SIDE_TASK_TEXT_STYLE : undefined}
                       // Single click: Shift extends range, normal click selects
                       onClick={
                         isEditable
@@ -1734,6 +1753,19 @@ export function TaskSheet() {
 
       {contextMenu != null && (
         <SheetContextMenu
+          sideTask={tasks.find(task => task.id === contextMenu.rowId)?.is_side_task === true}
+          onToggleSideTask={() => {
+            const task = tasks.find(task => task.id === contextMenu.rowId)
+            setContextMenu(null)
+            if (!task || !canEditTask(task)) return
+            void taskRequest('/api/tasks', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: task.id, version: task.version, is_side_task: !task.is_side_task }),
+            }).then(async response => {
+              const result = await response.json() as { data?: Task; error?: string }
+              if (!response.ok || !result.data) throw new Error(result.error ?? '保存に失敗しました。')
+              upsertTask(result.data)
+            }).catch(error => window.alert(error instanceof Error ? error.message : '保存に失敗しました。'))
+          }}
           x={contextMenu.x}
           y={contextMenu.y}
           canEdit={tasks.some(task => task.id === contextMenu.rowId && canEditTask(task))}

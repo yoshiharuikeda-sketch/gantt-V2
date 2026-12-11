@@ -1,0 +1,28 @@
+.project-action-bar :is(button, [data-project-action]) {
+  height: 32px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.project-action-bar svg {
+  width: 14px;
+  height: 14px;
+}
+
+.project-action-bar .version-actions {
+  height: 32px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.project-action-bar .version-actions > :is(a, span, button) {
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.project-action-bar .version-actions > :is(a, button):hover {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}

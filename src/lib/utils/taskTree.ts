@@ -22,8 +22,16 @@ export function buildWbsNumberMap(tasks: Task[], phases: Phase[] = []): Map<stri
   void phases
   const map = new Map<string, string>()
   const counters = new Map<string | null, number>()
+  const byId = new Map(tasks.map(task => [task.id, task]))
   for (const task of orderHierarchy(tasks)) {
-    const parent = task.parent_task_id && map.has(task.parent_task_id) ? task.parent_task_id : null
+    if (task.is_side_task) continue
+    let parent = task.parent_task_id
+    const seen = new Set([task.id])
+    while (parent && !map.has(parent) && !seen.has(parent)) {
+      seen.add(parent)
+      parent = byId.get(parent)?.parent_task_id ?? null
+    }
+    if (parent && !map.has(parent)) parent = null
     const number = (counters.get(parent) ?? 0) + 1
     counters.set(parent, number)
     map.set(task.id, parent ? `${map.get(parent)}.${number}` : String(number))

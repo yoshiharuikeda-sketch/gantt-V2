@@ -1,5 +1,12 @@
 'use client'
 
+import { taskInsertionOrder } from '@/lib/utils/taskInsertion'
+import { sideTaskInput, SIDE_TASK_TEXT_STYLE } from '@/lib/utils/sideTasks'
+import { useVisibleTasks } from '@/hooks/useVisibleTasks'
+
+import { cellTextStyle, type CellTextStyles, type CellTextStyle, type FormattedCell } from '@/lib/utils/cellTextStyle'
+import type { TaskPanelDateStyle } from '@/lib/utils/ganttTextSettings'
+import { toLayoutPixels } from '@/lib/utils/appZoom'
 import { useProjectViewState } from '@/hooks/useProjectViewState'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
@@ -29,6 +36,7 @@ import type { TaskWithBaseline, GanttColKey, UserPermissions, MemberWithProfile 
 import type { Task } from '@/types'
 import { normalizeDateInput, getRawValue, getDisplayValue, getDefaultRawValue } from './left-panel/cellValues'
 import { DatePickerButton } from './left-panel/DatePickerButton'
+import { CellTextMenu } from './CellTextMenu'
 import { ContextMenu, EmptyRowContextMenu } from './left-panel/ContextMenu'
 import { parseDelayDays } from '@/lib/utils/delayDays'
 import { useT } from '@/components/i18n/LocaleController'
@@ -93,6 +101,9 @@ type CellId = { taskId: string; col: GanttColKey }
 type ActiveCell = CellId & { fromKey: boolean }
 
 interface GanttLeftPanelProps {
+  cellTextStyles?: CellTextStyles
+  onChangeCellTextStyles?: (cells: FormattedCell[], patch: CellTextStyle | null) => void
+  dateStyle?: TaskPanelDateStyle
   collapsedPhaseIds: Set<string>
   onTogglePhaseCollapse: (id: string) => void
   appearanceReadOnly: boolean
@@ -125,6 +136,8 @@ interface GanttLeftPanelProps {
 // ─── TaskRow ──────────────────────────────────────────────────────────────────
 
 interface TaskRowProps {
+  cellTextStyles?: CellTextStyles
+  dateStyle: TaskPanelDateStyle
   collapsed: boolean
   collapseDisabled: boolean
   onToggleCollapse: (id: string) => void
@@ -175,6 +188,8 @@ interface TaskRowProps {
 }
 
 function TaskRow({
+  cellTextStyles,
+  dateStyle,
   collapsed,
   collapseDisabled,
   onToggleCollapse,
@@ -238,6 +253,7 @@ function TaskRow({
   return (
     <div
       className={`flex items-center border-b border-slate-200 transition-colors ${baseRowBg} hover:bg-blue-50 ${clipboardClass}`}
+      data-side-task={task.is_side_task || undefined}
       style={{ height: rowHeight }}
       onClick={(e) => onRowSelect(task.id, e)}
       onContextMenu={(e) => onContextMenu(e, task.id)}
@@ -261,6 +277,7 @@ function TaskRow({
       </div>
       {columns.map((col) => {
         const isEditing = activeCell?.taskId === task.id && activeCell?.col === col
+        const textStyle = task.is_side_task ? {} : cellTextStyle(cellTextStyles, { taskId: task.id, col })
         const cellKey = `${task.id}:${col}`
         const isInSelectionRange = selectionRange !== null && selectionRange.has(cellKey)
         const isSelected_ = !isEditing && !isInSelectionRange && selectedCell?.taskId === task.id && selectedCell?.col === col
@@ -288,6 +305,11 @@ function TaskRow({
                         : '',
             ].join(' ')}
             style={{
+              ...(task.is_side_task ? SIDE_TASK_TEXT_STYLE : {
+                color: textStyle.color,
+                fontWeight: textStyle.bold === undefined ? undefined : textStyle.bold ? 700 : 400,
+                textDecoration: textStyle.strike ? 'line-through' : undefined,
+              }),
               width: colWidths[col],
               height: '100%',
               // Reserve the same toggle space for phases, leaves, and editing.
@@ -385,13 +407,14 @@ function TaskRow({
                   </button>
                 </>}
                 {/* 表示span（isSelected時は合成テキストを重ねて表示） */}
-                {col === 'assignee' ? <PhaseAssigneeCell task={task} emptyLabel={wbsNumber ? undefined : ''} /> : <span
+                {col === 'assignee' ? <PhaseAssigneeCell task={task} emptyLabel={wbsNumber || task.is_side_task ? undefined : ''} /> : <span
+                  title={col === 'start_date' || col === 'end_date' ? getDisplayValue(task, col, dateStyle) : undefined}
                   className={`text-xs w-full ${wrapText ? 'whitespace-normal break-words' : 'truncate'}`}
                   style={{ color: cellCutCols?.has(col) ? '#94a3b8' : undefined }}
                 >
                   {col === 'name' && isSelected_ && (confirmedText !== undefined || compositionText !== undefined)
-                    ? <>{confirmedText ?? getDisplayValue(task, col)}<u>{compositionText}</u></>
-                    : !wbsNumber ? '' : (col === 'progress' || col === 'delay_days') && isPhase ? '—' : getDisplayValue(task, col)
+                    ? <>{confirmedText ?? getDisplayValue(task, col, dateStyle)}<u>{compositionText}</u></>
+                    : !wbsNumber && !task.is_side_task ? '' : (col === 'progress' || col === 'delay_days') && isPhase ? '—' : getDisplayValue(task, col, dateStyle)
                   }
                 </span>}
                 {/* 隠しinput（名前列・選択時のみ）: IMEフォーカス管理用 */}
@@ -600,7 +623,7 @@ function EmptyRow({
                   color: '#1e293b',
                   caretColor: isComposing ? '#1e293b' : 'transparent',
                   cursor: 'default',
-                  fontSize: '0.75rem',
+                  fontSize: 'var(--gantt-panel-font-size, 12px)',
                   paddingLeft: isComposing ? '8px' : '0',
                   pointerEvents: 'none',
                 }}
@@ -643,7 +666,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
   const t = useT()
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
@@ -797,12 +820,13 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
   // Build a flat list of rows: phase headers interleaved with task rows.
   // Tasks with no phase go into an "未分類" group at the end.
   // Each entry carries a WBS number reflecting the phase/task hierarchy.
+  const numberingTasks = useVisibleTasks(true)
   const rows: RowEntry[] = useMemo(() => {
-    const wbs = buildTaskPanelWbs(tasks)
+    const wbs = buildTaskPanelWbs(numberingTasks)
     return collapsedRows(tasks, collapsedPhaseIds).map(({ task }, visualIndex) => ({
       kind: 'task' as const, task, visualIndex, wbsNumber: wbs.get(task.id) ?? '',
     }))
-  }, [tasks, collapsedPhaseIds])
+  }, [tasks, collapsedPhaseIds, numberingTasks])
   const visibleRows = rows
   const renderedRows = useMemo(() => interleaveGanttSeparators(visibleRows, separators), [visibleRows, separators])
   const emptyCount = permissions?.role === 'owner' || permissions?.role === 'editor'
@@ -871,7 +895,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     const onMouseMove = (e: MouseEvent) => {
       if (!colResizingRef.current) return
       const { col, startX, startWidth } = colResizingRef.current
-      const delta = e.clientX - startX
+      const delta = toLayoutPixels(e.clientX - startX)
       const newWidth = Math.max(40, startWidth + delta)
       setColWidths((prev) => ({ ...prev, [col]: newWidth }), false)
     }
@@ -1051,6 +1075,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       id: string
       version: number
       name?: string
+      is_side_task?: boolean
       start_date?: string | null
       end_date?: string | null
       delay_days?: number | null
@@ -1065,7 +1090,8 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       if (trimmed) {
         beforeValue = task.name
         afterValue = trimmed
-        payload.name = trimmed
+        try { Object.assign(payload, sideTaskInput({ name: trimmed })) }
+        catch (error) { committingRef.current = false; window.alert(error instanceof Error ? error.message : '入力内容を確認してください。'); return }
       }
     } else if (field === 'start_date') {
       const normalized = currentValue ? normalizeDateInput(currentValue) : ''
@@ -1243,7 +1269,10 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     if (committingRef.current) return
     committingRef.current = true
 
-    const trimmed = emptyRowValue.trim()
+    let draft: { name: string; is_side_task?: boolean }
+    try { draft = sideTaskInput({ name: emptyRowValue.trim() }) }
+    catch (error) { committingRef.current = false; window.alert(error instanceof Error ? error.message : '入力内容を確認してください。'); return }
+    const trimmed = draft.name
     setEditingEmptyRowIndex(null)
     setEmptyRowValue('')
     // Clear immediately to prevent ghost hidden input during the async fetch
@@ -1267,7 +1296,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       project_id: currentProject.id,
       phase_id: lastPhaseId,
       parent_task_id: null,
-      name: trimmed,
+      ...draft,
       description: null,
       assignee_id: null,
       vendor_id: null,
@@ -1297,7 +1326,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           id: tempId,
           project_id: currentProject.id,
           phase_id: lastPhaseId,
-          name: trimmed,
+          ...draft,
           status: 'not_started',
           progress: 0,
           display_order: storeTasks.length,
@@ -1614,6 +1643,8 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     onSelectedRowsChange?.(ids)
   }, [effectiveSelectedIds, selectedCell, selectedRowId, onSelectedRowsChange])
 
+
+
   const handleCellMouseDown = useCallback((task: TaskWithBaseline, col: GanttColKey, e: React.MouseEvent) => {
     if (e.button !== 0 || e.ctrlKey || e.metaKey) return
 
@@ -1730,17 +1761,10 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     if (!targetTask) return
     const targetPhaseId = targetTask.phase_id
 
-    // Snapshot the visual display order NOW (before any async upsertTask calls that
-    // trigger re-renders and update displayedTaskIdsRef). After await points the ref
-    // will have N+M entries while the stale-closure `tasks` still has N, causing the
-    // old length-guard to fall back to prop order instead of visual (phase-grouped) order.
-    const visualIds = orderHierarchy(tasks).map(t => t.id)
-
-    // Determine insertion index based on visual order
-    const targetIdx = visualIds.indexOf(targetTaskId)
-    const insertAt = position === 'above'
-      ? (targetIdx >= 0 ? targetIdx : 0)
-      : (targetIdx >= 0 ? targetIdx + 1 : visualIds.length)
+    // Include filtered-out rows so insertion cannot drop them or reuse their order.
+    const { orderedIds: visualIds, index: insertAt } = taskInsertionOrder(
+      useTaskStore.getState().tasks.filter(task => task.project_id === currentProject.id), targetTaskId, position,
+    )
 
     if (mode === 'copy') {
       let pastedIds: string[] = []
@@ -1748,9 +1772,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
       try {
         await pasteTasksOptimistically(taskRows.map((task, index) => ({
           project_id: currentProject.id, phase_id: targetPhaseId,
-          name: t(`${task.name} のコピー`, `${task.name} (Copy)`), status: task.status,
+          is_side_task: task.is_side_task, name: t(`${task.name} のコピー`, `${task.name} (Copy)`), status: task.status,
           start_date: task.start_date, end_date: task.end_date, progress: task.progress, delay_days: task.delay_days,
-          display_order: tasks.length + index, dependencies: [],
+          display_order: visualIds.length + index, dependencies: [],
         })), {
           apply: rows => {
             if (!pastedIds.length) pastedIds = rows.map(task => task.id)
@@ -1955,8 +1979,9 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     if (!currentProject) return
     const relativeTask = tasks.find(task => task.id === relativeToTaskId)
     if (!relativeTask || !canEditTask(relativeTask)) return
-    const orderedIds = tasks.map(task => task.id)
-    const index = orderedIds.indexOf(relativeToTaskId) + (position === 'below' ? 1 : 0)
+    const { orderedIds, index } = taskInsertionOrder(
+      useTaskStore.getState().tasks.filter(task => task.project_id === currentProject.id), relativeToTaskId, position,
+    )
     let insertedId: string | undefined
     try {
       await pasteTasksOptimistically([{
@@ -2055,7 +2080,7 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     const lines = rect.rowIds.map((rowId) => {
       const task = latestTasks.find((t) => t.id === rowId)
       if (!task) return rect.cols.map(() => '').join('\t')
-      return rect.cols.map((col) => getRawValue(task, col)).join('\t')
+      return rect.cols.map((col) => col === 'name' && task.is_side_task ? `!!${task.name}` : getRawValue(task, col)).join('\t')
     })
     const text = lines.join('\n')
     localCellClipboard.current = text
@@ -2449,6 +2474,13 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
     const cell = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-gantt-col]') : null
     const col = columns.find(col => col === cell?.dataset.ganttCol)
     const selected = resolveSelectionRect()
+    if (col && !(selected?.rowIds.includes(taskId) && selected.cols.includes(col))) {
+      setSelectedCell({ taskId, col })
+      setSelectedRowId(taskId)
+      setSelectedRowIds(new Set([taskId]))
+      setSelectionAnchor(null)
+      setSelectionHead(null)
+    }
     const rect = col
       ? selected?.rowIds.includes(taskId) && selected.cols.includes(col)
         ? selected
@@ -2463,7 +2495,10 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
   // Close context menus when clicking anywhere outside
   useEffect(() => {
     if (!contextMenu) return
-    const handler = () => closeContextMenu()
+    const handler = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-task-context-menu]')) return
+      closeContextMenu()
+    }
     document.addEventListener('click', handler)
     return () => document.removeEventListener('click', handler)
   }, [contextMenu, closeContextMenu])
@@ -3087,6 +3122,8 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
               : null
             return (
               <TaskRow
+                cellTextStyles={cellTextStyles}
+                dateStyle={dateStyle}
                 key={task.id}
                 collapsed={collapsedPhaseIds.has(task.id)}
                 collapseDisabled={appearanceReadOnly}
@@ -3216,6 +3253,26 @@ export function GanttLeftPanel({ collapsedPhaseIds, onTogglePhaseCollapse, appea
           : [contextMenu.taskId]
         return (
         <ContextMenu
+          onClose={closeContextMenu}
+          sideTask={tasks.find(task => task.id === contextMenu.taskId)?.is_side_task === true}
+          onToggleSideTask={() => {
+            const task = useTaskStore.getState().tasks.find(task => task.id === contextMenu.taskId)
+            closeContextMenu()
+            if (!task || !tasks.some(row => row.id === task.id && canEditTask(row))) return
+            void taskRequest('/api/tasks', { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: task.id, version: task.version, is_side_task: !task.is_side_task }),
+            }).then(async response => {
+              const result = await response.json() as { data?: Task; error?: string }
+              if (!response.ok || !result.data) throw new Error(result.error ?? '保存に失敗しました。')
+              upsertTask(result.data)
+            }).catch(error => window.alert(error instanceof Error ? error.message : '保存に失敗しました。'))
+          }}
+          cellFormatting={!appearanceReadOnly && !activeCell && onChangeCellTextStyles && contextMenu.rect.rowIds.some(taskId => !storeTasks.find(task => task.id === taskId)?.is_side_task) ? <CellTextMenu key={`${contextMenu.x}:${contextMenu.y}`}
+            cells={contextMenu.rect.rowIds.filter(taskId => !storeTasks.find(task => task.id === taskId)?.is_side_task).flatMap(taskId => contextMenu.rect.cols.map(col => ({ taskId, col })))} styles={cellTextStyles}
+            onChange={patch => {
+              onChangeCellTextStyles(contextMenu.rect.rowIds.filter(taskId => !storeTasks.find(task => task.id === taskId)?.is_side_task).flatMap(taskId => contextMenu.rect.cols.map(col => ({ taskId, col }))), patch)
+              closeContextMenu()
+            }} /> : undefined}
           onOpenAppearance={!appearanceReadOnly && onOpenAppearance
             ? () => {
               const anchor = { left: contextMenu.x, top: contextMenu.y, right: contextMenu.x, bottom: contextMenu.y }

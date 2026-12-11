@@ -191,7 +191,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
             <Button type="submit" disabled={busy || !name.trim()}>{editingId ? t('名前を保存', 'Save Name') : t('作成', 'Create')}</Button>
             {editingId && <Button type="button" variant="ghost" onClick={() => { setName(''); setEditingId('') }}>{t('取消', 'Cancel')}</Button>}
           </form>
-          <ul className="max-h-[50vh] space-y-1 overflow-y-auto">{organization[manager].map(item => <li key={item.id} className="flex items-center justify-between gap-2 text-sm">
+          <ul className="max-h-[calc(var(--app-vh)*50)] space-y-1 overflow-y-auto">{organization[manager].map(item => <li key={item.id} className="flex items-center justify-between gap-2 text-sm">
             <span className="truncate">{item.name}</span><div className="flex shrink-0 gap-1">
               <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setEditingId(item.id); setName(item.name) }}>{t('名前変更', 'Rename')}</Button>
               <Button variant="ghost" size="sm" disabled={busy} onClick={async () => {
@@ -234,7 +234,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
         <span className="min-w-0 truncate text-xs text-slate-500">{hasSelection ? t(`選択中: ${selected.length}件`, `Selected: ${selected.length}`) : t('プロジェクトを選択してください', 'Select a project')}</span>
       </div>
       {filteredProjects.length === 0 && <p className="text-sm text-slate-500 py-8 text-center">{projects.length ? t('この分類のプロジェクトはありません。', 'No projects in this category.') : t('プロジェクトがまだありません。「新規プロジェクト作成」から始めてください。', 'No projects yet. Click "New Project" to get started.')}</p>}
-    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+    <ul className="flex flex-wrap gap-4">
       {filteredProjects.map((project) => {
         const color = project.color || '#6366F1'
         const isSelected = selectedIds.includes(project.id)
@@ -245,7 +245,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
           <li
             key={project.id}
             data-selected={isSelected}
-            className={`workspace-project-card group relative flex min-h-44 flex-col overflow-hidden rounded-xl border bg-white shadow-xs transition-[transform,box-shadow,border-color,background-color] duration-150 hover:-translate-y-0.5 hover:shadow-md ${
+            className={`workspace-project-card group relative flex min-h-44 w-[22.75rem] min-w-0 max-w-full flex-col overflow-hidden rounded-xl border bg-white shadow-xs transition-[transform,box-shadow,border-color,background-color] duration-150 hover:-translate-y-0.5 hover:shadow-md ${
               isSelected ? 'border-indigo-500 ring-2 ring-indigo-200' : 'border-slate-200'
             }`}
           >

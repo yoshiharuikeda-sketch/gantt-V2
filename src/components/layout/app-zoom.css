@@ -1,0 +1,36 @@
+:root {
+  --app-zoom: 1;
+  --app-vh: calc(1dvh / var(--app-zoom));
+  --app-vw: calc(1vw / var(--app-zoom));
+  zoom: var(--app-zoom);
+}
+
+@media print {
+  :root { --app-zoom: 1 !important; }
+}
+
+/* Give portal positioners a scaled offset parent for their viewport-to-layout conversion. */
+body { position: relative; }
+
+.app-header {
+  min-height: max(3rem, calc(48px / var(--app-zoom)));
+  padding-inline-end: calc(200px / var(--app-zoom));
+}
+
+/* Keep successive zoom clicks at the same viewport coordinates and reserve their space in the header. */
+.app-header-actions {
+  position: fixed;
+  top: 8px;
+  inset-inline-end: 20px;
+  z-index: 30;
+  zoom: calc(1 / var(--app-zoom));
+}
+
+@media (max-width: 640px) {
+  .app-header {
+    padding-block-start: calc(48px / var(--app-zoom));
+    padding-inline-end: calc(16px / var(--app-zoom));
+  }
+
+  .app-header-actions { inset-inline-end: 12px; }
+}

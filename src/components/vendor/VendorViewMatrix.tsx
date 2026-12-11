@@ -73,7 +73,7 @@ export function VendorViewMatrix({ projectId, companies, tasks, onSaved }: Props
     </div>
     <p className="text-xs text-muted-foreground">{t('担当：変更不可 ／ 追加閲覧：直接選択 ／ 配下として閲覧：上位工程から継承。淡い黄色は未保存の列です。検索で隠れた変更も保存対象です。', 'Assigned: fixed / Additional View: directly selected / Inherited: inherited from a parent task. Highlighted yellow columns have unsaved changes; changes hidden by search will also be saved.')}</p>
     {!vendors.length ? <p className="text-sm text-muted-foreground">{t('会社を追加すると閲覧範囲を設定できます。', 'Add a company to configure view scopes.')}</p> : !visibleVendors.length ? <p className="text-sm text-muted-foreground">{t('該当する会社がありません。', 'No matching companies.')}</p> :
-      <div className="max-h-[65vh] overflow-auto rounded-lg border">
+      <div className="max-h-[calc(var(--app-vh)*65)] overflow-auto rounded-lg border">
         <table className="w-full border-separate border-spacing-0 text-sm">
           <thead className="sticky top-0 z-20">
             <tr><th scope="col" className="sticky left-0 z-30 min-w-64 border-b border-r bg-slate-100 p-3 text-left">{t('工程', 'Task')}</th>

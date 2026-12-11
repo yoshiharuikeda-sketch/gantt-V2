@@ -1,3 +1,5 @@
+import { revealSideTasks } from '@/hooks/useProjectViewState'
+import { sideTaskInput } from '@/lib/utils/sideTasks'
 import { TaskEditSession } from '@/lib/utils/taskEditSession'
 import { projectHistory, resetEditHistories } from '@/lib/utils/editHistory'
 import { useTaskStore } from '@/store/taskStore'
@@ -37,6 +39,11 @@ export function taskEditSession(projectId: string) { return sessions.get(project
 export function taskRequest(input: string, init: RequestInit): Promise<Response> {
   const projectId = useProjectStore.getState().currentProject?.id
   if (!projectId) return Promise.reject(new Error('プロジェクトが選択されていません。'))
+  if (input === '/api/tasks' && typeof init.body === 'string' && (init.method === 'POST' || init.method === 'PATCH')) {
+    const body = JSON.parse(init.body) as Partial<Task> & { tasks?: Partial<Task>[] }
+    const rows = body.tasks ?? [body]
+    if (rows.some(row => sideTaskInput(row).is_side_task)) revealSideTasks(projectId)
+  }
   const session = sessions.get(projectId) ?? initializeTaskEdits(projectId, useTaskStore.getState().tasks)
   return session.request(input, init)
 }

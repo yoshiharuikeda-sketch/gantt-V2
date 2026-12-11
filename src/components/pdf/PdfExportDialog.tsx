@@ -14,9 +14,10 @@ import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
 import { DEFAULT_ELAPSED_TIME, ELAPSED_TIME_UNITS, elapsedHeaderCaption, isElapsedTimeActive, validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings, type ElapsedTimeUnit } from '@/lib/utils/elapsedTime'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { elapsedUnitLabel, pdfColumnLabel } from '@/lib/i18n/messages'
-import { pdfHeaderTexts, PDF_COLUMN_ORDER, MAX_LOGO_LENGTH, dateDay, parsePdfSettings, taskDateRange, sourceTasks, type PdfExportSettings, type PdfPreset, type PdfTask } from '@/lib/pdf/exportSettings'
+import { pdfHeaderTexts, pdfPresetSettings, PDF_COLUMN_ORDER, MAX_LOGO_LENGTH, dateDay, parsePdfSettings, taskDateRange, sourceTasks, type PdfExportSettings, type PdfPreset, type PdfTask } from '@/lib/pdf/exportSettings'
 import { loadPdfPresets, savePdfPresets } from '@/lib/pdf/presetStorage'
 import type { Project, Snapshot } from '@/types'
+import { GanttTextSettingsControls, useGanttTextSettings } from '@/components/gantt/GanttTextSettings'
 import { PdfPreview } from './PdfPreview'
 
 const inputClass = 'min-w-0 max-w-full w-full rounded-md border border-input bg-background px-3 py-2 text-sm'
@@ -53,13 +54,14 @@ export function PdfExportDialog() {
   const t = useT()
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger render={<Button variant="outline" size="sm" disabled={!project || !userId} />}><FileDown className="size-4" />{t('PDF出力', 'Export PDF')}</DialogTrigger>
-    <DialogContent aria-describedby={undefined} className="flex h-[92dvh] flex-col sm:max-w-[96vw] lg:max-w-[1500px]">
+    <DialogContent aria-describedby={undefined} className="flex h-[calc(var(--app-vh)*92)] flex-col sm:max-w-[calc(var(--app-vw)*96)] lg:max-w-[1500px]">
       <DialogTitle>{t('工程表のPDF出力', 'Export Schedule to PDF')}</DialogTitle>
       {open && project && userId && <PdfExportForm key={`${userId}:${project.id}`} project={project} userId={userId} />}
     </DialogContent>
   </Dialog>
 }
 function PdfExportForm({ project, userId }: { project: Project; userId: string }) {
+  const textSettings = useGanttTextSettings()
   const locale = useLocale()
   const t = useT()
   const liveTasks = useVendorFilter().filter(task => task.project_id === project.id)
@@ -130,7 +132,7 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       const parsed = parsePdfSettings({ ...settings, collapsedPhaseIds: [...collapsedPhaseIds] }, locale)
       const existing = presets.find(p => p.name === presetName.trim())
       if (!validSource || missingCount) throw new Error(t('出力元・タスクの選択を確認してください。', 'Please check the source and selected tasks.'))
-      const preset = { id: existing?.id ?? crypto.randomUUID(), name: presetName.trim(), settings: parsed, taskNames: taskNamesFor(parsed.taskIds) }
+      const preset = { id: existing?.id ?? crypto.randomUUID(), name: presetName.trim(), settings: pdfPresetSettings(parsed), taskNames: taskNamesFor(parsed.taskIds) }
       const next = [...presets.filter(p => p.id !== preset.id), preset]
       savePdfPresets(storageKey, next); setPresets(next); setPresetId(preset.id); setNotice(existing ? t('設定を上書き保存しました。', 'Preset overwritten.') : t('設定を保存しました。', 'Preset saved.'))
     } catch (e) { setError(e instanceof Error ? e.message : t('設定を保存できませんでした。', 'Failed to save preset.')) }
@@ -139,12 +141,10 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
     setPresetId(id)
     const preset = presets.find(p => p.id === id)
     if (preset) {
-      const source = snapshots.find(snapshot => snapshot.id === preset.settings.sourceId)
-      const available = preset.settings.sourceId === 'current' ? liveTasks : source && canUseSnapshots ? toSnapshotTasks(source) : null
-      const ids = new Set(available?.map(task => task.id))
+      const ids = new Set(tasks.map(task => task.id))
       setMissingReviewError('')
-      setMissingReviewOpen(available !== null && preset.settings.taskIds.some(taskId => !ids.has(taskId)))
-      logoRevision.current++; setLogoLoading(false); setSettings({ ...preset.settings, headingLocale: preset.settings.headingLocale ?? locale }); setPreviewAutoUpdate(value => value + 1); setPresetName(preset.name); setError(''); setNotice(t('設定を読み込みました。', 'Preset loaded.'))
+      setMissingReviewOpen(validSource && preset.settings.taskIds.some(taskId => !ids.has(taskId)))
+      logoRevision.current++; setLogoLoading(false); setSettings({ ...preset.settings, sourceId: settings.sourceId, headingLocale: preset.settings.headingLocale ?? locale }); setPreviewAutoUpdate(value => value + 1); setPresetName(preset.name); setError(''); setNotice(t('設定を読み込みました。', 'Preset loaded.'))
     }
   }
   function resolveMissingTasks(overwrite: boolean) {
@@ -155,7 +155,7 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       if (overwrite) {
         if (!selectedPreset || !validSource) throw new Error(t('保存設定と出力元を選び直してください。', 'Please reselect the saved preset and source.'))
         const parsed = parsePdfSettings(nextSettings, locale)
-        const replacement = { ...selectedPreset, settings: parsed, taskNames: taskNamesFor(taskIds) }
+        const replacement = { ...selectedPreset, settings: pdfPresetSettings(parsed), taskNames: taskNamesFor(taskIds) }
         const next = presets.map(preset => preset.id === replacement.id ? replacement : preset)
         savePdfPresets(storageKey, next)
         setPresets(next)
@@ -198,7 +198,7 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       const parsed = parsePdfSettings({ ...settings, collapsedPhaseIds: [...collapsedPhaseIds] }, locale)
       if (!validSource || missingCount) throw new Error(t('出力元・タスクの選択を確認してください。', 'Please check the source and selected tasks.'))
       setExporting(true)
-      const response = await fetch(`/api/projects/${project.id}/pdf`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { ...parsed, locale }, appearance }) })
+      const response = await fetch(`/api/projects/${project.id}/pdf`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ settings: { ...parsed, textSettings, locale }, appearance }) })
       if (!response.ok) { const body = await response.json(); throw new Error(body.error ?? t('PDFを出力できませんでした。', 'Failed to export PDF.')) }
       const blob = await response.blob(), url = URL.createObjectURL(blob), anchor = document.createElement('a')
       anchor.href = url; anchor.download = `${project.name}_${versionName}.pdf`.replace(/[\\/:*?"<>|]/g, '_'); document.body.append(anchor); anchor.click(); anchor.remove()
@@ -216,11 +216,11 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   if (!appearanceReady) previewReason = appearanceStatus?.error || t('表示設定を読み込み・保存しています…', 'Loading or saving display settings…')
   const effectiveElapsed: ElapsedTimeSettings = settings.elapsedTime ?? appearance.elapsedTime ?? DEFAULT_ELAPSED_TIME
   const updateElapsed = (patch: Partial<ElapsedTimeSettings>) => update({ elapsedTime: { ...effectiveElapsed, ...patch } })
-  const header = pdfHeaderTexts(project, settings, settings.headingLocale ?? locale)
-  const previewPayload = JSON.stringify({ settings: { ...settings, collapsedPhaseIds: [...collapsedPhaseIds], locale }, appearance })
+  const header = pdfHeaderTexts(project, settings)
+  const previewPayload = JSON.stringify({ settings: { ...settings, textSettings, collapsedPhaseIds: [...collapsedPhaseIds], locale }, appearance })
   return <>
     <Dialog open={missingReviewOpen} onOpenChange={setMissingReviewOpen}>
-      <DialogContent className="flex max-h-[80dvh] flex-col sm:max-w-lg">
+      <DialogContent className="flex max-h-[calc(var(--app-vh)*80)] flex-col sm:max-w-lg">
         <DialogTitle>{t('見つからないタスクの確認', 'Review Missing Tasks')}</DialogTitle>
         <DialogDescription>{t(
           `「${selectedPreset?.name ?? '出力設定'}」のタスク${missingCount}件が現在の出力元にありません。一覧を確認し、除外した内容で保存設定を上書きするか選択してください。`,
@@ -240,9 +240,14 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
     </Dialog>
     <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)] gap-4 overflow-y-auto lg:grid-cols-[minmax(0,460px)_minmax(0,1fr)] lg:overflow-hidden">
     <div className="min-h-0 min-w-0 space-y-3 pr-1 lg:overflow-y-auto">
-      <section className="rounded-lg border border-border bg-muted/20 p-3" aria-label={t('保存済みの出力設定を選択', 'Select saved export preset')}>
+      <PdfSettingsSection title={t('出力設定', 'Export Presets')} defaultOpen
+        summary={selectedPreset ? t(`選択中：${selectedPreset.name}`, `Selected: ${selectedPreset.name}`) : t('保存済み設定の選択・保存・削除', 'Select, save, or delete presets')}>
         <label className="grid gap-1 text-xs">{t('保存済みの出力設定', 'Saved Presets')}<select className={inputClass} value={presetId} onChange={e => applyPreset(e.target.value)}><option value="">{t('設定を選択', 'Select a preset')}</option>{presets.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-      </section>
+        <div className="flex flex-wrap gap-2"><input className={`${inputClass} min-w-0 flex-1`} aria-label={t('出力設定名', 'Preset name')} placeholder={t('出力設定名（例：月次報告・A3）', 'Preset name (e.g., Monthly Report - A3)')} maxLength={60} value={presetName} onChange={e => setPresetName(e.target.value)} />
+          <Button variant="outline" disabled={exporting || logoLoading} onClick={savePreset}><Save className="size-4" />{t('設定を保存', 'Save Preset')}</Button></div>
+        <p className="text-xs text-muted-foreground">{t('同名の設定は上書きします。', 'Saving with the same name overwrites the preset.')}</p>
+        <Button variant="outline" aria-label={t('保存した出力設定を削除', 'Delete saved export preset')} disabled={!presetId || exporting} onClick={deletePreset}><Trash2 className="size-4" />{t('選択中の設定を削除', 'Delete Selected Preset')}</Button>
+      </PdfSettingsSection>
       {(!validSource || missingCount > 0) && <div role="alert" className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
         <p>{!validSource
           ? t('保存設定の出力元が利用できません。「出力範囲」で出力元を選び直してください。', 'The source for this preset is unavailable. Please choose another source under "Export Range".')
@@ -283,36 +288,30 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       <label className="grid gap-1 text-xs">{t('タイトル', 'Title')}<input className={inputClass} maxLength={MAX_PROJECT_TITLE_LENGTH} value={settings.title ?? ''} onChange={event => update({ title: event.target.value })} placeholder={t('例：全体工程表、週間工程表、試運転工程表', 'e.g., Master Schedule, Weekly Schedule, Commissioning Plan')} /><span className="text-muted-foreground">{t('PDFの中央上部に表示します。未入力の場合はタイトルを表示しません。', 'Displayed at the top center of the PDF. Leave blank to hide the title.')}</span></label>
       <section className="space-y-2" aria-label={t('PDFヘッダーの表示文字', 'PDF header text')}>
         <h3 className="text-sm font-medium">{t('PDFヘッダーの表示文字', 'PDF Header Text')}</h3>
+        <label className="grid gap-1 text-xs">{t('工事番号', 'Project No.')}<input className={inputClass} maxLength={120} value={header.projectNumber} onChange={event => update({ projectNumberText: event.target.value })} /></label>
+        <label className="grid gap-1 text-xs">{t('クライアント', 'Client')}<input className={inputClass} maxLength={120} value={header.clientName} onChange={event => update({ clientText: event.target.value })} /></label>
         <label className="grid gap-1 text-xs">{t('プロジェクト名', 'Project Name')}<input className={inputClass} maxLength={120} value={header.projectName} onChange={event => update({ projectName: event.target.value })} /></label>
-        <label className="grid gap-1 text-xs">{t('クライアント行（ラベルを含む）', 'Client Line (including label)')}<input className={inputClass} maxLength={120} value={header.clientName} onChange={event => update({ clientText: event.target.value })} /></label>
-        <label className="grid gap-1 text-xs">{t('工事番号行（ラベルを含む）', 'Project No. Line (including label)')}<input className={inputClass} maxLength={120} value={header.projectNumber} onChange={event => update({ projectNumberText: event.target.value })} /></label>
       </section>
       <section className="space-y-2" aria-label={t('会社ロゴのアップロード', 'Upload company logo')}>
         <h3 className="text-sm font-medium">{t('会社ロゴ', 'Company Logo')}</h3><div className="flex flex-wrap items-center gap-2"><label className="flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs"><Upload className="size-4" /><input className="min-w-0 max-w-full text-xs" type="file" accept="image/png,image/jpeg" aria-label={t('会社ロゴをアップロード', 'Upload company logo')} disabled={logoLoading || exporting} onChange={e => { void uploadLogo(e.target.files?.[0]); e.target.value = '' }} /></label>{settings.logo && <Button variant="ghost" size="sm" onClick={() => { logoRevision.current++; setLogoLoading(false); update({ logo: null }) }}><X className="size-4" />{t('ロゴを外す', 'Remove Logo')}</Button>}</div>
       </section>
       <section className="rounded-lg border border-border bg-muted/30 p-3" aria-label={t('PDFヘッダー', 'PDF header preview')}>
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)] items-baseline gap-2">
-          <p className="truncate text-xs">{header.projectName}</p>
-          <h3 className="truncate text-center text-base font-semibold">{settings.title?.trim()}</h3>
-          <div className="flex min-w-0 justify-end">{settings.logo && <Image src={settings.logo} alt={t('会社ロゴ', 'Company logo')} width={110} height={30} unoptimized className="h-auto max-h-[30px] w-auto max-w-full object-contain" />}</div>
-        </div>
-        <div className="mt-1 flex items-end justify-between gap-4">
-          <div className="min-w-0 text-xs text-muted-foreground">
-            {header.clientName && <p className="truncate">{header.clientName}</p>}
-            {header.projectNumber && <p className="mt-1 truncate">{header.projectNumber}</p>}
-          </div>
-          <p className="max-w-[27%] truncate text-right text-xs">{versionName}</p>
+        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1">
+          <p className="col-span-2 truncate text-xs">{[header.projectNumber, header.clientName].filter(Boolean).join('　')}</p>
+          <h3 className="col-start-2 row-start-2 truncate text-center text-base font-semibold">{settings.title?.trim()}</h3>
+          <div className="col-start-3 row-span-2 row-start-1 flex min-w-0 justify-end self-start">{settings.logo && <Image src={settings.logo} alt={t('会社ロゴ', 'Company logo')} width={110} height={30} unoptimized className="h-auto max-h-[30px] w-auto max-w-full object-contain" />}</div>
+          <p className={`${settings.title?.trim() ? 'col-start-1' : 'col-span-2'} row-start-2 truncate text-[18px] leading-tight text-muted-foreground`}>{header.projectName}</p>
+          <p className="col-start-3 row-start-3 truncate text-right text-xs">{versionName}</p>
         </div>
       </section>
       </PdfSettingsSection>
       <PdfSettingsSection
         title={t('表示・装飾', 'Display & Styling')}
         summary={t(
-          `${settings.columns.length}列 ・ ${!settings.showTodayLine ? '基準線なし' : settings.referenceLine === 'progress' ? '稲妻線' : '今日の日付線'}${isElapsedTimeActive(effectiveElapsed) ? ` ・ ${elapsedHeaderCaption(effectiveElapsed, 'ja')}` : ''} ・ 区切り${settings.separatorHeight ?? 26}pt`,
-          `${settings.columns.length} col${settings.columns.length === 1 ? '' : 's'} · ${!settings.showTodayLine ? 'No ref. line' : settings.referenceLine === 'progress' ? 'Progress line' : 'Today line'}${isElapsedTimeActive(effectiveElapsed) ? ` · ${elapsedHeaderCaption(effectiveElapsed, 'en')}` : ''} · Divider ${settings.separatorHeight ?? 26}pt`,
+          `${!settings.showTodayLine ? '基準線なし' : settings.referenceLine === 'progress' ? '稲妻線' : '今日の日付線'}${isElapsedTimeActive(effectiveElapsed) ? ` ・ ${elapsedHeaderCaption(effectiveElapsed, 'ja')}` : ''} ・ 区切り${settings.separatorHeight ?? 26}pt`,
+          `${!settings.showTodayLine ? 'No ref. line' : settings.referenceLine === 'progress' ? 'Progress line' : 'Today line'}${isElapsedTimeActive(effectiveElapsed) ? ` · ${elapsedHeaderCaption(effectiveElapsed, 'en')}` : ''} · Divider ${settings.separatorHeight ?? 26}pt`,
         )}
       >
-      <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('表示列', 'Visible Columns')}</legend><div className="flex flex-wrap gap-4">{PDF_COLUMN_ORDER.map(key => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-indigo-600" disabled={key === 'name'} checked={settings.columns.includes(key)} onChange={e => update({ columns: PDF_COLUMN_ORDER.filter(column => column === key ? e.target.checked : settings.columns.includes(column)) })} />{pdfColumnLabel(key, locale)}</label>)}</div></fieldset>
       <div className="space-y-2">
         <label className="grid gap-1 text-xs">{t('基準線', 'Reference Line')}<select className={inputClass} value={!settings.showTodayLine ? 'none' : settings.referenceLine ?? 'today'} onChange={event => update({ showTodayLine: event.target.value !== 'none', referenceLine: event.target.value === 'progress' ? 'progress' : 'today' })}><option value="none">{t('表示しない', 'Hidden')}</option><option value="today">{t('今日の日付線', 'Today Line')}</option><option value="progress">{t('稲妻線', 'Progress Line')}</option></select></label>
       </div>
@@ -357,21 +356,17 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
         </div>
       </section>
       </PdfSettingsSection>
-      <PdfSettingsSection title={t('表示タスク', 'Tasks to Include')} summary={t(`${selectedCount} / ${tasks.length}件を選択`, `${selectedCount} / ${tasks.length} selected`)}>
+      <PdfSettingsSection title={t('文字・日付', 'Text & Dates')} summary={t(`タスクパネル ${textSettings.panel}px ・ チャート ${textSettings.chart}px`, `Task panel ${textSettings.panel}px · Chart ${textSettings.chart}px`)}><GanttTextSettingsControls /></PdfSettingsSection>
+      <PdfSettingsSection title={t('表示列・表示タスク', 'Visible Columns & Tasks')} summary={t(`${settings.columns.length}列 ・ ${selectedCount} / ${tasks.length}件を選択`, `${settings.columns.length} columns · ${selectedCount} / ${tasks.length} selected`)}>
+      <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('表示列', 'Visible Columns')}</legend><div className="flex flex-wrap gap-4">{PDF_COLUMN_ORDER.map(key => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-indigo-600" disabled={key === 'name'} checked={settings.columns.includes(key)} onChange={e => update({ columns: PDF_COLUMN_ORDER.filter(column => column === key ? e.target.checked : settings.columns.includes(column)) })} />{pdfColumnLabel(key, locale)}</label>)}</div></fieldset>
       <section className="space-y-2" aria-label={t('表示タスクの選択', 'Select tasks to include')}>
         <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{t(`表示タスク（${selectedCount} / ${tasks.length}）`, `Tasks to Include (${selectedCount} / ${tasks.length})`)}</h3><div className="flex gap-2"><Button variant="outline" size="xs" onClick={() => update({ taskIds: tasks.map(task => task.id) })}>{t('すべて選択', 'Select All')}</Button><Button variant="outline" size="xs" onClick={() => update({ taskIds: [] })}>{t('すべて解除', 'Clear All')}</Button><Button variant="outline" size="xs" onClick={() => update({ taskIds: tasks.filter(task => task.start_date && task.end_date && dateDay(task.end_date) >= dateDay(settings.startDate) && dateDay(task.start_date) <= dateDay(settings.endDate)).map(task => task.id) })}>{t('期間内を選択', 'Select in Range')}</Button></div></div>
         <input className={inputClass} placeholder={t('タスク名で絞り込み', 'Filter by task name')} aria-label={t('出力タスクを検索', 'Filter tasks to export')} value={taskSearch} onChange={e => setTaskSearch(e.target.value)} />
         <div className="max-h-52 overflow-y-auto rounded-md border border-border">{matches.map(task => <label key={task.id} className="grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 border-b border-border px-3 py-2 text-xs last:border-b-0 hover:bg-accent"><input type="checkbox" className="shrink-0 accent-indigo-600" checked={selectedIds.has(task.id)} onChange={e => update({ taskIds: e.target.checked ? [...settings.taskIds, task.id] : settings.taskIds.filter(id => id !== task.id) })} /><span className="text-muted-foreground">{task.wbs}</span><span className="min-w-0 [overflow-wrap:anywhere]" style={{ paddingLeft: Math.min(task.depth, 5) * 8 }}>{task.name || t('名称未設定', 'Untitled')}</span><span className="col-start-3 min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{task.start_date || '-'} {locale === 'en' ? '–' : '〜'} {task.end_date || '-'}</span></label>)}{!matches.length && <p className="p-3 text-sm text-muted-foreground">{t('該当するタスクがありません。', 'No matching tasks.')}</p>}</div>
       </section>
       </PdfSettingsSection>
-      <PdfSettingsSection title={t('設定の保存・管理', 'Save & Manage Presets')} summary={presetId ? t(`選択中：${presets.find(preset => preset.id === presetId)?.name ?? '保存設定'}`, `Selected: ${presets.find(preset => preset.id === presetId)?.name ?? 'Saved preset'}`) : t('現在の設定を名前付きで保存', 'Save current settings as a named preset')}>
-        <div className="flex flex-wrap gap-2"><input className={`${inputClass} min-w-0 flex-1`} aria-label={t('出力設定名', 'Preset name')} placeholder={t('出力設定名（例：月次報告・A3）', 'Preset name (e.g., Monthly Report - A3)')} maxLength={60} value={presetName} onChange={e => setPresetName(e.target.value)} />
-          <Button variant="outline" disabled={exporting || logoLoading} onClick={savePreset}><Save className="size-4" />{t('設定を保存', 'Save Preset')}</Button></div>
-        <p className="text-xs text-muted-foreground">{t('同名の設定は上書きします。', 'Saving with the same name overwrites the preset.')}</p>
-        <Button variant="outline" aria-label={t('保存した出力設定を削除', 'Delete saved export preset')} disabled={!presetId || exporting} onClick={deletePreset}><Trash2 className="size-4" />{t('選択中の設定を削除', 'Delete Selected Preset')}</Button>
-      </PdfSettingsSection>
     </div>
-    {appearanceReady ? <PdfPreview key={project.id} autoUpdateToken={previewAutoUpdate} projectId={project.id} payload={previewPayload} disabledReason={previewReason} />
+    {appearanceReady ? <PdfPreview key={project.id} autoUpdateToken={JSON.stringify([previewAutoUpdate, textSettings.panel, textSettings.chart, textSettings.panelDateStyle])} projectId={project.id} payload={previewPayload} disabledReason={previewReason} />
       : <div role="status" className="p-3 text-sm text-muted-foreground">{previewReason}
         {appearanceStatus?.error && <Button variant="outline" size="sm" onClick={() => { void useBarAppearanceStore.getState().load(project.id) }}>{t('再読み込み', 'Reload')}</Button>}
       </div>}

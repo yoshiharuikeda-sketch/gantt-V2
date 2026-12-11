@@ -1,10 +1,42 @@
 'use client'
 
-import { useEffect, useEffectEvent, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { useT } from '@/components/i18n/LocaleController'
+import { getAppScale } from '@/lib/utils/appZoom'
 
-export function PdfPreview({ projectId, payload, disabledReason, autoUpdateToken }: { autoUpdateToken: number; projectId: string; payload: string; disabledReason: string }) {
+function PdfPreviewFrame({ url, stale }: { url: string; stale: boolean }) {
+  const t = useT()
+  const container = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ width: 0, height: 0 })
+  useLayoutEffect(() => {
+    const element = container.current
+    if (!element) return
+    const measure = () => {
+      // Layout dimensions exclude the dialog's opening animation transform.
+      const style = getComputedStyle(element)
+      const width = parseFloat(style.width) * getAppScale()
+      const height = parseFloat(style.height) * getAppScale()
+      setSize(previous => previous.width === width && previous.height === height ? previous : { width, height })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [])
+  // Native PDF viewers need an unscaled viewport; measure its physical size before cancelling app zoom.
+  return <div ref={container} className="absolute inset-0 overflow-hidden">
+    <iframe title={t('工程表のPDFプレビュー', 'Schedule PDF preview')} src={`${url}#toolbar=0&view=FitH`} tabIndex={stale ? -1 : undefined} aria-hidden={stale || undefined}
+      style={{ zoom: 'calc(1 / var(--app-zoom))', width: size.width, height: size.height }}
+      className={`absolute left-0 top-0 border-0 ${stale ? 'pointer-events-none select-none blur-sm' : ''}`} />
+  </div>
+}
+
+export function PdfPreview({ projectId, payload, disabledReason, autoUpdateToken }: { autoUpdateToken: number | string; projectId: string; payload: string; disabledReason: string }) {
   const t = useT()
   const [result, setResult] = useState<{ payload: string; url: string } | null>(null)
   const [loading, setLoading] = useState(false)
@@ -64,8 +96,7 @@ export function PdfPreview({ projectId, payload, disabledReason, autoUpdateToken
     </div>
     {status && !stale && <p role="status" className="shrink-0 p-3 text-xs text-muted-foreground">{status}</p>}
     {result && <div className="relative min-h-96 min-w-0 flex-1 lg:min-h-0">
-      <iframe title={t('工程表のPDFプレビュー', 'Schedule PDF preview')} src={`${result.url}#toolbar=0&view=FitH`} tabIndex={stale ? -1 : undefined} aria-hidden={stale || undefined}
-        className={`h-full min-h-96 w-full border-0 lg:min-h-0 ${stale ? 'pointer-events-none select-none blur-sm' : ''}`} />
+      <PdfPreviewFrame url={result.url} stale={stale} />
       {stale && <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/20 p-4">
         <div className="flex max-w-sm flex-col items-center gap-4 rounded-xl border border-border bg-background/95 p-5 text-center shadow-2xl backdrop-blur-md">
           <p role="status" className="text-sm text-muted-foreground">{disabledReason || (loading ? t('プレビューを生成しています…', 'Generating preview…') : error || t('設定が変更されています。', 'Settings have changed.'))}</p>

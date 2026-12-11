@@ -1,5 +1,6 @@
 'use client'
 
+import { getLayoutViewport, toLayoutPixels } from '@/lib/utils/appZoom'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -191,8 +192,8 @@ export function TodayLine({
     const element = menuRef.current
     if (!menu || !element) return
     const bounds = element.getBoundingClientRect()
-    element.style.left = `${Math.max(8, Math.min(menu.x, window.innerWidth - bounds.width - 8))}px`
-    element.style.top = `${Math.max(8, Math.min(menu.y, window.innerHeight - bounds.height - 8))}px`
+    element.style.left = `${Math.max(8, Math.min(toLayoutPixels(menu.x), getLayoutViewport().width - toLayoutPixels(bounds.width) - 8))}px`
+    element.style.top = `${Math.max(8, Math.min(toLayoutPixels(menu.y), getLayoutViewport().height - toLayoutPixels(bounds.height) - 8))}px`
     element.querySelector('button')?.focus()
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !element.contains(event.target)) setMenu(null) }
     const dismiss = () => setMenu(null)
@@ -251,8 +252,8 @@ export function TodayLine({
       </div>
     )}
     {menu && createPortal(<div ref={menuRef} role="menu" aria-label={t('今日の日付線の設定', 'Today line settings')}
-      className="fixed z-50 max-w-[calc(100vw-16px)] rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-      style={{ left: menu.x, top: menu.y }} onContextMenu={event => event.preventDefault()}
+      className="fixed z-50 max-w-[calc(calc(var(--app-vw)*100)-16px)] rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
+      style={{ left: toLayoutPixels(menu.x), top: toLayoutPixels(menu.y) }} onContextMenu={event => event.preventDefault()}
       onKeyDown={event => {
         if (event.key === 'Escape' || event.key === 'Tab') {
           event.preventDefault(); setMenu(null); lineRef.current?.focus({ preventScroll: true })
@@ -261,7 +262,7 @@ export function TodayLine({
       <button type="button" role="menuitem" className="rounded px-3 py-2 hover:bg-accent focus:bg-accent focus:outline-none" onClick={openEditor}>{t('線種・色・日付表示を変更…', 'Change style, color, or date…')}</button>
     </div>, document.body)}
     <Dialog open={editing} onOpenChange={open => { setEditing(open); if (!open) lineRef.current?.focus({ preventScroll: true }) }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+      <DialogContent className="max-h-[calc(calc(var(--app-vh)*100)-2rem)] overflow-y-auto">
         <DialogTitle>{t('今日の日付線の表示設定', 'Today Line Appearance')}</DialogTitle>
         <DialogDescription>{t('変更はすぐに反映され、プロジェクト共通の設定としてデータベースに保存されます。', 'Changes apply immediately and are saved as shared project settings.')}</DialogDescription>
         <TodayLineStyleControls

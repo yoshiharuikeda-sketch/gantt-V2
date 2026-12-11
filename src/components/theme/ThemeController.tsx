@@ -51,7 +51,7 @@ export function ThemeSelector() {
   const t = useT()
   return <label className="workspace-muted flex items-center gap-2 text-xs">
     <select aria-label={t('画面テーマ', 'Theme')} value={preference}
-      className="max-w-40 rounded-md border border-border bg-background px-2 py-1.5 text-foreground"
+      className="h-8 w-20 rounded-md border border-border bg-background px-2 text-xs text-foreground shadow-xs focus-visible:outline-2 focus-visible:outline-primary"
       onChange={event => {
         const next = readThemePreference(event.target.value)
         try { localStorage.setItem(THEME_STORAGE_KEY, next) } catch {}

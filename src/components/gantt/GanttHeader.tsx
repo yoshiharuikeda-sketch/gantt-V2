@@ -131,7 +131,7 @@ export function GanttHeader({ axis, columns, foldedRanges, elapsedTime, calendar
             if (event.shiftKey) { if (!anchor.current) anchor.current = column; setSelection(extend(anchor.current, next)) }
           }}>{isDay && calendarStyle.showWeekdays ? (
             <span className="pointer-events-none flex flex-col items-center justify-center leading-tight">
-              <span className="text-[11px] font-medium">{column.label}</span>
+              <span data-date-label className="text-[11px] font-medium">{column.label}</span>
               <span className="text-[9px] opacity-85">{column.weekdayLabel}</span>
             </span>
           ) : (

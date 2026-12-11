@@ -82,6 +82,7 @@ export type Task = {
   phase_id: string | null
   parent_task_id: string | null
   name: string
+  is_side_task?: boolean
   description: string | null
   assignee_id: string | null
   assigned_company_id?: string | null
@@ -103,6 +104,7 @@ export type Task = {
 
 export type TaskSnapshot = {
   readonly task_id: string
+  readonly is_side_task?: boolean
   readonly task_name: string
   readonly phase_id: string | null
   readonly parent_task_id: string | null

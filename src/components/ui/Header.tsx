@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ThemeSelector } from '@/components/theme/ThemeController'
+import { HeaderActionsMenu } from '@/components/layout/HeaderActionsMenu'
 import { useT } from '@/components/i18n/LocaleController'
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
@@ -30,7 +30,7 @@ export function Header({
 
   return (
     <header
-      className="workspace-surface workspace-border flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4 sm:px-5"
+      className="app-header workspace-surface workspace-border flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1 sm:px-5"
     >
       <Link href="/" className="flex items-center gap-2 text-base font-semibold text-slate-800 hover:text-indigo-600 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600" aria-label={t('GanttV2 — ダッシュボードへ戻る', 'GanttV2 — Back to dashboard')}>
         <ChartNoAxesGantt className="workspace-brand size-5" aria-hidden="true" />GanttV2
@@ -40,8 +40,8 @@ export function Header({
         <Link href="/" className="shrink-0 hover:text-foreground">{t('プロジェクト一覧', 'Projects')}</Link>
         {pathname.startsWith('/projects/') && project && <><ChevronRight className="size-3 shrink-0" aria-hidden="true" /><span className="truncate">{project.name}</span></>}
       </nav>
-      <div className="flex items-center gap-2">
-        <ThemeSelector />
+      <div className="app-header-actions flex items-center gap-2">
+        <HeaderActionsMenu />
         <NotificationBell />
         <button
           type="button"

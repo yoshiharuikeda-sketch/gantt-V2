@@ -1,3 +1,6 @@
+import { formatTaskPanelDate } from '../utils/ganttTextSettings.ts'
+import { cellTextStyle, validCellColumn } from '../utils/cellTextStyle.ts'
+import { pdfBarDateLabels, PDF_BAR_DATE_SIZE, type PdfDateBar } from './barDateLabels.ts'
 import { readFile } from 'node:fs/promises'
 import path from 'node:path'
 import { PDFDocument, LineCapStyle, rgb, type Color, type PDFPage, type PDFFont } from 'pdf-lib'
@@ -116,7 +119,9 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   const font = await doc.embedFont(await fontBytes, { subset: false, features: { locl: false } })
   const locale: Locale = settings.locale ?? 'ja'
   const headingLocale: Locale = settings.headingLocale ?? locale
-  const header = pdfHeaderTexts(project, settings, headingLocale)
+  const panelFontSize = 8 * (settings.textSettings?.panel ?? 12) / 12
+  const chartFontSize = 7 * (settings.textSettings?.chart ?? 12) / 12
+  const header = pdfHeaderTexts(project, settings)
   const title = settings.title?.trim() || ''
   const hasTitle = !!settings.title?.trim()
   doc.setTitle(`${hasTitle ? `${title} - ` : ''}${project.name} - ${versionName}`)
@@ -151,15 +156,12 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   const tableWidth = sum * scale, chartX = margin + tableWidth, chartWidth = available - tableWidth
   const totalDays = dateDay(settings.endDate) - dateDay(settings.startDate) + 1
   const dayWidth = chartWidth / totalDays
-  const drawBarDates = (page: PDFPage, start: string | null, end: string | null, left: number, barWidth: number, y: number) => {
-    if (!start || !end) return
-    const startLabel = start.slice(5).replace('-', '/'), endLabel = end.slice(5).replace('-', '/')
-    const startWidth = font.widthOfTextAtSize(startLabel, 5), endWidth = font.widthOfTextAtSize(endLabel, 5)
-    const narrow = barWidth < startWidth + endWidth + 3
-    const startX = Math.max(chartX, left - (narrow ? startWidth + 1 : 0))
-    const endX = Math.min(chartX + chartWidth - endWidth, left + barWidth - (narrow ? -1 : endWidth))
-    page.drawText(startLabel, { x: startX, y, size: 5, font, color: colors.muted })
-    page.drawText(endLabel, { x: endX, y, size: 5, font, color: colors.muted })
+  const drawDateLabels = (page: PDFPage, bars: PdfDateBar[], collapsed = false) => {
+    const labels = pdfBarDateLabels(bars, text => font.widthOfTextAtSize(text, PDF_BAR_DATE_SIZE), { left: chartX, right: chartX + chartWidth }, collapsed)
+    for (const label of labels) page.drawText(label.text, { x: label.x, y: label.y, size: PDF_BAR_DATE_SIZE, font, color: colors.ink })
+  }
+  const drawBarDates = (page: PDFPage, start: string | null, end: string | null, left: number, barWidth: number, y: number, singleDate = false) => {
+    if (start && end) drawDateLabels(page, [{ startDate: start, endDate: end, x: left, width: barWidth, y, lane: 0, showDates: true, singleDate }])
   }
   const elapsedSpans = activeElapsed ? elapsedPdfSpans(settings.startDate, settings.endDate, dayWidth, activeElapsed, headingLocale) : []
   const todayOffset = pdfTodayLineOffset(settings)
@@ -171,28 +173,21 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   for (let index = 0; index < pages; index++) {
     const page = doc.addPage(size), currentRows = pageRows[index]
     const sideWidth = available * .27, centerWidth = available * .42
-    drawText(page, font, header.projectName, margin, height - 32, sideWidth, 9)
+    const detailsWidth = available - (logo ? 130 : 0)
+    drawText(page, font, [header.projectNumber, header.clientName].filter(Boolean).join('　'), margin, height - 32, detailsWidth, 9)
     const heading = shortened(font, title, 17, centerWidth)
-    if (hasTitle) page.drawText(heading, { x: (width - font.widthOfTextAtSize(heading, 17)) / 2, y: height - 32, size: 17, font, color: colors.ink })
+    const headingX = (width - font.widthOfTextAtSize(heading, 17)) / 2
+    if (hasTitle) page.drawText(heading, { x: headingX, y: height - 48, size: 17, font, color: colors.ink })
     const version = shortened(font, versionName, 9, sideWidth)
     page.drawText(version, { x: width - margin - font.widthOfTextAtSize(version, 9), y: height - 62, size: 9, font, color: colors.ink })
-    const detailsWidth = available - (logo ? 130 : 0)
-    drawText(page, font, header.clientName, margin, height - 48, detailsWidth, 9)
-    drawText(page, font, header.projectNumber, margin, height - 62, detailsWidth, 9)
+    const projectNameWidth = hasTitle ? Math.min(detailsWidth, headingX - margin - 12) : detailsWidth
+    drawText(page, font, header.projectName, margin, height - 50, projectNameWidth, 13.5)
     if (logo) {
       const factor = Math.min(110 / logo.width, 30 / logo.height)
       page.drawImage(logo, { x: width - margin - logo.width * factor, y: height - 18 - logo.height * factor, width: logo.width * factor, height: logo.height * factor })
     }
     const bodyTop = tableTop - headerHeight, dateHeaderBottom = tableTop - dateHeaderHeight, bottom = bodyTop - currentRows.reduce((total, row) => total + row.height, 0)
     page.drawRectangle({ x: margin, y: bodyTop, width: available, height: headerHeight, color: rgb(.90, .93, .97) })
-    let columnX = margin
-    const columnLabelY = bodyTop + Math.round((headerHeight - 8) / 2)
-    for (const column of settings.columns) {
-      const cellWidth = baseWidths[column] * scale
-      drawText(page, font, pdfColumnLabel(column, headingLocale), columnX + 5, columnLabelY, cellWidth - 10, 8)
-      page.drawLine({ start: { x: columnX, y: tableTop }, end: { x: columnX, y: bottom }, thickness: .4, color: colors.grid })
-      columnX += cellWidth
-    }
     const startDayNum = dateDay(settings.startDate)
     const pdfDayScale = dayWidth >= 14
     const pdfWeekScale = dayWidth >= 3.5 && dayWidth < 14
@@ -210,6 +205,19 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         }
       }
     }
+    for (const { entry, offset, shaded } of currentRows) {
+      if (entry.kind === 'task' && (settings.alternatingRowColors ?? true) && shaded) {
+        page.drawRectangle({ x: margin, y: bodyTop - offset - rowHeight, width: available, height: rowHeight, color: colors.surface, opacity: .45 })
+      }
+    }
+    let columnX = margin
+    const columnLabelY = bodyTop + Math.round((headerHeight - 8) / 2)
+    for (const column of settings.columns) {
+      const cellWidth = baseWidths[column] * scale
+      drawText(page, font, pdfColumnLabel(column, headingLocale), columnX + 5, columnLabelY, cellWidth - 10, panelFontSize)
+      page.drawLine({ start: { x: columnX, y: tableTop }, end: { x: columnX, y: bottom }, thickness: .4, color: colors.grid })
+      columnX += cellWidth
+    }
     const yearRowBottom = tableTop - 16
     page.drawLine({ start: { x: chartX, y: yearRowBottom }, end: { x: width - margin, y: yearRowBottom }, thickness: .4, color: colors.grid })
     for (const span of pdfYearSpans(settings.startDate, settings.endDate)) {
@@ -226,11 +234,11 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
     for (const tick of pdfCalendarTicks(settings.startDate, settings.endDate, chartWidth, headingLocale, calendarStyle.weekStartsOn, settings.monthLabelInterval)) {
       const x = chartX + tick.offset * dayWidth
       const monthColumn = monthlyColumns.find(month => month.offset === tick.offset)
-      const labelWidth = font.widthOfTextAtSize(tick.label, 7)
+      const labelWidth = font.widthOfTextAtSize(tick.label, chartFontSize)
       const cellWidth = (monthColumn?.days ?? tick.days) * dayWidth
       if (labelWidth <= cellWidth - 5) {
         const labelX = monthColumn ? x + (cellWidth - labelWidth) / 2 : x + 3
-        drawText(page, font, tick.label, labelX, dateLabelY, cellWidth - 5, 7)
+        drawText(page, font, tick.label, labelX, dateLabelY, cellWidth - 5, chartFontSize)
       }
       page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, thickness: .35, color: colors.grid })
     }
@@ -289,17 +297,23 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         page.drawText(text, { x: textX, y: bodyTop + 5, size: labelSize, font, color: span.isOrigin ? colors.ink : colors.muted })
       }
     }
-    currentRows.forEach(({ entry, height, offset, shaded }) => {
+    currentRows.forEach(({ entry, height, offset }) => {
       const y = bodyTop - offset - height
       if (entry.kind === 'separator') return
       const task = entry.row.task
-      if ((settings.alternatingRowColors ?? true) && shaded) page.drawRectangle({ x: margin, y, width: available, height: rowHeight, color: colors.surface, opacity: .45 })
       let x = margin
       for (const column of settings.columns) {
         const w = baseWidths[column] * scale
-        const text = column === 'wbs' ? task.wbs : column === 'name' ? task.name || (locale === 'en' ? 'Untitled' : '名称未設定') : column === 'delay_days' ? task.isGroup ? '—' : formatDelayDays(task.delay_days) : column === 'progress' ? task.isGroup ? '—' : `${task.progress}%` : column === 'status' ? statusLabel(task.status, locale) : task[column]?.replaceAll('-', '/') ?? '-'
+        const text = column === 'wbs' ? task.wbs : column === 'name' ? task.name || (locale === 'en' ? 'Untitled' : '名称未設定') : column === 'delay_days' ? task.isGroup ? '—' : formatDelayDays(task.delay_days) : column === 'progress' ? task.isGroup ? '—' : `${task.progress}%` : column === 'status' ? statusLabel(task.status, locale) : (column === 'start_date' || column === 'end_date') && settings.textSettings?.panelDateStyle ? formatTaskPanelDate(task[column], settings.textSettings.panelDateStyle) : task[column]?.replaceAll('-', '/') ?? '-'
         const indent = column === 'name' ? Math.min(task.depth, 5) * 7 : 0
-        drawText(page, font, text, x + 5 + indent, y + 9, w - 10 - indent, 8)
+        const style = validCellColumn(column) ? cellTextStyle(appearance.cellTextStyles, { taskId: task.id, col: column }) : {}
+        const color = style.color ? hex(style.color) : colors.ink
+        const label = shortened(font, text, panelFontSize, Math.max(0, w - 10 - indent))
+        const textX = x + 5 + indent
+        page.drawText(label, { x: textX, y: y + 9, size: panelFontSize, font, color })
+        if (style.bold) page.drawText(label, { x: textX + .2, y: y + 9, size: panelFontSize, font, color })
+        if (style.strike && label) page.drawLine({ start: { x: textX, y: y + 9 + panelFontSize * .35 },
+          end: { x: textX + font.widthOfTextAtSize(label, panelFontSize), y: y + 9 + panelFontSize * .35 }, thickness: .5, color })
         x += w
       }
       if (task.collapsed) {
@@ -308,7 +322,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         const singleLane = laneCount <= 1
         const items = bars.flatMap(({ task: leaf, lane }) => {
           const range = clippedTaskRange(leaf, settings)
-          if (!range) return []
+          if (!range || !leaf.start_date || !leaf.end_date) return []
           const style = resolveBarAppearance(appearance, leaf, range.milestone ? 'milestone' : 'task')
           const left = chartX + range.offset * dayWidth, barWidth = range.days * dayWidth
           return [{
@@ -321,12 +335,12 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
           const { leaf, lane, range, style, left, barWidth } = item
           const barHeight = singleLane ? 16 : Math.max(.5, laneHeight - 2)
           const barY = singleLane ? y + 5 : y + rowHeight - 4 - lane * laneHeight - barHeight
-          if (style.showDates && (singleLane || laneHeight >= 14)) drawBarDates(page, leaf.start_date, leaf.end_date, left, barWidth, singleLane ? y + 1 : barY - 5)
           const color = hex(style.color)
           if (range.milestone) {
             const extent = Math.min(milestoneExtent(style) / 3.3, barHeight)
             const center = Math.max(chartX + extent / 2, Math.min(chartX + chartWidth - extent / 2, left + dayWidth / 2))
             drawMilestone(page, center, barY + extent / 2, style, color, barHeight)
+            if (style.showDates && (singleLane || laneHeight >= 14)) drawBarDates(page, leaf.start_date, leaf.end_date, center - extent / 2, extent, singleLane ? y + 1 : barY - 5, true)
           } else {
             if (style.style === 'line') {
               const { leftCap, rightCap } = collapsedLineCapPlacement(items.map(entry => ({
@@ -347,6 +361,12 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
             }
           }
         })
+        drawDateLabels(page, items.map(item => {
+          const barHeight = singleLane ? 16 : Math.max(.5, laneHeight - 2)
+          const barY = singleLane ? y + 5 : y + rowHeight - 4 - item.lane * laneHeight - barHeight
+          return { startDate: item.startDate, endDate: item.endDate, x: item.left, width: item.barWidth, lane: item.lane,
+            y: singleLane ? y + 1 : barY - 5, showDates: !!item.style.showDates && !item.range.milestone && (singleLane || laneHeight >= 14) }
+        }), true)
         page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: .4, color: colors.grid })
         return
       }
@@ -354,18 +374,19 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
       const style = resolveBarAppearance(appearance, task, task.isGroup ? 'phase' : range?.milestone ? 'milestone' : 'task')
       if (range && !(task.isGroup && style.hidden)) {
         const left = chartX + range.offset * dayWidth, barWidth = Math.max(1, range.days * dayWidth), color = hex(style.color)
-        if (style.showDates) drawBarDates(page, task.start_date, task.end_date, left, barWidth, y + 1)
         const labelColor = style.labelColor ? hex(style.labelColor) : colors.ink
         const alignment = style.labelAlign ?? 'center'
         const milestone = range.milestone && !task.isGroup
+        if (style.showDates && !milestone) drawBarDates(page, task.start_date, task.end_date, left, barWidth, y + 1)
         if (milestone) {
           const half = milestoneExtent(style) / 6.6
           const center = Math.max(chartX + half, Math.min(chartX + chartWidth - half, left + dayWidth / 2)), midY = alignment === 'center' ? y + 9 : y + 13
           drawMilestone(page, center, midY, style, color)
+          if (style.showDates) drawBarDates(page, task.start_date, task.end_date, center - half, half * 2, y + 1, true)
           const maxWidth = alignment === 'center' ? Math.min(110, chartWidth) : alignment === 'left' ? Math.min(110, Math.max(0, center - chartX - 7)) : Math.min(110, Math.max(0, chartX + chartWidth - center - 7))
-          const label = shortened(font, task.name, 7, maxWidth), labelWidth = font.widthOfTextAtSize(label, 7)
+          const label = shortened(font, task.name, chartFontSize, maxWidth), labelWidth = font.widthOfTextAtSize(label, chartFontSize)
           const labelX = alignment === 'left' ? center - 7 - labelWidth : alignment === 'right' ? center + 7 : Math.max(chartX, Math.min(center - labelWidth / 2, chartX + chartWidth - labelWidth))
-          page.drawText(label, { x: labelX, y: alignment === 'center' ? y + 17 : midY - 2.5, size: 7, font, color: labelColor })
+          page.drawText(label, { x: labelX, y: alignment === 'center' ? y + 17 : midY - 2.5, size: chartFontSize, font, color: labelColor })
         } else {
           const line = style.style === 'line' || task.isGroup && style.style === 'standard'
           if (style.style === 'line') drawStyledLine(page, left, barWidth, y + 8, color, style.linePattern, style.lineEndCap, task.isGroup ? 1.8 : 1.1)
@@ -374,9 +395,9 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
             page.drawRectangle({ x: left, y: y + 5, width: barWidth, height: 16, color, opacity: .2, borderColor: color, borderWidth: .7 })
             if (!task.isGroup && task.progress > 0) page.drawRectangle({ x: left, y: y + 5, width: barWidth * Math.min(100, Math.max(0, task.progress)) / 100, height: 16, color, opacity: .3 })
           }
-          const label = shortened(font, task.name, 7, Math.max(0, barWidth - 4)), textWidth = font.widthOfTextAtSize(label, 7)
+          const label = shortened(font, task.name, chartFontSize, Math.max(0, barWidth - 4)), textWidth = font.widthOfTextAtSize(label, chartFontSize)
           const labelX = alignment === 'center' ? left + (barWidth - textWidth) / 2 : alignment === 'right' ? left + barWidth - textWidth - 2 : left + 2
-          page.drawText(label, { x: labelX, y: line ? y + 12 : y + 10, size: 7, font, color: labelColor })
+          page.drawText(label, { x: labelX, y: line ? y + 12 : y + 10, size: chartFontSize, font, color: labelColor })
         }
       }
       page.drawLine({ start: { x: margin, y }, end: { x: width - margin, y }, thickness: .4, color: colors.grid })

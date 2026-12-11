@@ -72,7 +72,7 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col items-center justify-center px-4">
+    <div className="min-h-[calc(var(--app-vh)*100)] bg-slate-100 flex flex-col items-center justify-center px-4">
       <div className="mb-8 flex w-full max-w-sm items-center justify-between">
         <span className="text-2xl font-bold text-slate-800 tracking-tight">GanttV2</span>
         <LocaleSelector compact />

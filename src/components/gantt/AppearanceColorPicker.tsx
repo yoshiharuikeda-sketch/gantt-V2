@@ -21,7 +21,7 @@ export function AppearanceColorPicker({ label, color, fallback, onChange, onRese
         <span className="text-xs text-muted-foreground">{mixed ? t('混在', 'Mixed') : color ?? resetLabel ?? t('標準色', 'Default')}</span>
         <ChevronDown aria-hidden="true" className="size-3" />
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 max-w-[calc(100vw-16px)]">
+      <PopoverContent align="end" className="w-72 max-w-[calc(calc(var(--app-vw)*100)-16px)]">
         <PopoverTitle className="text-xs">{label}</PopoverTitle>
         <BarColorPalette label={label} color={color} onChange={next => { onChange(next); setOpen(false) }} />
         {onReset && <Button type="button" variant="ghost" size="xs" onClick={() => { onReset(); setOpen(false) }}>{resetLabel ?? t('標準色', 'Default')}</Button>}

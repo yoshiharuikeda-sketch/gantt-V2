@@ -7,6 +7,7 @@
 | ドキュメントのみ | 対象diff・リンク先・索引名・`git diff --check -- AGENTS.md docs/agent/`。アプリのbuildやDB操作は不要 |
 | TS/TSX・API・型 | 対象Lint＋型検査。業務ロジック変更は下表の単体テストも実行 |
 | ガント／表の入力・表示 | 上記＋画面でIME確定、Enter/Tab/Escape、選択、貼付、Undo/Redo、保存・再取得を変更箇所に絞って確認 |
+| アプリ全体の表示倍率 | `appZoom.test.ts`＋`popupPlacement.test.ts`・`ganttPeriodViewport.test.ts`。50〜200%、100%復帰、再読込、パネル移動・幅変更、右クリック・カラーパレットの位置、狭い画面で倍率操作が残ることを確認。倍率ボタンは同じ画面座標で連続クリックし、50〜200%で位置・大きさが変わらずテーマ切替と高さが揃うことも確認。PDFプレビューはChromeで拡大・縮小時のページ幅と複数ページの表示を確認 |
 | 権限・閲覧範囲 | `taskResponsibility`単体＋関係するSQL検証。許可・拒否の両方を該当ロールで確認 |
 | DB・RPC・RLS | 接続先・適用済み移行・テスト前提を確認後、対応SQLを実行。共有DBへの適用は別途明示承認を得る |
 | 依存・Next設定・ルーティング | 型検査・関連Lint・`npm run build`＋対象画面／経路 |
@@ -21,11 +22,12 @@
 
 | 領域 | `tests/`内の単体テスト | SQLテスト（必要時） |
 |---|---|---|
+| 基準マイルストーンからの工程移動 | `scheduleShift.test.ts`・`taskEditSession.test.ts`・`barAppearance.test.ts`・`bulkBarAppearance.test.ts`。基準指定／解除、日付選択、全体／基準日以降、完了済みの除外、日付未設定・親集計、1操作のUndo/Redo・保存再取得を確認。実案件の全体日付変更と、テスト用保存先での検証は区別する | 新規移行なし |
 | 階層・WBS | `taskHierarchy.test.ts` | `taskHierarchy.sql` |
 | 折りたたみ | `collapsedTasks.test.ts` | — |
 | 期間の折りたたみ | `timelineAxis.test.ts`＋`barAppearance.test.ts`・`ganttPeriodViewport.test.ts`。画面でドラッグ／Shift列選択、右クリック、日週月の切替、期間結合、個別／全件再表示、再読込を確認。日付を変更する実ドラッグの検証は別途区別する | — |
 | ガント区切り行 | `ganttSeparators.test.ts`＋`collapsedTasks.test.ts`・`taskHierarchy.test.ts`。画面で上下挿入・左右整列・線表示切替・復元・折りたたみ・削除を確認 | — |
-| 工程切替・期間表示 | `ganttPeriodViewport.test.ts`。左パネルから往復して一覧・タスクを再取得、月間36日（3日前開始）／週間10日（1日前開始）・幅変更追従・全体表示の復帰を画面確認 | — |
+| 工程切替・期間表示 | `ganttPeriodViewport.test.ts`＋`timelineAxis.test.ts`。左パネルから往復して一覧・タスクを再取得、月間36日（3日前開始）／週間10日（1日前開始）・カレンダーから任意期間（両端含む／1日／逆転拒否／工程外／折りたたみ）・幅変更追従・全体表示の復帰を画面確認 | — |
 | バー文字・今日列 | `barAppearance.test.ts`。長期間バーを拡大・横スクロールして文字の追従、折りたたみ表示、今日列の罫線が行背景・区切り行で途切れないことを目視確認 | — |
 | 担当・追加閲覧 | `taskResponsibility.test.ts` | `projectVendorCompanies.sql`（024後）。`phaseAssignees.sql`・`vendorViewScope.sql`は個人単位の旧仕様（023まで）の検証 |
 | 招待・メンバー | `memberInvite.test.ts` | `memberInvites.sql`（017後）、`memberMutations.sql` |
@@ -33,7 +35,7 @@
 | ベンダー更新依頼 | `vendorUpdateRequest.test.ts`・`taskResponsibility.test.ts` | `vendorGuestAccess.sql`（026後）。`projectVendorCompanies.sql`は024、`vendorUpdateRequests.sql`は023までの旧ロック仕様の検証 |
 | 報告比較 | `reportComparison.test.ts` | — |
 | 個人用一覧整理 | `dashboardOrganization.test.ts` | — |
-| PDF出力 | `pdfExport.test.ts`。画面で設定保存・再読込・ロゴ・ダウンロード、生成PDFを画像化して日本語・改ページを確認 | — |
+| PDF出力 | `pdfExport.test.ts`＋`pdfPresetStorage.test.ts`。保存JSONから出力元が除外されること、旧設定の読み込み、画面での出力元維持・設定保存・再読込・ロゴ・ダウンロード、生成PDFを画像化して日本語・改ページを確認 | — |
 | プロジェクト削除 | — | `deleteProject.sql`（019後） |
 
 SQLは自動接続コマンド未整備。各ファイルのfixture／権限条件を読み、検証用DBを優先する。BEGIN〜ROLLBACK全体を実行し、失敗時も同一セッションでROLLBACKを確認する。本番への移行一括適用を検証の代わりにしない。
@@ -118,3 +120,35 @@ RESTの `tasks?select=delay_days&limit=0` は200・空配列で列の反映を�
 - `npx tsc --noEmit --incremental false`：成功。対象Lintは新規共通処理・各ストア・ProjectView／状態表示・ガント本体・列メニュー・Realtime・API／Repositoryで指摘なし。左パネルは修正前と同じ23エラー・9警告、シートは同じ4警告。既存差分を復元した入力を`eslint --stdin --stdin-filename`へ渡し、ルール別件数を比較した。
 - ブラウザ：既存プロジェクトの別タブでセル名を一時変更し、Undo/Redo後に元へ戻して背景保存終了を確認。名称＋開始日＋終了日のTSV貼付を1回のUndoで戻し、再読み込みで`Contract / 26/11/30 / 26/11/30`を確認。折りたたみ・月間／ズームをUndo。ズーム、パネル幅（+40px）、開始日列幅（90→120px）を別ビューからUndoし、戻ったガントで元の100%・パネル位置・90pxを確認。セル選択用の不可視入力にフォーカスがある状態でもCmd+Zが機能。作業用タブを閉じ、元のPDFプレビューは維持。最終版の新規タブでコンソールエラー0件。
 - DBのスキーマ・移行・権限は変更していない。既存セッション／既存API経由の保存・再取得を画面で確認した。複数アカウントの実同時編集・実通信断・IME合成入力は未確認で、単体の疑似通信テストをその代替証拠とは扱わない。
+
+## サイドタスク（2026-12-11）
+
+- `npm test`：310件成功（入力記号、WBS、通常の子を持つサイドタスク、階層変更、貼付、コピー、Undo/Redo、背景保存・再取得を含む）。変更後の追加検証として`node --test tests/sideTasks.test.ts tests/taskEditSession.test.ts`も成功。
+- `npx tsc --noEmit --incremental false`：成功。対象Lintは左パネルの既存31件、シートの既存4件、詳細画面の既存1件のみ。作業開始時のファイルを`eslint --stdin --stdin-filename`へ渡し、ルール別件数に増加がないことを確認。
+- `PGLITE_MODULE=/private/tmp/gantt-side-task-verify/node_modules/@electric-sql/pglite/dist/index.js node tests/runVendorGuestSql.mjs`と`DIRECTORY_ONLY=1`付き実行が成功。`sideTasks.sql`で通常の初期値、半角・全角記号、単独作成、階層変更時の区分維持、通常への変更、空の記号の拒否、保存版への記録、viewer更新拒否・非参加者閲覧拒否をBEGIN〜ROLLBACKで確認。既存ゲスト・台帳・表示設定の回帰も成功。実Supabaseの保存・Realtime・複数接続の代替証拠とは扱わない。
+- 稼働中の`.next`を変更しない隔離コピーで`npm run build -- --webpack`成功。制限環境でGoogle Fontsの名前解決に失敗したため、ネットワーク権限付きで再実行した。
+- 実画面にあった保存待ちのサイドタスクについて、文字が`italic`・`rgb(93, 120, 141)`・太さ400、WBS欄が空であることをDOMで確認。上部ボタンで非表示・再表示し、元の表示状態へ戻した。既存の入力・保存待ちキューには触れていない。
+- 共有DBの移行台帳は031まで、`tasks.is_side_task`未作成、tasksのRLS有効、移行によるゲストRPC更新の前提一致を読み取りで確認。移行適用は別途承認待ち。実画面でのIME確定・Enter/Tab/Escape・コピー・階層・Undo/Redoと実保存・再取得、複数アカウント同期は移行後に確認が必要。本番配備はしていない。
+
+### サイドタスクの共有DB適用・実保存（2026-12-11）
+
+- ユーザーの明示承認後、Supabase接続先`clhhzwfofydvkdgvaanw`（gantt-v2 / ACTIVE_HEALTHY）、031までの移行履歴・追加列未作成を再確認し、`side_tasks`を適用。移行台帳は`20261211055508`、ローカルファイル名も台帳と一致させた。`is_side_task`の初期値false・tasksのRLS有効・名前正規化と保存版のトリガーを確認。
+- 適用直前・直後・画面検証後にタスク70件／案件3件、追加列を除くタスクJSONのMD5`5d5f9e5f9769b196e2e78ecc707ff740`が一致。移行で既存タスクの名称・日付・階層などを変更していない。
+- 実DBで`tests/sideTasks.sql`をBEGIN〜ROLLBACKで実行し、区分保存・階層変更・保存版・通常への復帰・不正入力と権限の許可／拒否を確認。検証用Authユーザーの残存0件。
+- localhostのログイン済み実画面で`!!サイドタスク保存確認_20261211`を空白行へ入力してEnter確定。DBに記号なしの名前・`is_side_task=true`・親なし・version 1を確認。再読み込み後も斜体・青灰色`rgb(93,120,141)`・WBS空欄を維持し、ボタンで非表示／再表示できた。
+- 独立したタブで`！！サイドタスク再取得確認_20261211`も入力・保存し、さらに新規タブで工程表を開き「サイドタスクを表示」をオンにして同じ区分・文字スタイル・WBS空欄を確認。作成タブのUndoで取り消し、最初の検証行もそのIDと名前を照合して除去。検証行の残存0件と既存データ不変をDBで再確認した。元の画面を一覧から開き直し、検証行と保存エラーがない状態へ戻した。
+- 本番アプリコードの配備、複数アカウント同時編集、実IME合成中のEnter／Tab／Escape、実画面での階層変更・コピー・Redoは今回未実施。前節の「移行適用は別途承認待ち」は適用前時点の記録で、この適用記録により解消。
+
+### 非表示サイドタスクを含む行挿入（2026-12-11）
+
+- 行挿入・行の貼付挿入が表示中のタスクだけで並替えIDを作り、非表示タスクが楽観表示から落ちる／保存されたdisplay_orderが重複する経路を修正。`taskInsertionOrder`で同一案件の全ストア行を階層順に並べて挿入位置を計算し、親の下へ兄弟行を挿入するときは子孫の後ろへ置く。
+- `node --test tests/taskInsertion.test.ts tests/sideTasks.test.ts tests/taskEditSession.test.ts tests/optimisticTaskPaste.test.ts`：30件成功。通常A・非表示サイド1・非表示サイド2・通常B・通常Cの間への追加で、隠れた行の順序、重複しないdisplay_order、通常のWBS不変、保存処理・再取得・Undo/Redoを検証。保存・再取得は疑似通信の編集セッションテストであり、実DBの操作確認とは区別する。
+- `npx tsc --noEmit --incremental false`と新規ファイルLintが成功。左パネルは今回修正前とのルール別比較で追加Lint指摘なし。DB移行・共有DBの更新は不要で実施していない。今回の挿入経路に対する実画面操作は未確認。
+
+### 非表示サイドタスク間への挿入・実画面確認（2026-12-11）
+
+- 共有DBに検証専用案件を作成し、初期順序を`通常A → サイド1 → サイド2 → 通常B → 通常C`として、localhostのログイン済み実画面で確認。元の案件には挿入・並替えを行っていない。
+- 「サイドタスクを表示」がオフで、通常A・B・Cだけ表示され、WBSが1・2・3であることを確認。通常Cを右クリックし「行を上に挿入」、入力欄へ`!!挿入サイド`を入力してEnter確定。
+- 実保存後のDBは`通常A(0) → サイド1(1) → サイド2(2) → 通常B(3) → 挿入サイド(4) → 通常C(5)`。display_orderに重複がなく、サイド1・2の位置・親なしが維持され、挿入行は`is_side_task=true`を確認。
+- 再びサイドタスクを非表示にし、ページのロード完了を待つ再読み込みを実施。通常Cの取得完了後にサイドタスクを表示すると、同じ6行の順序を維持。通常A・B・CのWBSは1・2・3、3件のサイドタスクのWBSは空欄、保存エラーなし。
+- 検証タブを閉じ、専用案件と配下の検証タスクを除去。検証前後で既存案件3件・タスク71件、タスク全列JSONのMD5`394be240497d984724da010a455d20b4`が一致。検証案件・配下タスクの残存0件を確認。前節の「実画面操作は未確認」はこの経路について解消した。

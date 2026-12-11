@@ -20,7 +20,7 @@ try {
     alter default privileges in schema public grant all on tables to service_role;
     alter default privileges in schema public grant select,insert,update,delete on tables to authenticated;
   `)
-  for (const file of (await fs.readdir(path.join(root, 'supabase/migrations'))).filter(name => /^\d{3}_.+\.sql$/.test(name)).sort()) {
+  for (const file of (await fs.readdir(path.join(root, 'supabase/migrations'))).filter(name => /^\d{3,14}_.+\.sql$/.test(name)).sort()) {
     if (directoryOnly && file.startsWith('028_')) continue
     if (file.startsWith('028_') || (directoryOnly && file.startsWith('029_'))) {
       await db.exec(`insert into auth.users(id,email)
@@ -38,6 +38,7 @@ try {
   await db.exec(await fs.readFile(path.join(root, 'tests/directoryEmployeeFields.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/projectAppearance.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/taskDelayDays.sql'), 'utf8'))
+  await db.exec(await fs.readFile(path.join(root, 'tests/sideTasks.sql'), 'utf8'))
   console.log('PASS: migrations, legacy directory/guest regression and app membership/project appearance SQL in disposable PGlite')
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, code: error.code, where: error.where }))

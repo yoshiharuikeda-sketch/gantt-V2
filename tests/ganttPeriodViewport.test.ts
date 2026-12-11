@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addDays, differenceInDays, startOfDay } from 'date-fns'
-import { ganttPeriodViewport } from '../src/lib/utils/ganttPeriodViewport.ts'
+import { ganttPeriodViewport, ganttRangeViewport } from '../src/lib/utils/ganttPeriodViewport.ts'
+import { createTimelineAxis, fitAxisWindow } from '../src/lib/utils/timelineAxis.ts'
 
 const today = new Date('2026-11-08T12:00:00')
 
@@ -39,4 +40,36 @@ test('preset boundaries include today and preserve exact day counts across month
       assert.equal(next.scrollLeft, 0)
     }
   }
+})
+
+test('custom range includes both endpoints and expands past project bounds, including a single day', () => {
+  const baseStart = new Date('2026-01-01T00:00:00'), baseEnd = new Date('2026-12-31T00:00:00')
+  const next = ganttRangeViewport(new Date('2025-12-20T00:00:00'), new Date('2026-01-19T00:00:00'), 930, baseStart, baseEnd)
+  assert.equal(next.days, 31)
+  assert.equal(next.dayWidth, 30)
+  assert.equal(next.startDay, 0)
+  assert.equal(next.end.getTime(), baseEnd.getTime())
+  const single = ganttRangeViewport(new Date('2027-02-03T00:00:00'), new Date('2027-02-03T00:00:00'), 800, baseStart, baseEnd)
+  assert.equal(single.days, 1)
+  assert.equal(single.dayWidth, 800)
+  assert.equal(single.end.getDate(), 3)
+})
+
+test('custom range fits folded dates and different viewport widths', () => {
+  const start = new Date('2028-02-20T00:00:00'), end = new Date('2028-03-10T00:00:00')
+  for (const width of [320, 749, 1600]) {
+    const next = ganttRangeViewport(new Date('2028-02-28T00:00:00'), new Date('2028-03-03T00:00:00'), width, start, end)
+    assert.equal(next.days, 5)
+    const axis = createTimelineAxis(next.start, differenceInDays(next.end, next.start) + 1, 14, [{ start: '2028-02-29', end: '2028-03-01' }])
+    const fit = fitAxisWindow(axis, next.startDay, next.startDay + next.days, width)
+    const fitted = createTimelineAxis(next.start, axis.days, fit.dayWidth, [{ start: '2028-02-29', end: '2028-03-01' }], fit.foldWidth)
+    assert.ok(Math.abs(fitted.xAtDay(next.startDay + next.days) - fitted.xAtDay(next.startDay) - width) < 0.01)
+  }
+})
+
+test('custom range rejects reversed or invalid dates and unusable viewport widths', () => {
+  const start = new Date('2026-01-01'), end = new Date('2026-12-31')
+  assert.throws(() => ganttRangeViewport(end, start, 800, start, end))
+  assert.throws(() => ganttRangeViewport(new Date('invalid'), end, 800, start, end))
+  for (const width of [0, -1, NaN]) assert.throws(() => ganttRangeViewport(start, end, width, start, end))
 })

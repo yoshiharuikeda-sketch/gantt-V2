@@ -83,7 +83,7 @@ export function GanttBar({
       {isLine ? <LineBarGraphic width={width} color={barColor} pattern={appearance.linePattern} endCap={appearance.lineEndCap} />
         : <div className="absolute inset-0" style={groupBarSurface(barColor, appearance.style)} />}
       <FoldedBarMarks axis={axis} x={x} width={width} />
-      <TaskBarLabel name={task.name} appearance={appearance} width={width} originX={x}
+      <TaskBarLabel sideTask={task.is_side_task} name={task.name} appearance={appearance} width={width} originX={x}
         above={standard || isLine} top={standard ? -14 : undefined} />
       {appearance.showDates && <BarDates start={displayStart} end={displayEnd} width={width} top={standard ? rowHeight * 0.3 + 1 : height + 1} />}
     </div>
@@ -105,9 +105,9 @@ export function GanttBar({
         <div className="absolute" style={{ left: (anchorWidth - extent) / 2, top: milestoneCenterY - extent / 2 }}>
           <MilestoneGraphic shape={appearance.milestoneShape} size={extent} color={barColor} />
         </div>
-        <MilestoneLabel name={task.name} appearance={appearance} centerX={centerX} centerY={milestoneCenterY}
+        <MilestoneLabel sideTask={task.is_side_task} name={`${preferences.scheduleAnchorTaskId === task.id ? '⚑ ' : ''}${task.name}`} appearance={appearance} centerX={centerX} centerY={milestoneCenterY}
           halfDiagonal={extent / 2} originX={anchorX} />
-        {appearance.showDates && <BarDates start={displayStart} end={displayEnd} width={anchorWidth} top={rowHeight - 10} />}
+        {appearance.showDates && <BarDates singleDate start={displayStart} end={displayEnd} width={anchorWidth} top={rowHeight - 10} />}
       </TooltipTrigger>
       <TooltipContent side="top"><div className="space-y-0.5 text-xs"><p className="font-semibold">{task.name}</p><p>{fmtDate(displayStart)}</p>{!isPhase && <p>{t(`進捗: ${task.progress}%`, `Progress: ${task.progress}%`)}</p>}</div></TooltipContent>
     </Tooltip>
@@ -178,7 +178,7 @@ export function GanttBar({
             />}
 
             <FoldedBarMarks axis={axis} x={x} width={width} />
-            <TaskBarLabel name={task.name}
+            <TaskBarLabel sideTask={task.is_side_task} name={task.name}
               appearance={appearance} width={appearance.style === 'line' ? width : Math.max(0, width - 3)}
               originX={appearance.style === 'line' ? x : x + 1.5} above={appearance.style === 'line'} />
 

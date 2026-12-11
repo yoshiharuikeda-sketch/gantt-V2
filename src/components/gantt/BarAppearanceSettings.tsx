@@ -1,6 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { ChartTextSettingsControls, TaskPanelSettingsControls } from './GanttTextSettings'
+import { getLayoutViewport, toLayoutPixels } from '@/lib/utils/appZoom'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { GripHorizontal, X } from 'lucide-react'
 import { AppearanceColorPicker } from './AppearanceColorPicker'
@@ -14,16 +16,18 @@ import { CalendarStyleControls } from './CalendarStyleControls'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { applyBarAppearance, resetBarAppearance, sharedBarAppearance } from '@/lib/utils/bulkBarAppearance'
-import { BAR_STYLES, DEFAULT_BAR_COLORS, LABEL_ALIGNMENTS, LINE_END_CAPS, LINE_PATTERNS, validLabelAlignment, setGroupVisibility, resolveBarAppearance, validBarStyle, type BarPreferences, type BarAppearance, type BarStyle, type LabelAlignment, type LineEndCap, type LinePattern } from '@/lib/utils/barAppearance'
+import { DEFAULT_BAR_COLORS, LABEL_ALIGNMENTS, LINE_END_CAPS, LINE_PATTERNS, validLabelAlignment, setGroupVisibility, resolveBarAppearance, validBarStyle, type BarPreferences, type BarAppearance, type LabelAlignment, type LineEndCap, type LinePattern } from '@/lib/utils/barAppearance'
 import { DEFAULT_ELAPSED_TIME, ELAPSED_TIME_UNITS, validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings, type ElapsedTimeUnit } from '@/lib/utils/elapsedTime'
 import { DEFAULT_TODAY_LINE, type TodayLineAppearance } from '@/lib/utils/todayLineAppearance'
 import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { barStyleLabel, elapsedUnitLabel, labelAlignmentLabel, lineEndCapLabel, linePatternLabel } from '@/lib/i18n/messages'
 
-export function BarAppearanceForm({ preferences, task, isGroup = false, isMilestone: isMilestoneProp, groupIds = [], selectedIds, milestoneIds = [], horizontal = false, onChange }: {
+export function BarAppearanceForm({ preferences, task, isGroup = false, isMilestone: isMilestoneProp, groupIds = [], selectedIds, milestoneIds = [], horizontal = false, readOnly = false, chartTextSettings, onChange }: {
   preferences: BarPreferences
   horizontal?: boolean
+  readOnly?: boolean
+  chartTextSettings?: ReactNode
   groupIds?: string[]
   selectedIds?: string[]
   milestoneIds?: string[]
@@ -124,12 +128,13 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
       </>}
       {!isMilestone && <>
       <label className="grid gap-1 text-xs">{t('バーの種類', 'Bar style')}
-        <select className="w-full rounded-md border bg-background p-2 text-sm" value={mixed.includes('style') ? 'mixed' : value.style}
+        <select className="w-full rounded-md border bg-background p-2 text-sm" value={mixed.includes('style') ? 'mixed' : value.style === 'rounded' || value.style === 'striped' ? 'legacy' : value.style}
           onChange={e => {
             if (validBarStyle(e.target.value)) update({ style: e.target.value })
           }}>
           {mixed.includes('style') && <option value="mixed" disabled>{t('混在', 'Mixed')}</option>}
-          {(Object.keys(BAR_STYLES) as BarStyle[]).map(key => <option key={key} value={key}>{barStyleLabel(key, locale)}</option>)}
+          {!mixed.includes('style') && (value.style === 'rounded' || value.style === 'striped') && <option value="legacy" disabled>{t('種類を選択', 'Select a style')}</option>}
+          {(['standard', 'line'] as const).map(key => <option key={key} value={key}>{barStyleLabel(key, locale)}</option>)}
         </select>
       </label>
       {(value.style === 'line' || mixed.includes('style')) && (() => {
@@ -209,8 +214,8 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
   return <div className="flex min-h-0 flex-1 flex-col gap-4">
     {horizontal ? <>
       <div className="grid min-h-0 grid-cols-1 gap-5 overflow-y-auto sm:grid-cols-2 sm:gap-6">
-        <div className="min-w-0 space-y-3">{barControls}</div>
-        <div className="min-w-0 space-y-4 border-t border-border pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">{textControls}</div>
+        <fieldset disabled={readOnly} className="min-w-0 space-y-3">{barControls}</fieldset>
+        <div className="min-w-0 space-y-4 border-t border-border pt-4 sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6"><fieldset disabled={readOnly} className="space-y-4">{textControls}</fieldset>{chartTextSettings}</div>
       </div>
       <BarAppearancePreview appearance={value} color={value.color ?? (isGroup ? DEFAULT_BAR_COLORS.phase : isMilestone ? DEFAULT_BAR_COLORS.milestone : DEFAULT_BAR_COLORS.task)} isGroup={isGroup} isMilestone={isMilestone} />
     </> : <Tabs defaultValue="bar" className="flex min-h-0 flex-1 flex-col">
@@ -222,12 +227,13 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
       <TabsContent value="text" className="min-h-0 flex-1 space-y-3 overflow-y-auto [scrollbar-gutter:stable]">{textControls}</TabsContent>
     </Tabs>}
     <div className="flex shrink-0 justify-end border-t border-border pt-2">
-      <Button variant="ghost" size="xs" onClick={reset}>{target ? t('個別設定を解除', 'Clear custom style') : t('全体設定を標準に戻す', 'Reset defaults')}</Button>
+      <Button variant="ghost" size="xs" disabled={readOnly} onClick={reset}>{target ? t('個別設定を解除', 'Clear custom style') : t('全体設定を標準に戻す', 'Reset defaults')}</Button>
     </div>
   </div>
 }
 
-export function BarAppearanceSettings({ preferences, groups, projectStartDate, earliestTaskStartDate, defaultElapsedStartDate, onChange, onChangeElapsedTime, onChangeTodayLine, onChangeCalendarStyle, onClose }: {
+export function BarAppearanceSettings({ readOnly = false, preferences, groups, projectStartDate, earliestTaskStartDate, defaultElapsedStartDate, onChange, onChangeElapsedTime, onChangeTodayLine, onChangeCalendarStyle, onClose }: {
+  readOnly?: boolean
   onClose: () => void
   groups: { id: string; name: string; status: string }[]
   preferences: BarPreferences
@@ -241,34 +247,34 @@ export function BarAppearanceSettings({ preferences, groups, projectStartDate, e
 }) {
   const locale = useLocale()
   const t = useT()
-  const [section, setSection] = useState<'bars' | 'calendar' | 'todayLine' | 'elapsed'>('bars')
+  const [section, setSection] = useState<'bars' | 'calendar' | 'todayLine' | 'elapsed' | 'panel'>(readOnly ? 'panel' : 'bars')
   const [scope, setScope] = useState('tasks')
   const panelRef = useRef<HTMLDivElement>(null)
   const dragOrigin = useRef<{ pointerX: number; pointerY: number; left: number; top: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [position, setPosition] = useState<{ left: number; top: number }>(() => {
     if (typeof window === 'undefined') return { left: 24, top: 112 }
-    const panelWidth = Math.min(780, window.innerWidth - 16)
-    return { left: Math.max(8, (window.innerWidth - panelWidth) / 2), top: Math.max(8, Math.min(40, (window.innerHeight - 640) / 2)) }
+    const panelWidth = Math.min(780, getLayoutViewport().width - 16)
+    return { left: Math.max(8, (getLayoutViewport().width - panelWidth) / 2), top: Math.max(8, Math.min(40, (getLayoutViewport().height - 640) / 2)) }
   })
 
   useEffect(() => {
     const clamp = () => {
       const rect = panelRef.current?.getBoundingClientRect()
-      const w = rect?.width ?? 780
-      const h = rect?.height ?? 420
+      const w = rect ? toLayoutPixels(rect.width) : 780
+      const h = rect ? toLayoutPixels(rect.height) : 420
       setPosition(prev => ({
-        left: Math.max(8, Math.min(window.innerWidth - w - 8, prev.left)),
-        top: Math.max(8, Math.min(window.innerHeight - Math.min(h, 80) - 8, prev.top)),
+        left: Math.max(8, Math.min(getLayoutViewport().width - w - 8, prev.left)),
+        top: Math.max(8, Math.min(getLayoutViewport().height - Math.min(h, 80) - 8, prev.top)),
       }))
     }
     const onPointerMove = (event: PointerEvent) => {
       const origin = dragOrigin.current
       if (!origin) return
       const rect = panelRef.current?.getBoundingClientRect()
-      const w = rect?.width ?? 780
-      const nextLeft = Math.max(8, Math.min(window.innerWidth - w - 8, origin.left + (event.clientX - origin.pointerX)))
-      const nextTop = Math.max(8, Math.min(window.innerHeight - 56, origin.top + (event.clientY - origin.pointerY)))
+      const w = rect ? toLayoutPixels(rect.width) : 780
+      const nextLeft = Math.max(8, Math.min(getLayoutViewport().width - w - 8, origin.left + toLayoutPixels(event.clientX - origin.pointerX)))
+      const nextTop = Math.max(8, Math.min(getLayoutViewport().height - 56, origin.top + toLayoutPixels(event.clientY - origin.pointerY)))
       setPosition({ left: nextLeft, top: nextTop })
     }
     const onPointerUp = () => {
@@ -302,9 +308,9 @@ export function BarAppearanceSettings({ preferences, groups, projectStartDate, e
       role="dialog"
       aria-modal="false"
       aria-label={t('バーの表示設定', 'Bar appearance settings')}
-      style={{ left: position.left, top: position.top, maxHeight: `calc(100dvh - ${position.top + 8}px)` }}
+      style={{ left: position.left, top: position.top, maxHeight: `calc(calc(var(--app-vh)*100) - ${position.top + 8}px)` }}
       onKeyDown={e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); onClose() } }}
-      className="fixed z-40 flex max-h-[calc(100dvh-16px)] w-[780px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/10"
+      className="fixed z-40 flex max-h-[calc(calc(var(--app-vh)*100)-16px)] w-[780px] max-w-[calc(calc(var(--app-vw)*100)-16px)] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl ring-1 ring-foreground/10"
     >
       <div
         onPointerDown={event => {
@@ -332,13 +338,14 @@ export function BarAppearanceSettings({ preferences, groups, projectStartDate, e
         </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:px-5">
-      <Tabs value={section} onValueChange={v => { if (v === 'bars' || v === 'calendar' || v === 'todayLine' || v === 'elapsed') setSection(v) }} className="flex min-h-0 flex-1 flex-col">
+      <Tabs value={section} onValueChange={v => { if (v === 'bars' || v === 'calendar' || v === 'todayLine' || v === 'elapsed' || v === 'panel') setSection(v) }} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <TabsList aria-label={t('表示設定の種類', 'Appearance sections')} className="shrink-0">
           <TabsTrigger value="bars" className="px-3 text-xs">{t('バー', 'Bars')}</TabsTrigger>
-          <TabsTrigger value="calendar" className="px-3 text-xs">{t('休日', 'Days')}</TabsTrigger>
-          <TabsTrigger value="todayLine" className="px-3 text-xs">{t('日付線', 'Today')}</TabsTrigger>
-          <TabsTrigger value="elapsed" className="px-3 text-xs">{t('経過', 'Elapsed')}</TabsTrigger>
+          <TabsTrigger disabled={readOnly} value="calendar" className="px-3 text-xs">{t('休日', 'Days')}</TabsTrigger>
+          <TabsTrigger disabled={readOnly} value="todayLine" className="px-3 text-xs">{t('日付線', 'Today')}</TabsTrigger>
+          <TabsTrigger disabled={readOnly} value="elapsed" className="px-3 text-xs">{t('経過', 'Elapsed')}</TabsTrigger>
+          <TabsTrigger value="panel" className="px-3 text-xs">{t('タスクパネル', 'Task panel')}</TabsTrigger>
         </TabsList>
         {section === 'bars' && <div role="group" aria-label={t('設定対象', 'Target')} className="flex gap-1">
           <Button type="button" variant="outline" size="sm" className={scope === 'tasks' ? 'border-primary bg-accent ring-1 ring-primary' : undefined} aria-pressed={scope === 'tasks'} onClick={() => setScope('tasks')}>{t('通常タスク', 'Regular tasks')}</Button>
@@ -346,13 +353,14 @@ export function BarAppearanceSettings({ preferences, groups, projectStartDate, e
           <Button type="button" variant="outline" size="sm" className={scope === 'milestones' ? 'border-primary bg-accent ring-1 ring-primary' : undefined} aria-pressed={scope === 'milestones'} onClick={() => setScope('milestones')}>{t('マイルストーン', 'Milestones')}</Button>
         </div>}
         </div>
+        <TabsContent value="panel" className="mt-4 min-h-0 overflow-y-auto"><TaskPanelSettingsControls /></TabsContent>
         <TabsContent value="bars" className="mt-4 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
-          <BarAppearanceForm horizontal isMilestone={scope === 'milestones'} key={scope} groupIds={groups.map(task => task.id)} isGroup={scope === 'groups'} preferences={preferences} onChange={onChange} />
+          <BarAppearanceForm horizontal readOnly={readOnly} chartTextSettings={<ChartTextSettingsControls />} isMilestone={scope === 'milestones'} key={scope} groupIds={groups.map(task => task.id)} isGroup={scope === 'groups'} preferences={preferences} onChange={onChange} />
           {scope === 'groups' && hiddenGroups.length > 0 && <div className="max-h-28 shrink-0 space-y-2 overflow-y-auto border-t pt-3">
             <p className="text-xs font-medium">{t('非表示のグループバー', 'Hidden group bars')}</p>
             {hiddenGroups.map(task => <div key={task.id} className="flex items-center justify-between gap-2 text-xs">
               <span className="truncate">{task.name || t('名称未設定', 'Untitled')}</span>
-              <Button variant="outline" size="xs" aria-label={t(`${task.name}のバーを再表示`, `Show bar for ${task.name || 'Untitled'}`)} onClick={() => onChange({ ...preferences,
+              <Button disabled={readOnly} variant="outline" size="xs" aria-label={t(`${task.name}のバーを再表示`, `Show bar for ${task.name || 'Untitled'}`)} onClick={() => onChange({ ...preferences,
                 tasks: { ...preferences.tasks, [task.id]: { ...preferences.tasks[task.id], hidden: false } } })}>{t('再表示', 'Show')}</Button>
             </div>)}
           </div>}

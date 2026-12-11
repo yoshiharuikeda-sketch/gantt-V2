@@ -1,9 +1,11 @@
 import Script from "next/script";
 import { THEME_INIT_SCRIPT } from "@/lib/utils/theme";
 import { LOCALE_INIT_SCRIPT } from "@/lib/i18n/locale";
+import { APP_ZOOM_INIT_SCRIPT } from "@/lib/utils/appZoom";
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
+import "@/components/layout/app-zoom.css";
 import { Providers } from "./providers";
 
 const geistSans = Geist({
@@ -35,6 +37,7 @@ export default function RootLayout({
       <body className="min-h-full flex flex-col">
         <Script id="screen-theme" strategy="beforeInteractive">{THEME_INIT_SCRIPT}</Script>
         <Script id="screen-locale" strategy="beforeInteractive">{LOCALE_INIT_SCRIPT}</Script>
+        <Script id="screen-zoom" strategy="beforeInteractive">{APP_ZOOM_INIT_SCRIPT}</Script>
         <Providers>{children}</Providers>
       </body>
     </html>

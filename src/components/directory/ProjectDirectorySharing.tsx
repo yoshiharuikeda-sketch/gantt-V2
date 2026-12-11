@@ -69,7 +69,7 @@ export function ProjectDirectorySharing({ projectId, companies, endDate, onMembe
     : { create: '追加', update: '編集', move: '階層変更', delete: '削除', restore: '復元' }
   return <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>
     <DialogTrigger render={<Button size="sm" />}>{t('台帳からメンバーを追加・共有', 'Add / Share from Directory')}</DialogTrigger>
-    <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+    <DialogContent className="max-h-[calc(var(--app-vh)*85)] overflow-y-auto sm:max-w-3xl">
       <DialogHeader className="pr-8">
         <DialogTitle>{t('台帳からメンバーを追加・共有', 'Add / Share from Directory')}</DialogTitle>
         <DialogDescription>{t('社内はアカウントで参加、社外は専用リンクで参加します。会社名で自動的に権限を引き継ぐことはありません。', 'Internal members join with their account; external members join via a dedicated link. Permissions are never automatically inherited by company name.')}</DialogDescription>

@@ -102,7 +102,7 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
       <div className="flex shrink-0 flex-wrap gap-2">
         <Dialog open={formOpen} onOpenChange={next => { if (!busy) setFormOpen(next) }}>
           <DialogTrigger render={<Button disabled={busy} onClick={() => { setEditing(null); setDraft({ ...empty, kind }); setError('') }} />}><Plus className="size-4" />{t('メンバーを登録', 'Add Member')}</DialogTrigger>
-          <DialogContent showCloseButton={!busy} className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">
+          <DialogContent showCloseButton={!busy} className="max-h-[calc(var(--app-vh)*85)] overflow-y-auto sm:max-w-xl">
             <DialogHeader className="pr-8"><DialogTitle>{editing ? t('連絡先の編集', 'Edit Contact') : t('メンバーを登録', 'Add Member')}</DialogTitle><DialogDescription>{t('連絡先を台帳に登録します。アプリへの招待やプロジェクトへの共有は別途設定します。', 'Add a contact to the directory. App invitations and project sharing are configured separately.')}</DialogDescription></DialogHeader>
 <form className="space-y-4" onSubmit={async e => {
       e.preventDefault()
@@ -123,7 +123,7 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
         </Dialog>
         <Dialog open={csvOpen} onOpenChange={next => { if (!busy) setCsvOpen(next) }}>
           <DialogTrigger render={<Button variant="outline" disabled={busy} onClick={() => setError('')} />}><Upload className="size-4" />{t('CSVから取り込む', 'Import CSV')}</DialogTrigger>
-          <DialogContent showCloseButton={!busy} className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
+          <DialogContent showCloseButton={!busy} className="max-h-[calc(var(--app-vh)*85)] overflow-y-auto sm:max-w-3xl">
             <DialogHeader className="pr-8"><DialogTitle>{t('CSVから取り込む', 'Import CSV')}</DialogTitle><DialogDescription>{t('ファイルを選び、列の対応と取り込み内容を確認してください。', 'Select a file and review column mappings and rows before importing.')}</DialogDescription></DialogHeader>
 
       <fieldset disabled={busy} className="min-w-0 space-y-4">
@@ -180,7 +180,7 @@ export function MemberDirectory({ initialHiddenColumns = [] }: { initialHiddenCo
         <Input className="max-w-md" aria-label={t('氏名・所属・メール・会社を検索', 'Search by name, department, email, or company')} placeholder={t('氏名・所属・メール・会社を検索', 'Search by name, department, email, or company')} value={query} onChange={e => setQuery(e.target.value)} />
         <Dialog open={columnsOpen} onOpenChange={next => { if (!columnsSaving) setColumnsOpen(next) }}>
           <DialogTrigger render={<Button variant="outline" className="sm:ml-auto" />}><Columns3 className="size-4" />{t('表示する列', 'Visible Columns')}</DialogTrigger>
-          <DialogContent showCloseButton={!columnsSaving} className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
+          <DialogContent showCloseButton={!columnsSaving} className="max-h-[calc(var(--app-vh)*85)] overflow-y-auto sm:max-w-md">
             <DialogHeader><DialogTitle>{t('表示する列', 'Visible Columns')}</DialogTitle><DialogDescription>{t('この設定はあなたのアカウントだけに保存されます。他のユーザーの表示は変わりません。', 'This setting is saved only for your account and does not affect other users.')}</DialogDescription></DialogHeader>
             <fieldset disabled={columnsSaving} className="grid gap-3 sm:grid-cols-2">{tabColumns.map(column => {
               const checked = visibleColumns.some(visible => visible.key === column.key)

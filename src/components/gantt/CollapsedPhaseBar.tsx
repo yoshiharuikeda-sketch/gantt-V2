@@ -80,8 +80,8 @@ export function CollapsedPhaseBar({ preferences, onBarContextMenu, tasks, axis, 
         <div data-gantt-bar={task.id} role="button" aria-pressed={selectedIds.includes(task.id)} tabIndex={0} aria-label={t(`${task.name}のバー`, `${task.name} bar`)} className="absolute cursor-default"
           style={{ outline: selectedIds.includes(task.id) ? '2px solid #2563eb' : undefined, outlineOffset: 2, left: centerX - size / 2, top: centerY - size / 2,
             width: size, height: size, zIndex: 2 }}><MilestoneGraphic shape={appearance.milestoneShape} size={size} color={appearance.color} /></div>
-        {appearance.showDates && (singleLane || laneHeight >= 14) && <BarDates start={task.start_date} end={task.end_date} width={size} left={centerX - size / 2} top={singleLane ? rowHeight - 10 : centerY + halfDiagonal} />}
-        {laneHeight >= (centered ? 18 : 12) && <MilestoneLabel name={task.name} appearance={appearance}
+        {appearance.showDates && (singleLane || laneHeight >= 14) && <BarDates singleDate start={task.start_date} end={task.end_date} width={size} left={centerX - size / 2} top={singleLane ? rowHeight - 10 : centerY + halfDiagonal} />}
+        {laneHeight >= (centered ? 18 : 12) && <MilestoneLabel sideTask={task.is_side_task} name={`${preferences.scheduleAnchorTaskId === task.id ? '⚑ ' : ''}${task.name}`} appearance={appearance}
           centerX={centerX} centerY={centerY} halfDiagonal={halfDiagonal} maximumWidth={maximumWidth} />}
       </div>
     }
@@ -123,7 +123,7 @@ export function CollapsedPhaseBar({ preferences, onBarContextMenu, tasks, axis, 
             leftCap={leftCap} rightCap={rightCap} compact={!singleLane} />
         )}
         <FoldedBarMarks axis={axis} x={geometry.x} width={geometry.width} />
-        {laneHeight >= 14 && <TaskBarLabel name={task.name} appearance={appearance}
+        {laneHeight >= 14 && <TaskBarLabel sideTask={task.is_side_task} name={task.name} appearance={appearance}
           width={isLine ? geometry.width : Math.max(0, geometry.width - 3)}
           originX={isLine ? geometry.x : geometry.x + 1.5}
           above={isLine} top={0} minimumWidth={0} />}

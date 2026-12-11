@@ -1,5 +1,7 @@
 'use client'
 
+import { sideTaskInput } from '@/lib/utils/sideTasks'
+
 import { parseDelayDays } from '@/lib/utils/delayDays'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { useState, useEffect } from 'react'
@@ -112,8 +114,11 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     setLoading(true)
     setError(null)
 
+    let nameInput: { name: string; is_side_task?: boolean }
+    try { nameInput = sideTaskInput({ name: form.name }) }
+    catch (error) { setLoading(false); setError(error instanceof Error ? error.message : '入力内容を確認してください。'); return }
     const updates: Partial<Task> = {
-      name: form.name,
+      ...nameInput,
       description: form.description || null,
       status: form.status,
       start_date: form.start_date || null,
@@ -144,6 +149,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     } catch (err) {
       updateTask(task.id, {
         name: task.name,
+        is_side_task: task.is_side_task,
         description: task.description,
         status: task.status,
         start_date: task.start_date,

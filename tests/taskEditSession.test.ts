@@ -1,8 +1,12 @@
+import { taskInsertionOrder } from '../src/lib/utils/taskInsertion.ts'
+import { buildTaskPanelWbs } from '../src/lib/utils/taskRowWbs.ts'
+import { orderHierarchy } from '../src/lib/utils/taskHierarchy.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TaskEditSession } from '../src/lib/utils/taskEditSession.ts'
 import { EditHistory } from '../src/lib/utils/editHistory.ts'
 import type { Task } from '../src/types/database.ts'
+import { planScheduleShift } from '../src/lib/utils/scheduleShift.ts'
 
 const task = (id = 'a', patch: Partial<Task> = {}): Task => ({
   id, project_id: 'p', phase_id: null, parent_task_id: null, name: id, description: null,
@@ -241,4 +245,94 @@ test('a refresh started before an edit cannot overwrite it after the write has a
   assert.equal(session.snapshot().pending, 0)
   resolveRead(Response.json({ data: [task()] })); await reading
   assert.equal(session.tasks[0].name, 'new')
+})
+
+test('schedule shift persists both dates, keeps reporting fields and undoes/redoes the whole schedule as one gesture', async () => {
+  const original = [task('anchor', { start_date: '2026-01-01', end_date: '2026-01-01' }), task('a', { progress: 30, delay_days: 5 }), task('done', { status: 'completed', progress: 100 })]
+  const f = fixture(original)
+  const plan = planScheduleShift(original, 'anchor', '2026-02-01', { scope: 'all', includeCompleted: false })
+  f.history.beginGesture()
+  for (const change of plan.changes) await f.request('PATCH', { ...change, version: 1 })
+  f.history.endGesture()
+  await f.settle()
+  assert.equal(f.db.get('anchor')?.start_date, '2026-02-01')
+  assert.equal(f.db.get('a')?.end_date, '2026-02-05')
+  assert.equal(f.db.get('a')?.delay_days, 5)
+  assert.equal(f.db.get('a')?.progress, 30)
+  assert.equal(f.db.get('done')?.start_date, '2026-01-01')
+  f.history.undo()
+  assert.deepEqual(f.session.tasks.map(t => [t.start_date, t.end_date]), original.map(t => [t.start_date, t.end_date]))
+  await f.settle()
+  f.history.redo()
+  await f.settle()
+  assert.equal(f.db.get('anchor')?.start_date, '2026-02-01')
+  assert.equal(f.db.get('a')?.start_date, '2026-02-01')
+  assert.ok(f.calls.filter(call => call.method === 'PATCH').every(call => 'start_date' in call.body && 'end_date' in call.body))
+})
+
+test('side-task conversion strips the marker and undo/redo persists the category independently of the name', async () => {
+  const f = fixture()
+  await f.request('PATCH', { id: 'a', version: 1, name: '！！確認' })
+  assert.equal(f.session.tasks[0].name, '確認')
+  assert.equal(f.session.tasks[0].is_side_task, true)
+  await f.settle()
+  f.history.undo(); await f.settle()
+  assert.equal(f.db.get('a')?.name, 'a')
+  assert.equal(f.db.get('a')?.is_side_task, false)
+  f.history.redo(); await f.settle()
+  assert.equal(f.db.get('a')?.name, '確認')
+  assert.equal(f.db.get('a')?.is_side_task, true)
+  await f.request('PATCH', { id: 'a', version: f.db.get('a')!.version, is_side_task: false })
+  await f.settle()
+  assert.equal(f.db.get('a')?.is_side_task, false)
+  assert.equal(f.db.get('a')?.name, '確認')
+  await f.session.refresh()
+  assert.equal(f.session.tasks[0].is_side_task, false)
+})
+
+test('side-task creation, row copy, hierarchy changes and undo retain the category', async () => {
+  const f = fixture()
+  const response = await f.request('POST', { id: 'side', project_id: 'p', name: '!!メモ' })
+  const { data } = await response.json() as { data: Task }
+  assert.equal(data.is_side_task, true)
+  assert.equal(data.name, 'メモ')
+  await f.settle()
+  await f.request('POST', { ...data, id: 'copy' })
+  await f.settle()
+  assert.equal(f.db.get('copy')?.is_side_task, true)
+  await f.request('POST', { projectId: 'p', positions: [
+    { id: 'a', parent_task_id: null, display_order: 0 },
+    { id: 'side', parent_task_id: 'a', display_order: 1 },
+    { id: 'copy', parent_task_id: null, display_order: 2 },
+  ] }, '/api/tasks/hierarchy')
+  await f.settle()
+  assert.equal(f.db.get('side')?.parent_task_id, 'a')
+  assert.equal(f.db.get('side')?.is_side_task, true)
+  f.history.undo(); await f.settle()
+  assert.equal(f.db.get('side')?.parent_task_id, null)
+  assert.equal(f.db.get('side')?.is_side_task, true)
+  assert.equal(f.session.snapshot().error, null)
+})
+
+test('inserting between normal tasks preserves hidden side-task order through persistence, refresh and undo/redo', async () => {
+  const initial = [task('a', { display_order: 0 }), task('side1', { display_order: 1, is_side_task: true }),
+    task('side2', { display_order: 2, is_side_task: true }), task('b', { display_order: 3 }), task('c', { display_order: 4 })]
+  const f = fixture(initial)
+  const numbers = [...buildTaskPanelWbs(initial)]
+  const { orderedIds, index } = taskInsertionOrder(f.session.tasks, 'c', 'above')
+  await f.request('POST', task('inserted', { name: '!!Inserted', display_order: index }))
+  orderedIds.splice(index, 0, 'inserted')
+  await f.request('POST', { projectId: 'p', items: orderedIds.map((id, display_order) => ({ id, display_order })) }, '/api/tasks/reorder')
+  await f.settle()
+  await f.session.refresh()
+  assert.deepEqual(orderHierarchy(f.session.tasks).map(task => task.id), ['a', 'side1', 'side2', 'b', 'inserted', 'c'])
+  assert.deepEqual([...buildTaskPanelWbs(f.session.tasks)], numbers)
+  assert.equal(new Set([...f.db.values()].map(task => task.display_order)).size, f.db.size)
+  f.history.undo(); await f.settle()
+  assert.deepEqual(orderHierarchy([...f.db.values()]).map(task => task.id), initial.map(task => task.id))
+  f.history.redo(); await f.settle()
+  await f.session.refresh()
+  assert.deepEqual(orderHierarchy(f.session.tasks).map(task => task.id), ['a', 'side1', 'side2', 'b', 'inserted', 'c'])
+  assert.equal(f.session.tasks.find(task => task.id === 'inserted')?.is_side_task, true)
+  assert.deepEqual([...buildTaskPanelWbs(f.session.tasks)], numbers)
 })

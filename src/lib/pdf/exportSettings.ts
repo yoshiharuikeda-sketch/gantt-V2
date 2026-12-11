@@ -1,3 +1,4 @@
+import { GANTT_FONT_SIZES, validTaskPanelDateStyle, type GanttTextSettings } from '../utils/ganttTextSettings.ts'
 import { normalizeProjectTitle } from '../utils/projectTitle.ts'
 import { collapsedRows } from '../utils/collapsedTasks.ts'
 import { validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings } from '../utils/elapsedTime.ts'
@@ -15,9 +16,16 @@ import { isLocale, type Locale } from '../i18n/locale.ts'
 export const PDF_COLUMNS = { wbs: 'WBS', name: 'タスク名', start_date: '開始日', end_date: '終了日', delay_days: '遅延日数', progress: '進捗', status: '状態' } as const
 export type PdfColumn = keyof typeof PDF_COLUMNS
 export const PDF_COLUMN_ORDER = Object.keys(PDF_COLUMNS) as PdfColumn[]
-export type PdfTask = { id: string; name: string; parent_task_id: string | null; display_order: number; start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; status: string }
-export type PdfExportSettings = { headingLocale?: Locale; monthLabelInterval?: number; title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; todayLine?: PdfTodayLineSettings; calendarStyle?: CalendarStyleSettings; elapsedTime?: ElapsedTimeSettings; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null; locale?: Locale }
-export type PdfPreset = { id: string; name: string; settings: PdfExportSettings; taskNames?: Record<string, string> }
+export type PdfTask = { is_side_task?: boolean; id: string; name: string; parent_task_id: string | null; display_order: number; start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; status: string }
+export type PdfExportSettings = { textSettings?: GanttTextSettings; headingLocale?: Locale; monthLabelInterval?: number; title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; todayLine?: PdfTodayLineSettings; calendarStyle?: CalendarStyleSettings; elapsedTime?: ElapsedTimeSettings; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null; locale?: Locale }
+export type PdfPresetSettings = Omit<PdfExportSettings, 'sourceId'>
+export type PdfPreset = { id: string; name: string; settings: PdfPresetSettings; taskNames?: Record<string, string> }
+
+export function pdfPresetSettings(settings: PdfPresetSettings): PdfPresetSettings {
+  const saved: PdfPresetSettings & { sourceId?: string } = { ...settings }
+  delete saved.sourceId
+  return saved
+}
 export const MAX_LOGO_LENGTH = 250_000
 const DAY = 86_400_000
 export function dateDay(value: string): number {
@@ -110,20 +118,39 @@ export function parsePdfSettings(value: unknown, errorLocale?: Locale): PdfExpor
       },
     }
   }
+  let textSettings: { textSettings: GanttTextSettings } | Record<string, never> = {}
+  if (v.textSettings !== undefined) {
+    const value = v.textSettings
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(msg('文字サイズの設定が不正です。', 'Invalid text size settings.'))
+    const panel: unknown = Reflect.get(value, 'panel'), chart: unknown = Reflect.get(value, 'chart')
+    if (!GANTT_FONT_SIZES.some(size => size === panel) || !GANTT_FONT_SIZES.some(size => size === chart)) throw new Error(msg('文字サイズは10〜14で指定してください。', 'Text sizes must be between 10 and 14.'))
+    const panelDateStyle: unknown = Reflect.get(value, 'panelDateStyle')
+    if (panelDateStyle !== undefined && !validTaskPanelDateStyle(panelDateStyle)) throw new Error(msg('日付表示形式が不正です。', 'Invalid date format.'))
+    textSettings = { textSettings: { panel: panel as number, chart: chart as number, ...(panelDateStyle === undefined ? {} : { panelDateStyle }) } }
+  }
   const referenceLine = v.referenceLine === 'progress' ? { referenceLine: 'progress' as const } : {}
   const headingLocale = isLocale(v.headingLocale) ? { headingLocale: v.headingLocale } : {}
   const locale = v.locale ? { locale: v.locale } : {}
   const columns = new Set(v.columns)
-  return { ...headingLocale, ...(v.monthLabelInterval === undefined ? {} : { monthLabelInterval: v.monthLabelInterval as number }), ...referenceLine, ...todayLine, ...calendarStyle, ...elapsedTime, ...header, ...locale, title: normalizeProjectTitle(v.title ?? null), alternatingRowColors: v.alternatingRowColors ?? true, separatorHeight: v.separatorHeight ?? 26, separatorTopLine: v.separatorTopLine ?? false, separatorBottomLine: v.separatorBottomLine ?? true, sourceId: v.sourceId, startDate: v.startDate, endDate: v.endDate, columns: PDF_COLUMN_ORDER.filter(column => columns.has(column)), taskIds: [...new Set(v.taskIds)] as string[], collapsedPhaseIds: v.collapsedPhaseIds === undefined ? [] : [...new Set(v.collapsedPhaseIds as string[])], paper: v.paper, orientation: v.orientation ?? 'landscape', showTodayLine: v.showTodayLine ?? false, logo: v.logo as string | null }
+  return { ...textSettings, ...headingLocale, ...(v.monthLabelInterval === undefined ? {} : { monthLabelInterval: v.monthLabelInterval as number }), ...referenceLine, ...todayLine, ...calendarStyle, ...elapsedTime, ...header, ...locale, title: normalizeProjectTitle(v.title ?? null), alternatingRowColors: v.alternatingRowColors ?? true, separatorHeight: v.separatorHeight ?? 26, separatorTopLine: v.separatorTopLine ?? false, separatorBottomLine: v.separatorBottomLine ?? true, sourceId: v.sourceId, startDate: v.startDate, endDate: v.endDate, columns: PDF_COLUMN_ORDER.filter(column => columns.has(column)), taskIds: [...new Set(v.taskIds)] as string[], collapsedPhaseIds: v.collapsedPhaseIds === undefined ? [] : [...new Set(v.collapsedPhaseIds as string[])], paper: v.paper, orientation: v.orientation ?? 'landscape', showTodayLine: v.showTodayLine ?? false, logo: v.logo as string | null }
 }
 export function sourceTasks(tasks: PdfTask[]) {
   const ordered = orderHierarchy(tasks)
   const counts = new Map<string | null, number>(), numbers = new Map<string, string>()
   const parents = new Set(tasks.map(t => t.parent_task_id).filter(Boolean))
+  const byId = new Map(tasks.map(task => [task.id, task]))
   return ordered.map(task => {
-    const index = (counts.get(task.parent_task_id) ?? 0) + 1
-    counts.set(task.parent_task_id, index)
-    const prefix = task.parent_task_id ? numbers.get(task.parent_task_id) : undefined
+    if (task.is_side_task) return { ...task, wbs: '', isGroup: parents.has(task.id) }
+    let parent = task.parent_task_id
+    const seen = new Set([task.id])
+    while (parent && !numbers.has(parent) && !seen.has(parent)) {
+      seen.add(parent)
+      parent = byId.get(parent)?.parent_task_id ?? null
+    }
+    if (parent && !numbers.has(parent)) parent = null
+    const index = (counts.get(parent) ?? 0) + 1
+    counts.set(parent, index)
+    const prefix = parent ? numbers.get(parent) : undefined
     const wbs = prefix ? `${prefix}.${index}` : String(index)
     numbers.set(task.id, wbs)
     return { ...task, wbs, isGroup: parents.has(task.id) }
@@ -155,7 +182,8 @@ export function readPdfPresets(value: unknown): PdfPreset[] {
   for (const item of value.slice(0, 10)) {
     if (!item || typeof item !== 'object' || typeof item.id !== 'string' || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 60) continue
     try {
-      const settings = parsePdfSettings(item.settings)
+      if (!item.settings || typeof item.settings !== 'object' || Array.isArray(item.settings)) continue
+      const settings = pdfPresetSettings(parsePdfSettings({ ...item.settings, sourceId: 'current' }))
       const names = item.taskNames
       const taskNames = names && typeof names === 'object' && !Array.isArray(names)
         ? Object.fromEntries(settings.taskIds.filter(id => Object.hasOwn(names, id) && typeof names[id] === 'string' && names[id].length <= 1000).map(id => [id, names[id]]))
@@ -176,15 +204,12 @@ export function pdfTodayLineOffset(settings: Pick<PdfExportSettings, 'startDate'
 export function pdfHeaderTexts(
   project: { name: string; client_name: string | null; project_number: string | null },
   settings: Pick<PdfExportSettings, 'projectName' | 'clientName' | 'projectNumber' | 'clientText' | 'projectNumberText' | 'locale' | 'headingLocale'>,
-  locale: Locale = settings.headingLocale ?? settings.locale ?? 'ja',
 ) {
-  const clientName = settings.clientName ?? project.client_name ?? ''
-  const projectNumber = settings.projectNumber ?? project.project_number ?? ''
-  const clientPrefix = locale === 'en' ? 'Client: ' : 'クライアント：'
-  const projectNumberPrefix = locale === 'en' ? 'Project No.: ' : '工事番号：'
+  const clientName = settings.clientText ?? settings.clientName ?? project.client_name ?? ''
+  const projectNumber = settings.projectNumberText ?? settings.projectNumber ?? project.project_number ?? ''
   return {
     projectName: settings.projectName ?? project.name,
-    clientName: settings.clientText ?? (clientName ? `${clientPrefix}${clientName}` : ''),
-    projectNumber: settings.projectNumberText ?? (projectNumber ? `${projectNumberPrefix}${projectNumber}` : ''),
+    clientName: clientName.replace(/^(?:クライアント|Client)\s*[:：]\s*/i, ''),
+    projectNumber: projectNumber.replace(/^(?:工事番号|Project No\.?)\s*[:：]\s*/i, ''),
   }
 }

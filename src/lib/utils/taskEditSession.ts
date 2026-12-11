@@ -1,7 +1,8 @@
 import type { Task } from '../../types/database.ts'
+import { sideTaskInput } from './sideTasks.ts'
 import { EditHistory } from './editHistory.ts'
 
-const fields = ['name', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'status',
+const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'status',
   'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order'] as const
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 type Write = { url: string; init: RequestInit; before: Task[] }
@@ -43,7 +44,13 @@ export class TaskEditSession {
   // snapshot(); callers must not interpret this response as a completed DB write.
   request(url: string, init: RequestInit): Promise<Response> {
     if (this.closed) return Promise.reject(new Error('編集セッションが終了しています。'))
-    const body = typeof init.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+    let body = typeof init.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
+    if (url === '/api/tasks' && (init.method === 'POST' || init.method === 'PATCH')) {
+      body = Array.isArray(body.tasks)
+        ? { ...body, tasks: body.tasks.map(input => sideTaskInput(input as Partial<Task>)) }
+        : sideTaskInput(body as Partial<Task>)
+      init = { ...init, body: JSON.stringify(body) }
+    }
     const before = structuredClone(this.tasks)
     let rows = [...this.tasks]
     let data: Task | Task[] | null = null
@@ -102,7 +109,7 @@ export class TaskEditSession {
       const previous = fromMap.get(task.id), target = toMap.get(task.id)
       if (!previous || !target) return task
       return { ...task, ...Object.fromEntries([...fields, 'parent_task_id' as const]
-        .filter(field => !same(previous[field], target[field])).map(field => [field, target[field]])) }
+        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : target[field]])) }
     })
     this.tasks = next
     this.revision++
@@ -120,7 +127,7 @@ export class TaskEditSession {
     for (const task of to) {
       const previous = fromMap.get(task.id)
       if (!previous) continue
-      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, task[field]]))
+      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : task[field]]))
       if (Object.keys(changes).length) write('/api/tasks', 'PATCH', { id: task.id, version: task.version, ...changes })
     }
     if (to.some(task => fromMap.has(task.id) && fromMap.get(task.id)?.parent_task_id !== task.parent_task_id)) {

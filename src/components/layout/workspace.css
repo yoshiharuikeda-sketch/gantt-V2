@@ -9,6 +9,8 @@
 .workspace-shell [data-gantt-body] { background: var(--workspace-surface); }
 .workspace-toolbar { background: var(--workspace-surface); border-color: var(--workspace-edge); }
 .workspace-toolbar button { min-height: 30px; }
+.workspace-toolbar [data-period-controls] { height: 30px; }
+.workspace-toolbar [data-period-controls] > button { min-height: 0; height: 100%; padding-block: 0; line-height: 16px; }
 .workspace-toolbar button:disabled { opacity: .45; }
 .workspace-shell .text-slate-400, .workspace-shell .text-slate-500 { color: var(--workspace-muted); }
 .workspace-shell .text-slate-600, .workspace-shell .text-slate-700,

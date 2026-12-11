@@ -1,5 +1,6 @@
 'use client'
 
+import { toLayoutPixels } from '@/lib/utils/appZoom'
 import { useLayoutEffect, useRef } from 'react'
 import { placeJoinedDates } from '@/lib/utils/collapsedBarDates'
 
@@ -10,7 +11,7 @@ export function CollapsedDateLabels({ labels }: { labels: CollapsedDateLabel[] }
   useLayoutEffect(() => {
     const elements = Array.from(container.current?.children ?? [])
     const measured = labels.map((label, index) => {
-      const width = elements[index]?.getBoundingClientRect().width ?? 0
+      const width = toLayoutPixels(elements[index]?.getBoundingClientRect().width ?? 0)
       return { width, lane: label.lane, joined: label.align === 'center', x: label.align === 'right' ? label.x - width : label.x }
     })
     const positions = placeJoinedDates(measured)

@@ -42,7 +42,7 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div className="workspace-shell flex h-dvh overflow-hidden">
+    <div className="workspace-shell flex h-[calc(var(--app-vh)*100)] overflow-hidden">
       <MembershipMonitor /><Sidebar isAppAdmin={isAppAdmin === true} initialProjects={projects} canAccessDirectory={canAccessDirectory === true} />
       <div className="flex min-w-0 flex-col flex-1 overflow-hidden">
         <Header displayName={displayName} email={email} profile={profileData} />

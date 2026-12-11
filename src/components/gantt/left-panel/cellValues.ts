@@ -1,4 +1,5 @@
 import { formatDelayDays } from '@/lib/utils/delayDays'
+import { formatTaskPanelDate, type TaskPanelDateStyle } from '@/lib/utils/ganttTextSettings'
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import type { TaskWithBaseline, GanttColKey } from '@/types'
 
@@ -31,11 +32,11 @@ export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
   }
 }
 
-export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey): string {
+export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey, dateStyle: TaskPanelDateStyle = 'yy/MM/dd'): string {
   switch (col) {
     case 'name':       return task.name
-    case 'start_date': return fmtDate(task.start_date)
-    case 'end_date':   return fmtDate(task.end_date)
+    case 'start_date': return formatTaskPanelDate(task.start_date, dateStyle)
+    case 'end_date':   return formatTaskPanelDate(task.end_date, dateStyle)
     case 'delay_days': return formatDelayDays(task.delay_days)
     case 'progress':   return `${task.progress}%`
     case 'vendor':     return task.vendor?.display_name ?? ''

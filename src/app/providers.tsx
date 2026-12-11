@@ -1,6 +1,7 @@
 'use client'
 
 import { ThemeController } from '@/components/theme/ThemeController'
+import { AppZoomController } from '@/components/layout/AppZoom'
 import { LocaleController } from '@/components/i18n/LocaleController'
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -22,6 +23,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeController />
+      <AppZoomController />
       <LocaleController />
       <TooltipProvider>
         {children}

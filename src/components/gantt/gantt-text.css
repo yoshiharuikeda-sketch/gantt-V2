@@ -1,0 +1,40 @@
+.gantt-task-panel .text-xs {
+  font-size: var(--gantt-panel-font-size, 12px);
+  line-height: 16px;
+}
+
+.gantt-task-panel [data-gantt-col] > span.whitespace-normal {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.gantt-task-panel [data-gantt-col="start_date"] > span,
+.gantt-task-panel [data-gantt-col="end_date"] > span {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.gantt-chart-text [data-bar-label] {
+  font-size: var(--gantt-chart-font-size, 12px);
+  line-height: 14px;
+}
+
+.gantt-chart-text [data-bar-label][data-compact="true"] {
+  font-size: min(var(--gantt-chart-font-size, 12px), 10px);
+  line-height: 10px;
+}
+
+.gantt-chart-text [data-date-column] {
+  font-size: var(--gantt-chart-font-size, 12px);
+}
+
+.gantt-chart-text [data-date-label] {
+  font-size: calc(var(--gantt-chart-font-size, 12px) - 1px);
+}
+.gantt-task-panel {
+  font-family: var(--gantt-panel-font-family, inherit);
+}

@@ -9,6 +9,10 @@ const listeners = new Set<() => void>()
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }
 function publish(key: string, value: string) { values.set(key, value); for (const listener of listeners) listener() }
 
+export function revealSideTasks(projectId: string) {
+  publish(`${projectId}:show-side-tasks`, 'true')
+}
+
 export function useProjectViewState<T>(name: string, initial: T) {
   const projectId = useProjectStore(state => state.currentProject?.id ?? '')
   const key = `${projectId}:${name}`

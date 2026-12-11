@@ -1,5 +1,7 @@
 'use client'
 
+import './project-actions.css'
+
 import { useEffect } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { useTaskStore } from '@/store/taskStore'
@@ -29,6 +31,7 @@ import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { intlLocale } from '@/lib/i18n/locale'
 import { initializeTaskEdits } from '@/lib/taskMutationClient'
 import { EditSaveStatus } from '@/components/project/EditSaveStatus'
+import { ProjectMenuActions } from '@/components/layout/HeaderActionsMenu'
 
 interface ProjectViewProps {
   project: ProjectWithMembers
@@ -125,6 +128,8 @@ export function ProjectView({
       liveTasks.filter(t => t.project_id === project.id), currentUser.id))
   }, [liveTasks, members, currentUser.id, project.id, setPermissions])
 
+  const canSaveVersion = !reportMode && viewMode === 'gantt' && !!permissions?.canCreateSnapshot
+
   return (
     <div className="flex min-h-0 flex-col h-full">
       <div className="workspace-surface workspace-border flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2 sm:px-4">
@@ -136,59 +141,66 @@ export function ProjectView({
           </p>}
           <h2 className="truncate text-lg font-semibold text-slate-900">{project.name}</h2>
         </div>
-        {latestBaseline && (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                permissions?.canCreateSnapshot ? (
-                  <Link
-                    href={`/projects/${project.id}/snapshots`}
-                    className="workspace-border inline-flex max-w-full items-center gap-1.5 rounded-md border bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-100"
-                  />
-                ) : (
-                  <span
-                    tabIndex={0}
-                    className="workspace-border inline-flex max-w-full items-center gap-1.5 rounded-md border bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-800"
-                  />
-                )
-              }
-            >
-              <History aria-hidden="true" className="size-3.5 shrink-0 text-slate-400" />
-              <span className="shrink-0">{t('最新の版', 'Latest version')}</span>
-              <span className="max-w-56 truncate">{latestBaseline.name}</span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              <span>{t(`保存日時：${latestBaselineTime}`, `Saved: ${latestBaselineTime}`)}</span>
-            </TooltipContent>
-          </Tooltip>
-        )}
-        <div className="flex w-full flex-wrap items-start gap-2">
+
+        <div className="project-action-bar flex w-full flex-wrap items-center gap-2">
           {!reportMode && <button type="button" onClick={() => setViewMode(viewMode === 'gantt' ? 'sheet' : 'gantt')}
             aria-label={viewMode === 'gantt' ? t('シートビューに切替', 'Switch to sheet view') : t('ガントチャートに切替', 'Switch to Gantt chart')}
-            className="inline-flex h-8 w-36 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-slate-100 px-3 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500">
+            className="inline-flex h-8 w-36 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500">
             {viewMode === 'gantt' ? <><Table2 aria-hidden="true" className="h-4 w-4 shrink-0" />{t('シートビュー', 'Sheet View')}</> : <><GanttChartSquare aria-hidden="true" className="h-4 w-4 shrink-0" />{t('ガントチャート', 'Gantt Chart')}</>}
           </button>}
           {!reportMode && <button type="button" aria-pressed={hideCompleted} onClick={() => setHideCompleted(value => !value)}
-            className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${hideCompleted ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'}`}>
+            className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${hideCompleted ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-border bg-background text-foreground hover:bg-muted'}`}>
             {hideCompleted ? <Eye aria-hidden="true" className="h-4 w-4" /> : <EyeOff aria-hidden="true" className="h-4 w-4" />}
             {hideCompleted ? t('完了タスクを表示', 'Show completed tasks') : t('完了タスクを非表示', 'Hide completed tasks')}
           </button>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-          {project.vendor_companies_available ? <VendorUpdateControl key={project.id} projectId={project.id} userId={currentUser.id}
-            role={members.find(member => member.user_id === currentUser.id)?.role ?? 'viewer'} members={members} />
-            : <span className="text-xs text-slate-500">{t('会社単位の設定はDB反映待ちです', 'Company-level settings are pending DB migration')}</span>}
+          <div id="project-display-settings" className="empty:hidden" />
+          <ProjectMenuActions>
           {permissions?.canAccessSettings && (
             <Link
               href={`/projects/${project.id}/settings`}
-              className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors"
+              data-project-action
+              className="flex h-9 items-center gap-2 rounded-md px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted"
               aria-label={t('プロジェクト設定', 'Project settings')}
             >
               <Settings className="h-4 w-4" />
               {t('設定', 'Settings')}
             </Link>
           )}
-          <PdfExportDialog />
-          {!reportMode && viewMode === 'gantt' && <BaselineToggle />}
+            {project.vendor_companies_available ? <VendorUpdateControl key={project.id} projectId={project.id} userId={currentUser.id}
+              role={members.find(member => member.user_id === currentUser.id)?.role ?? 'viewer'} members={members} />
+              : <span className="text-xs text-muted-foreground">{t('会社単位の設定はDB反映待ちです', 'Company-level settings are pending DB migration')}</span>}
+            <PdfExportDialog />
+            {canSaveVersion && <BaselineToggle />}
+          </ProjectMenuActions>
+          {latestBaseline && <div role="group" aria-label={t('最新の版', 'Latest version')} className="version-actions flex min-w-0 max-w-full items-center overflow-hidden border border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-400/40 dark:bg-indigo-400/15 dark:text-indigo-100">
+            {latestBaseline && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    permissions?.canCreateSnapshot ? (
+                      <Link
+                        href={`/projects/${project.id}/snapshots`}
+                        className="inline-flex min-w-0 max-w-full items-center gap-2 px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500"
+                      />
+                    ) : (
+                      <span
+                        tabIndex={0}
+                        className="inline-flex min-w-0 max-w-full items-center gap-2 px-3 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500"
+                      />
+                    )
+                  }
+                >
+                  <History aria-hidden="true" className="size-3.5 shrink-0" />
+                  <span className="shrink-0 text-[10px] font-medium opacity-75">{t('最新の版', 'Latest version')}</span>
+                  <span className="max-w-56 truncate text-sm font-bold">{latestBaseline.name}</span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  <span>{t(`保存日時：${latestBaselineTime}`, `Saved: ${latestBaselineTime}`)}</span>
+                </TooltipContent>
+              </Tooltip>
+            )}
+          </div>}
           </div>
         </div>
       </div>

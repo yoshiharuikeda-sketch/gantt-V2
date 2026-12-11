@@ -1,3 +1,4 @@
+import { toLayoutPixels } from '@/lib/utils/appZoom'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import { axisDragDelta, type TimelineAxis } from '@/lib/utils/timelineAxis'
@@ -51,7 +52,7 @@ export function useGanttDrag(
         activated: false,
         taskId: task.id,
         mode,
-        startAxisX: e.clientX - (scrollRef.current?.getBoundingClientRect().left ?? 0) + (scrollRef.current?.scrollLeft ?? 0),
+        startAxisX: toLayoutPixels(e.clientX - (scrollRef.current?.getBoundingClientRect().left ?? 0)) + (scrollRef.current?.scrollLeft ?? 0),
         originalStartDate: task.start_date,
         originalEndDate: task.end_date,
         currentStartDate: task.start_date,
@@ -69,7 +70,7 @@ export function useGanttDrag(
         dragRef.current.activated = true
         setDraggingTaskId(dragRef.current.taskId)
       }
-      const x = e.clientX - (scrollRef.current?.getBoundingClientRect().left ?? 0) + (scrollRef.current?.scrollLeft ?? 0)
+      const x = toLayoutPixels(e.clientX - (scrollRef.current?.getBoundingClientRect().left ?? 0)) + (scrollRef.current?.scrollLeft ?? 0)
       const daysDelta = axisDragDelta(axis, dragRef.current.startAxisX, x)
 
       const origStart = new Date(dragRef.current.originalStartDate)

@@ -1,5 +1,6 @@
 "use client"
 
+import { getLayoutViewport, toLayoutPixels, toLayoutRect } from '@/lib/utils/appZoom'
 import * as React from "react"
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 
@@ -70,18 +71,18 @@ function DialogContent({
     const popup = popupElement
     if (!popup || !anchorRect) return
     const apply = (pos: { left: number; top: number }) => {
-      const maxHeight = Math.max(240, window.innerHeight - pos.top - 8)
+      const maxHeight = Math.max(240, getLayoutViewport().height - pos.top - 8)
       Object.assign(popup.style, { left: `${pos.left}px`, top: `${pos.top}px`, maxHeight: `${maxHeight}px`, transform: 'none', translate: 'none' })
     }
     if (!hasDragged.current) {
       // Lock the initial placement on open so editing content height does not jump the popup under the pointer.
-      const next = placePopupAwayFromAnchor(anchorRect, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+      const next = placePopupAwayFromAnchor(toLayoutRect(anchorRect), { width: popup.offsetWidth, height: popup.offsetHeight }, { width: getLayoutViewport().width, height: getLayoutViewport().height })
       placedPosition.current = next
       apply(next)
     }
     const onResize = () => {
       if (hasDragged.current || !placedPosition.current) return
-      const clamped = clampPopupPosition(placedPosition.current, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: window.innerWidth, height: window.innerHeight })
+      const clamped = clampPopupPosition(placedPosition.current, { width: popup.offsetWidth, height: popup.offsetHeight }, { width: getLayoutViewport().width, height: getLayoutViewport().height })
       placedPosition.current = clamped
       apply(clamped)
     }
@@ -110,15 +111,15 @@ function DialogContent({
           dragCleanup.current?.()
           const popup = event.currentTarget
           popup.style.maxHeight = ''
-          const bounds = popup.getBoundingClientRect()
+          const bounds = toLayoutRect(popup.getBoundingClientRect())
           const pointerId = event.pointerId
           const startX = event.clientX, startY = event.clientY
           const move = (pointer: PointerEvent) => {
             if (pointer.pointerId !== pointerId) return
-            const current = popup.getBoundingClientRect()
+            const current = toLayoutRect(popup.getBoundingClientRect())
             setPosition({
-              left: Math.max(8, Math.min(bounds.left + pointer.clientX - startX, window.innerWidth - current.width - 8)),
-              top: Math.max(8, Math.min(bounds.top + pointer.clientY - startY, window.innerHeight - current.height - 8)),
+              left: Math.max(8, Math.min(bounds.left + toLayoutPixels(pointer.clientX - startX), getLayoutViewport().width - current.width - 8)),
+              top: Math.max(8, Math.min(bounds.top + toLayoutPixels(pointer.clientY - startY), getLayoutViewport().height - current.height - 8)),
             })
           }
           const stop = (pointer: PointerEvent) => {

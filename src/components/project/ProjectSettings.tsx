@@ -513,7 +513,7 @@ export function ProjectSettings({
                         try { await saveCompany(null, newCompanyName); setNewCompanyName('') }
                         catch (cause) { setCompanyError(cause instanceof Error ? cause.message : t('会社を登録できませんでした。', 'Failed to add company.')) }
                       }}><Input aria-label={t('新しい会社名', 'New company name')} placeholder={t('新しい会社名', 'New company name')} required maxLength={200} value={newCompanyName} onChange={event => setNewCompanyName(event.target.value)} /><Button type="submit">{t('会社を追加', 'Add Company')}</Button></form>}
-                      <div className="max-h-[60vh] overflow-auto space-y-2">
+                      <div className="max-h-[calc(var(--app-vh)*60)] overflow-auto space-y-2">
                         {companies.map(company => {
                           const memberCount = members.filter(member => member.vendor_company_id === company.id).length
                           return <div key={company.id} className="flex items-center justify-between gap-3 border-b py-2">

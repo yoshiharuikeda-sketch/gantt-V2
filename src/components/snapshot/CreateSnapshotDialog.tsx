@@ -84,7 +84,7 @@ export function CreateSnapshotDialog({ projectId, onCreated, triggerClassName }:
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger render={<Button variant="default" size="sm" className={triggerClassName}><BookmarkPlus aria-hidden="true" className="h-4 w-4" />{t('版を保存', 'Save Version')}</Button>} />
+      <DialogTrigger render={<Button variant="outline" size="sm" className={triggerClassName}><BookmarkPlus aria-hidden="true" className="h-4 w-4" />{t('版を保存', 'Save Version')}</Button>} />
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('版を保存', 'Save Version')}</DialogTitle>

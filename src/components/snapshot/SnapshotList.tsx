@@ -39,7 +39,7 @@ export function SnapshotList({ initialSnapshots }: SnapshotListProps) {
           )}
         </div>
       ) : (
-        <ScrollArea className="h-[calc(100vh-16rem)]">
+        <ScrollArea className="h-[calc(calc(var(--app-vh)*100)-16rem)]">
           <div className="space-y-2 pr-4">
             {snapshots.map((snapshot) => (
               <SnapshotCard

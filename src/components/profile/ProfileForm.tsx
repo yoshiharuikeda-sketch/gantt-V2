@@ -150,7 +150,7 @@ export function ProfileDialog({
   const t = useT()
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="max-h-[calc(var(--app-vh)*90)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t('プロフィール', 'Profile')}</DialogTitle>
           <DialogDescription>

@@ -1,5 +1,6 @@
 'use client'
 
+import { getLayoutViewport, toLayoutPixels } from '@/lib/utils/appZoom'
 import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useT } from '@/components/i18n/LocaleController'
@@ -16,8 +17,8 @@ export function TimelineContextMenu({ x, y, caption, actions, onClose }: {
     if (!menu) return
     const previous = document.activeElement
     const rect = menu.getBoundingClientRect()
-    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`
-    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`
+    menu.style.left = `${Math.max(8, Math.min(toLayoutPixels(x), getLayoutViewport().width - toLayoutPixels(rect.width) - 8))}px`
+    menu.style.top = `${Math.max(8, Math.min(toLayoutPixels(y), getLayoutViewport().height - toLayoutPixels(rect.height) - 8))}px`
     menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus()
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !menu.contains(event.target)) onClose() }
     document.addEventListener('pointerdown', outside)
@@ -30,8 +31,8 @@ export function TimelineContextMenu({ x, y, caption, actions, onClose }: {
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
     }
   }, [x, y, onClose])
-  return createPortal(<div ref={ref} role="menu" aria-label={t('日付列の操作', 'Date column actions')} className="fixed z-50 max-w-[calc(100vw-16px)] rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
-    style={{ left: x, top: y }} onContextMenu={event => event.preventDefault()}
+  return createPortal(<div ref={ref} role="menu" aria-label={t('日付列の操作', 'Date column actions')} className="fixed z-50 max-w-[calc(calc(var(--app-vw)*100)-16px)] rounded-lg border bg-popover p-1 text-sm text-popover-foreground shadow-lg"
+    style={{ left: toLayoutPixels(x), top: toLayoutPixels(y) }} onContextMenu={event => event.preventDefault()}
     onKeyDown={event => {
       if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); onClose() }
       if (['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) {

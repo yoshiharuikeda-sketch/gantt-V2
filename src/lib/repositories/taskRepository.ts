@@ -1,3 +1,4 @@
+import { sideTaskInput } from '../utils/sideTasks.ts'
 import { isDelayDays } from '../utils/delayDays.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
@@ -78,6 +79,7 @@ export async function createTask(
   supabase: TypedSupabaseClient,
   data: Database['public']['Tables']['tasks']['Insert']
 ): Promise<Task> {
+  data = sideTaskInput(data)
   if (data.delay_days !== undefined && !isDelayDays(data.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   const { data: task, error } = await supabase
     .from('tasks')
@@ -95,7 +97,7 @@ export async function createTasks(
   rows: Database['public']['Tables']['tasks']['Insert'][]
 ): Promise<Task[]> {
   if (rows.some(row => row.delay_days !== undefined && !isDelayDays(row.delay_days))) throw new Error('遅延日数は整数で入力してください。')
-  const values = rows.map(row => ({ ...row, dependencies: row.dependencies ?? [] }))
+  const values = rows.map(row => ({ ...sideTaskInput(row), dependencies: row.dependencies ?? [] }))
   const { data, error } = await supabase.from('tasks').insert(values, { defaultToNull: false }).select()
   if (error) throw new Error(error.message)
   return withVendorAccess(supabase, rows[0].project_id, (data ?? []) as Task[])
@@ -107,6 +109,7 @@ export async function updateTask(
   updates: Database['public']['Tables']['tasks']['Update'],
   currentVersion: number
 ): Promise<Task> {
+  updates = sideTaskInput(updates)
   if (updates.delay_days !== undefined && !isDelayDays(updates.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   if (updates.progress !== undefined || updates.delay_days !== undefined) {
     const { data: children, error } = await supabase.from('tasks').select('id').eq('parent_task_id', id).limit(1)

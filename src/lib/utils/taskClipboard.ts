@@ -1,3 +1,4 @@
+import { sideTaskInput } from './sideTasks.ts'
 import { parseDelayDays } from './delayDays.ts'
 export function buildEmptyTaskPaste(text: string, projectId: string, phaseId: string | null, displayOrder: number,
   columns: readonly string[] = ['name']) {
@@ -8,7 +9,7 @@ export function buildEmptyTaskPaste(text: string, projectId: string, phaseId: st
     return {
     project_id: projectId,
     phase_id: phaseId,
-    name: value('name'),
+    ...sideTaskInput({ name: value('name') }),
     start_date: value('start_date') || null,
     end_date: value('end_date') || null,
     status: 'not_started' as const,

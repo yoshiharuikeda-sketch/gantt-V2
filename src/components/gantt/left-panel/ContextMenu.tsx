@@ -1,9 +1,14 @@
+import { getLayoutViewport, toLayoutPixels } from '@/lib/utils/appZoom'
 import React, { useState, useRef, useEffect } from 'react'
 import { useT } from '@/components/i18n/LocaleController'
 
 // ─── ContextMenu ──────────────────────────────────────────────────────────────
 
 interface ContextMenuProps {
+  sideTask?: boolean
+  onToggleSideTask?: () => void
+  cellFormatting?: React.ReactNode
+  onClose: () => void
   onOpenAppearance?: () => void
   appearanceTargetCount?: number
   onInsertSeparatorAbove?: () => void
@@ -25,6 +30,10 @@ interface ContextMenuProps {
 }
 
 export function ContextMenu({
+  sideTask,
+  onToggleSideTask,
+  cellFormatting,
+  onClose,
   onOpenAppearance,
   appearanceTargetCount,
   onInsertSeparatorAbove,
@@ -50,11 +59,20 @@ export function ContextMenu({
   const menuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!menuRef.current) return
-    const { offsetWidth, offsetHeight } = menuRef.current
-    const left = Math.min(x, window.innerWidth - offsetWidth - 8)
-    const top = Math.min(y, window.innerHeight - offsetHeight - 8)
-    setPos({ left, top })
+    const menu = menuRef.current
+    if (!menu) return
+    const place = () => {
+      const { offsetWidth, offsetHeight } = menu
+      const left = Math.max(8, Math.min(toLayoutPixels(x), getLayoutViewport().width - offsetWidth - 8))
+      const top = Math.max(8, Math.min(toLayoutPixels(y), getLayoutViewport().height - offsetHeight - 8))
+      setPos(previous => previous.left === left && previous.top === top ? previous : { left, top })
+    }
+    place()
+    menu.focus({ preventScroll: true })
+    const observer = new ResizeObserver(place)
+    observer.observe(menu)
+    window.addEventListener('resize', place)
+    return () => { observer.disconnect(); window.removeEventListener('resize', place) }
   }, [x, y])
 
   type MenuItem = {
@@ -67,6 +85,10 @@ export function ContextMenu({
   }
 
   const menuItems: MenuItem[] = []
+  if (onToggleSideTask) menuItems.push({
+    label: sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task'),
+    onClick: onToggleSideTask, disabled: !canEdit, dividerAfter: true,
+  })
   if (onInsertSeparatorAbove) menuItems.push({ label: t('区切り行を上に挿入', 'Insert separator above'), onClick: onInsertSeparatorAbove, disabled: false })
   if (onInsertSeparatorBelow) menuItems.push({ label: t('区切り行を下に挿入', 'Insert separator below'), onClick: onInsertSeparatorBelow, disabled: false, dividerAfter: true })
 
@@ -93,11 +115,10 @@ export function ContextMenu({
     { label: t('コピー', 'Copy'), shortcut: 'Ctrl+C', onClick: onCopy, disabled: !canEdit },
     { label: t('切り取り', 'Cut'), shortcut: 'Ctrl+X', onClick: onCut, disabled: !canEdit },
     { label: t('貼り付け', 'Paste'), shortcut: 'Ctrl+V', onClick: onPaste, disabled: false },
-    { label: t('内容をクリア', 'Clear contents'), shortcut: 'Delete', onClick: onDelete, disabled: !canEdit },
     { label: t('行を削除', 'Delete row'), onClick: onDeleteRow ?? onDelete, disabled: !canEdit || !onDeleteRow, dividerBefore: true },
   )
   if (onOpenAppearance) menuItems.push({
-    label: appearanceTargetCount && appearanceTargetCount > 1 ? t(`表示設定（${appearanceTargetCount}件）`, `Appearance (${appearanceTargetCount})`) : t('表示設定', 'Appearance'),
+    label: appearanceTargetCount && appearanceTargetCount > 1 ? t(`チャート表示設定（${appearanceTargetCount}件）`, `Chart appearance (${appearanceTargetCount})`) : t('チャート表示設定', 'Chart appearance'),
     onClick: onOpenAppearance,
     disabled: false,
     dividerBefore: true,
@@ -106,10 +127,14 @@ export function ContextMenu({
   return (
     <div
       ref={menuRef}
-      className="fixed z-50 bg-popover text-popover-foreground border border-border rounded shadow-lg py-1 min-w-[180px]"
+      data-task-context-menu
+      tabIndex={-1}
+      onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
+      className="fixed z-50 bg-popover text-popover-foreground border border-border rounded shadow-lg py-1 min-w-[180px] max-h-[calc(calc(var(--app-vh)*100)-16px)] overflow-y-auto outline-none"
       style={{ left: pos.left, top: pos.top }}
       // Prevent the document click handler from firing immediately for this element
       onClick={(e) => e.stopPropagation()}
+      onMouseDown={event => event.stopPropagation()}
     >
       {menuItems.map((item, i) => (
         <React.Fragment key={i}>
@@ -136,6 +161,7 @@ export function ContextMenu({
           )}
         </React.Fragment>
       ))}
+      {cellFormatting}
     </div>
   )
 }
@@ -155,8 +181,8 @@ export function EmptyRowContextMenu({ x, y, rowIndex, onAddTask, onPaste }: {
   useEffect(() => {
     if (!menuRef.current) return
     const { offsetWidth, offsetHeight } = menuRef.current
-    const left = Math.min(x, window.innerWidth - offsetWidth - 8)
-    const top = Math.min(y, window.innerHeight - offsetHeight - 8)
+    const left = Math.max(8, Math.min(toLayoutPixels(x), getLayoutViewport().width - offsetWidth - 8))
+    const top = Math.max(8, Math.min(toLayoutPixels(y), getLayoutViewport().height - offsetHeight - 8))
     setPos({ left, top })
   }, [x, y])
 
