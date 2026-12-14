@@ -57,3 +57,36 @@ test('phase identity and WBS follow children; original fields survive both direc
   const restored = planHierarchy(nested,['b'],'outdent')
   assert.equal(buildTaskTree(tasks.map(t=>({...t,...restored.find(p=>p.id===t.id)})))[0].children.length,0)
 })
+
+test('outdent preserves row position before trailing empty placeholders without changing meaningful tasks', () => {
+  const rows = [task('root',0), task('parent',1,'root'), task('a',2,'parent'), task('target',3,'parent'),
+    { ...task('empty1',4,'parent'), name:'', progress_reported_at:'2026-12-14T02:33:58Z' }, { ...task('empty2',5,'parent'), name:'' },
+    { ...task('empty3',6,'root'), name:'' }, task('next',7)]
+  const plan = planHierarchy(rows,['target'],'outdent')
+  assert.deepEqual(plan.map(row=>row.id), rows.map(row=>row.id))
+  assert.equal(plan.find(row=>row.id==='target')?.parent_task_id,'root')
+  for(const id of ['empty1','empty2']) assert.equal(plan.find(row=>row.id===id)?.parent_task_id,'root')
+  assert.equal(plan.find(row=>row.id==='a')?.parent_task_id,'parent')
+  assert.equal(rows.find(row=>row.id==='empty1')?.parent_task_id,'parent')
+})
+
+test('outdent does not carry named, side, assigned, reported or parent rows as placeholders', () => {
+  const variants: Partial<Task>[] = [{name:'keep'}, {is_side_task:true}, {assigned_company_id:'company'},
+    {delay_days:0}, {progress:1, progress_reported_at:'2026-12-14T00:00:00Z'}, {status:'in_progress'}, {dependencies:['a']}]
+  for(const patch of variants) {
+    const rows=[task('root',0),task('target',1,'root'),{...task('keep',2,'root'),name:'',...patch}]
+    const plan=planHierarchy(rows,['target'],'outdent')
+    assert.equal(plan.find(row=>row.id==='keep')?.parent_task_id,'root')
+    assert.deepEqual(plan.map(row=>row.id),['root','keep','target'])
+  }
+  const nested=[task('root',0),task('target',1,'root'),{...task('keep',2,'root'),name:''},task('child',3,'keep')]
+  assert.equal(planHierarchy(nested,['target'],'outdent').find(row=>row.id==='keep')?.parent_task_id,'root')
+})
+
+test('multiple outdented roots retain their subtrees and trailing blank row positions', () => {
+  const rows=[task('root',0),task('a',1,'root'),task('b',2,'root'),task('child',3,'b'),{...task('empty',4,'root'),name:''},task('next',5)]
+  const plan=planHierarchy(rows,['a','b'],'outdent')
+  assert.deepEqual(plan.map(row=>row.id),rows.map(row=>row.id))
+  assert.equal(plan.find(row=>row.id==='child')?.parent_task_id,'b')
+  assert.equal(plan.find(row=>row.id==='empty')?.parent_task_id,null)
+})

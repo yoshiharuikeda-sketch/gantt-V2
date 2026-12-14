@@ -1,6 +1,6 @@
-import { taskInsertionOrder } from '../src/lib/utils/taskInsertion.ts'
+import { taskInsertionOrder, taskSelectionInsertionOrder } from '../src/lib/utils/taskInsertion.ts'
 import { buildTaskPanelWbs } from '../src/lib/utils/taskRowWbs.ts'
-import { orderHierarchy } from '../src/lib/utils/taskHierarchy.ts'
+import { orderHierarchy, planHierarchy } from '../src/lib/utils/taskHierarchy.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { TaskEditSession } from '../src/lib/utils/taskEditSession.ts'
@@ -379,4 +379,45 @@ test('phase progress patches save and reload, and all child reports undo and red
   await f.settle()
   assert.deepEqual(['a', 'b'].map(id => [f.db.get(id)?.progress, f.db.get(id)?.progress_reported_at]), [[100, at], [40, at]])
   assert.equal(f.db.get('phase')?.progress, 0)
+})
+
+
+test('outdent with blank trailing rows retains order after save and refresh, and undo restores every parent', async () => {
+  const rows = [task('root'), task('parent', { parent_task_id: 'root', display_order: 1 }),
+    task('target', { parent_task_id: 'parent', display_order: 2 }),
+    task('blank', { parent_task_id: 'parent', display_order: 3, name: '', start_date: null, end_date: null })]
+  const f = fixture(rows)
+  await f.request('POST', { positions: planHierarchy(rows, ['target'], 'outdent') }, '/api/tasks/hierarchy')
+  await f.settle()
+  await f.session.refresh()
+  assert.deepEqual(orderHierarchy(f.visible()).map(t => t.id), rows.map(t => t.id))
+  assert.equal(f.db.get('target')?.parent_task_id, 'root')
+  assert.equal(f.db.get('blank')?.parent_task_id, 'root')
+  f.history.undo()
+  await f.settle()
+  assert.deepEqual(orderHierarchy(f.visible()).map(t => [t.id, t.parent_task_id]), rows.map(t => [t.id, t.parent_task_id]))
+  assert.equal(f.db.get('blank')?.parent_task_id, 'parent')
+})
+
+
+test('inserting the selected row count is one undo and retains order through persistence and refresh', async () => {
+  const before=[task('a'),task('b',{display_order:1}),task('c',{display_order:2})]
+  const f=fixture(before)
+  const plan=taskSelectionInsertionOrder(before,['c','b'],'above')
+  f.history.beginGesture()
+  await f.request('POST',{tasks:Array.from({length:plan.count},(_,i)=>task('new'+i,{name:'',start_date:null,end_date:null,display_order:plan.index+i}))})
+  await tick()
+  const ids=[...plan.orderedIds]
+  ids.splice(plan.index,0,'new0','new1')
+  await f.request('POST',{items:ids.map((id,display_order)=>({id,display_order}))},'/api/tasks/reorder')
+  f.history.endGesture()
+  await f.settle()
+  await f.session.refresh()
+  assert.equal(f.db.size,5)
+  assert.deepEqual(orderHierarchy(f.visible()).map(t=>t.id),['a','new0','new1','b','c'])
+  f.history.undo()
+  await f.settle()
+  assert.equal(f.db.size,3)
+  assert.deepEqual(orderHierarchy(f.visible()).map(t=>t.id),['a','b','c'])
+  assert.equal(f.history.canUndo,false)
 })

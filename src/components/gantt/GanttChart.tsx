@@ -351,7 +351,7 @@ export function GanttChart() {
     saveAppearance(appearanceKey, { ...preferences, foldedRanges: readFoldedRanges(next) })
   }
 
-  const { draggingTaskId, ghostDates, onMouseDown, onMouseMove, onMouseUp } = useGanttDrag(
+  const { draggingTaskId, ghostDates, groupGhostDates, onMouseDown, onMouseMove, onMouseUp } = useGanttDrag(
     axis,
     permissions,
     scrollRef
@@ -756,12 +756,18 @@ export function GanttChart() {
                 const { task, collapsed, leaves } = entry.row
                 if (collapsed) return <div key={task.id} className="absolute left-0 right-0"
                   style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}>
-                  <CollapsedPhaseBar selectedIds={activeBarIds} preferences={preferences} onBarContextMenu={openBarMenu} tasks={leaves} axis={axis} rowHeight={ROW_HEIGHT} />
+                  <CollapsedPhaseBar selectedIds={activeBarIds} preferences={preferences} onBarContextMenu={openBarMenu} onMove={(e, leaf) => {
+                    if (activeBarIds.length > 1 && activeBarIds.includes(leaf.id)) onMouseDown(e, leaf, 'move', activeBarIds)
+                  }} tasks={leaves.map(leaf => {
+                    const dates = groupGhostDates.get(leaf.id)
+                    return dates ? { ...leaf, start_date: dates.start, end_date: dates.end } : leaf
+                  })} axis={axis} rowHeight={ROW_HEIGHT} />
                 </div>
 
-                const isDragging = draggingTaskId === task.id
-                const displayStart = isDragging && ghostDates ? ghostDates.start : task.start_date
-                const displayEnd = isDragging && ghostDates ? ghostDates.end : task.end_date
+                const preview = groupGhostDates.get(task.id) ?? (draggingTaskId === task.id ? ghostDates : null)
+                const isDragging = draggingTaskId === task.id || groupGhostDates.has(task.id)
+                const displayStart = preview?.start ?? task.start_date
+                const displayEnd = preview?.end ?? task.end_date
                 const canCreateBar = (!displayStart || !displayEnd) &&
                   task.children.length === 0 &&
                   (permissions !== null && currentUserId !== null
@@ -787,7 +793,7 @@ export function GanttChart() {
                         displayEnd={displayEnd}
                         isDragging={isDragging}
                         permissions={permissions}
-                        onDragStart={onMouseDown}
+                        onDragStart={(e, row, mode) => onMouseDown(e, row, mode, activeBarIds)}
                       />
                     ) : (
                       <div

@@ -1,8 +1,8 @@
 import { toLayoutPixels } from '@/lib/utils/appZoom'
-import { taskRequest } from '@/lib/taskMutationClient'
+import { patchTasks, taskRequest } from '@/lib/taskMutationClient'
 import { useCallback, useRef, useState, type RefObject } from 'react'
 import { axisDateAtX, axisDragDelta, createDragDateRange, type TimelineAxis } from '@/lib/utils/timelineAxis'
-import { addDays, toDateString } from '@/lib/utils/dateUtils'
+import { addDays, parseISO, toDateString } from '@/lib/utils/dateUtils'
 import { useProjectStore } from '@/store/projectStore'
 import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import { useTaskStore } from '@/store/taskStore'
@@ -10,7 +10,15 @@ import type { Task, UserPermissions } from '@/types'
 
 type DragMode = 'move' | 'resize-left' | 'resize-right' | 'create'
 
+type Dates = { start: string; end: string }
+
+function shiftDates(dates: Dates, days: number): Dates {
+  return { start: toDateString(addDays(parseISO(dates.start), days)), end: toDateString(addDays(parseISO(dates.end), days)) }
+}
+
 type DragState = {
+  group: Map<string, Dates>
+  delta: number
   taskId: string
   mode: DragMode
   startClientX: number
@@ -37,12 +45,13 @@ export function useGanttDrag(
   const dragRef = useRef<DragState | null>(null)
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null)
   const [ghostDates, setGhostDates] = useState<{ start: string; end: string } | null>(null)
+  const [groupGhostDates, setGroupGhostDates] = useState(new Map<string, Dates>())
   const prevGhostDatesRef = useRef<{ start: string; end: string } | null>(null)
 
   const canEdit = permissions?.canEdit ?? false
 
   const onMouseDown = useCallback(
-    (e: React.MouseEvent, task: Task, mode: DragMode) => {
+    (e: React.MouseEvent, task: Task, mode: DragMode, selectedIds: string[] = []) => {
       if (e.metaKey || e.ctrlKey) return
       const state = useProjectStore.getState()
       const currentTasks = useTaskStore.getState().tasks
@@ -59,6 +68,18 @@ export function useGanttDrag(
       } else if (!currentTask.start_date || !currentTask.end_date) {
         return
       }
+      const group = new Map<string, Dates>()
+      if (mode === 'move' && selectedIds.length > 1 && selectedIds.includes(task.id)) {
+        const parents = new Set(currentTasks.map(row => row.parent_task_id))
+        const byId = new Map(currentTasks.map(row => [row.id, row]))
+        const role = state.permissions.role
+        for (const id of selectedIds) {
+          const row = byId.get(id)
+          if (!row?.start_date || !row.end_date || row.project_id !== currentTask.project_id ||
+            parents.has(id) || !canEditAssignedTask(role, state.currentUserId, row, currentTasks)) return
+          group.set(id, { start: row.start_date, end: row.end_date })
+        }
+      }
       if (document.activeElement instanceof HTMLElement && document.activeElement.closest('input, textarea, select')) {
         document.activeElement.blur()
       }
@@ -69,6 +90,8 @@ export function useGanttDrag(
       const anchorDate = mode === 'create' ? axisDateAtX(axis, startAxisX) : currentTask.start_date!
 
       dragRef.current = {
+        group,
+        delta: 0,
         startClientX: e.clientX,
         startClientY: e.clientY,
         activated: false,
@@ -104,10 +127,15 @@ export function useGanttDrag(
         newEnd = range.end
       } else {
         const daysDelta = axisDragDelta(axis, dragRef.current.startAxisX, x)
-        const origStart = new Date(dragRef.current.originalStartDate!)
-        const origEnd = new Date(dragRef.current.originalEndDate!)
+        const origStart = parseISO(dragRef.current.originalStartDate!)
+        const origEnd = parseISO(dragRef.current.originalEndDate!)
 
         if (dragRef.current.mode === 'move') {
+          const drag = dragRef.current
+          if (drag.group.size && drag.delta !== daysDelta) {
+            drag.delta = daysDelta
+            setGroupGhostDates(new Map([...drag.group].map(([id, dates]) => [id, shiftDates(dates, daysDelta)])))
+          }
           newStart = toDateString(addDays(origStart, daysDelta))
           newEnd = toDateString(addDays(origEnd, daysDelta))
         } else if (dragRef.current.mode === 'resize-right') {
@@ -133,13 +161,14 @@ export function useGanttDrag(
 
   const onMouseUp = useCallback(async () => {
     if (!dragRef.current) return
-    const { taskId, activated, currentStartDate, currentEndDate, originalStartDate, originalEndDate } =
+    const { group, delta, taskId, activated, currentStartDate, currentEndDate, originalStartDate, originalEndDate } =
       dragRef.current
 
     dragRef.current = null
     prevGhostDatesRef.current = null
     setDraggingTaskId(null)
     setGhostDates(null)
+    setGroupGhostDates(new Map())
 
     if (!activated) return
     if (currentStartDate === originalStartDate && currentEndDate === originalEndDate) return
@@ -153,6 +182,29 @@ export function useGanttDrag(
       tasks.some(t => t.parent_task_id === taskId) ||
       !canEditAssignedTask(state.permissions.role, state.currentUserId, task, tasks)
     ) return
+
+    if (group.size) {
+      const parents = new Set(tasks.map(row => row.parent_task_id))
+      const patches = []
+      for (const [id, original] of group) {
+        const row = tasks.find(item => item.id === id)
+        if (!row || row.project_id !== state.currentProject?.id || parents.has(id) ||
+          row.start_date !== original.start || row.end_date !== original.end ||
+          !canEditAssignedTask(state.permissions.role, state.currentUserId, row, tasks)) return
+        const dates = shiftDates(original, delta)
+        patches.push({ id, version: row.version, start_date: dates.start, end_date: dates.end })
+      }
+      try {
+        await patchTasks(patches)
+        if (useProjectStore.getState().currentProject?.id === task.project_id) {
+          const byId = new Map(patches.map(({ id, start_date, end_date }) => [id, { start_date, end_date }]))
+          useTaskStore.setState(current => ({ tasks: current.tasks.map(row => ({ ...row, ...byId.get(row.id) })) }))
+        }
+      } catch (error) {
+        console.error('日付更新エラー:', error)
+      }
+      return
+    }
 
     upsertTask({ ...task, start_date: currentStartDate, end_date: currentEndDate })
 
@@ -181,5 +233,5 @@ export function useGanttDrag(
     }
   }, [upsertTask])
 
-  return { draggingTaskId, ghostDates, onMouseDown, onMouseMove, onMouseUp }
+  return { draggingTaskId, ghostDates, groupGhostDates, onMouseDown, onMouseMove, onMouseUp }
 }

@@ -60,6 +60,17 @@ export function planHierarchy(tasks: Task[], selectedIds: string[], direction: H
     parentId = parent.parent_task_id
   }
   const moving = new Set(roots.map(t => t.id))
+  if (direction === 'outdent') {
+    const following = siblings.slice(firstIndex + roots.length)
+    const parents = new Set(ordered.map(task => task.parent_task_id))
+    const isEmptyRow = (task: Task) => !task.is_side_task && !task.name.trim() && !task.description?.trim()
+      && !task.start_date && !task.end_date && !task.assignee_id && !task.assigned_company_id && !task.vendor_id
+      && task.progress === 0 && task.delay_days == null
+      && task.status === 'not_started' && task.dependencies.length === 0 && !parents.has(task.id)
+    // Empty trailing rows must leave the parent with the selection; otherwise
+    // preorder would place those invisible placeholders above the outdented task.
+    if (following.every(isEmptyRow)) for (const task of following) moving.add(task.id)
+  }
   const next = ordered.map(t => ({ ...t, parent_task_id: moving.has(t.id) ? parentId : t.parent_task_id }))
   return orderHierarchy(next).map((t, display_order) => ({ id: t.id, parent_task_id: t.parent_task_id, display_order }))
 }

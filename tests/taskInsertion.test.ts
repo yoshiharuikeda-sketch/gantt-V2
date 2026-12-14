@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { taskInsertionOrder } from '../src/lib/utils/taskInsertion.ts'
+import { taskInsertionOrder, taskSelectionInsertionOrder } from '../src/lib/utils/taskInsertion.ts'
 import { filterSideTasks } from '../src/lib/utils/sideTasks.ts'
 import { orderHierarchy } from '../src/lib/utils/taskHierarchy.ts'
 
@@ -38,4 +38,28 @@ test('above and below anchors keep hidden tasks and every descendant in order', 
   assert.equal(taskInsertionOrder(tree, 'child', 'below').index, 3)
   assert.equal(taskInsertionOrder(tree, 'next', 'below').index, 4)
   assert.throws(() => taskInsertionOrder(tree, 'missing', 'above'), /挿入先/)
+})
+
+
+test('multiple selected rows insert their count above the first and below the last, regardless of click order', () => {
+  const above = taskSelectionInsertionOrder(tasks, ['c','b','b'], 'above')
+  assert.equal(above.relativeId,'b')
+  assert.equal(above.count,2)
+  assert.equal(above.index,3)
+  const below=taskSelectionInsertionOrder(tasks,['c','b'],'below')
+  assert.equal(below.relativeId,'c')
+  assert.equal(below.count,2)
+  below.orderedIds.splice(below.index,0,'new1','new2')
+  assert.deepEqual(below.orderedIds,['a','side-1','side-2','b','c','new1','new2'])
+  assert.equal(taskSelectionInsertionOrder(tasks,['b'],'above').count,1)
+  assert.throws(()=>taskSelectionInsertionOrder(tasks,[],'above'))
+  assert.throws(()=>taskSelectionInsertionOrder(tasks,['b','missing'],'below'))
+})
+test('a selected phase inserts below all descendants but count only includes explicitly selected rows', () => {
+  const rows=[{id:'p',display_order:0,parent_task_id:null},{id:'a',display_order:1,parent_task_id:'p'},
+    {id:'b',display_order:2,parent_task_id:'p'},{id:'next',display_order:3,parent_task_id:null}]
+  const plan=taskSelectionInsertionOrder(rows,['p','a'],'below')
+  assert.equal(plan.relativeId,'p')
+  assert.equal(plan.index,3)
+  assert.equal(plan.count,2)
 })

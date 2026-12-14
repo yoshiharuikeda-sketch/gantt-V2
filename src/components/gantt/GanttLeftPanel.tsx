@@ -6,7 +6,8 @@ import { ProgressReviewValue } from '@/components/task/ProgressReviewValue'
 import { VendorRequestIcon } from '@/components/vendor/VendorRequestIcon'
 import { VendorTaskLock } from '@/components/vendor/VendorTaskLock'
 
-import { taskInsertionOrder } from '@/lib/utils/taskInsertion'
+import { taskInsertionOrder, taskSelectionInsertionOrder } from '@/lib/utils/taskInsertion'
+import { projectHistory } from '@/lib/utils/editHistory'
 import { sideTaskInput, SIDE_TASK_TEXT_STYLE } from '@/lib/utils/sideTasks'
 import { useVisibleTasks } from '@/hooks/useVisibleTasks'
 
@@ -731,7 +732,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const cellCutRectRef = useRef<{ rowIds: string[]; cols: GanttColKey[] } | null>(null)
 
   // Context menu for task rows
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; taskId: string; insertRows: boolean; rect: { rowIds: string[]; cols: GanttColKey[] } } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; taskId: string; insertTaskIds: string[]; insertRows: boolean; rect: { rowIds: string[]; cols: GanttColKey[] } } | null>(null)
   // Context menu for empty rows (shows "タスクを追加" only)
   const [emptyRowContextMenu, setEmptyRowContextMenu] = useState<{ x: number; y: number; rowIndex: number } | null>(null)
 
@@ -2052,28 +2053,31 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     } catch (error) { window.alert(error instanceof Error ? error.message : t('並び順の保存に失敗しました。', 'Failed to save order.')) }
   }, [currentProject, tasks, removeTask, upsertTasks, reorderTasks, pushCommand, canEditTask, permissions, t])
 
-  const insertRow = useCallback(async (relativeToTaskId: string, position: 'above' | 'below') => {
+  const insertRow = useCallback(async (selectedIds: string[], position: 'above' | 'below') => {
     if (!currentProject) return
-    const relativeTask = tasks.find(task => task.id === relativeToTaskId)
-    if (!relativeTask || !canEditTask(relativeTask)) return
-    const { orderedIds, index } = taskInsertionOrder(
-      useTaskStore.getState().tasks.filter(task => task.project_id === currentProject.id), relativeToTaskId, position,
+    const { orderedIds, index, relativeId, count } = taskSelectionInsertionOrder(
+      useTaskStore.getState().tasks.filter(task => task.project_id === currentProject.id), selectedIds, position,
     )
+    const relativeTask = tasks.find(task => task.id === relativeId)
+    if (!relativeTask || !canEditTask(relativeTask)) return
+    if (count > 500) { window.alert(t('一度に挿入できるのは500行までです。', 'Insert up to 500 rows at a time.')); return }
     let insertedId: string | undefined
+    const history = projectHistory(currentProject.id)
+    history.beginGesture()
     try {
-      await pasteTasksOptimistically([{
+      await pasteTasksOptimistically(Array.from({ length: count }, (_, offset) => ({
         project_id: currentProject.id, phase_id: relativeTask.phase_id,
-        parent_task_id: relativeTask.parent_task_id, name: '', display_order: index,
-      }], {
+        parent_task_id: relativeTask.parent_task_id, name: '', display_order: index + offset,
+      })), {
         apply: rows => {
           upsertTasks(rows)
           if (!insertedId) {
             insertedId = rows[0].id
-            orderedIds.splice(index, 0, insertedId)
+            orderedIds.splice(index, 0, ...rows.map(row => row.id))
             reorderTasks(orderedIds)
             setSelectedRowId(insertedId)
-            setSelectedRowIds(new Set([insertedId]))
-            setFocusInsertedTaskId(insertedId)
+            setSelectedRowIds(new Set(rows.map(row => row.id)))
+            if (count === 1) setFocusInsertedTaskId(insertedId)
           }
         },
         save: savePastedTasks,
@@ -2088,6 +2092,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         if (!res.ok) throw new Error(t('並び順を保存できませんでした。', 'Failed to save order.'))
       }
     } catch (error) { window.alert(error instanceof Error ? error.message : t('行を挿入できませんでした。', 'Failed to insert row.')) }
+    finally { history.endGesture() }
   }, [currentProject, tasks, upsertTasks, reorderTasks, canEditTask, permissions, savePastedTasks, rollbackPastedTasks, t])
 
   // Open the name cell for autofocus after an insert
@@ -2539,9 +2544,11 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
   const handleContextMenu = useCallback((e: React.MouseEvent, taskId: string) => {
     e.preventDefault()
+    const insertTaskIds = effectiveSelectedIds.has(taskId) ? [...effectiveSelectedIds] : [taskId]
+    const preserveRows = insertTaskIds.length > 1
     // If right-clicking a task not in the current selection, collapse selection to just that task.
     // effectiveSelectedIds covers both row-click (selectedRowIds) and cell-drag selections.
-    if (!effectiveSelectedIds.has(taskId) && effectiveSelectedIds.size <= 1) {
+    if (!effectiveSelectedIds.has(taskId)) {
       setSelectedRowId(taskId)
       setSelectedRowIds(new Set([taskId]))
       // Clear any cell drag-selection so deleteRow uses the right-clicked task
@@ -2551,7 +2558,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     const cell = e.target instanceof Element ? e.target.closest<HTMLElement>('[data-gantt-col]') : null
     const col = columns.find(col => col === cell?.dataset.ganttCol)
     const selected = resolveSelectionRect()
-    if (col && !(selected?.rowIds.includes(taskId) && selected.cols.includes(col))) {
+    if (col && !preserveRows && !(selected?.rowIds.includes(taskId) && selected.cols.includes(col))) {
       setSelectedCell({ taskId, col })
       setSelectedRowId(taskId)
       setSelectedRowIds(new Set([taskId]))
@@ -2563,7 +2570,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         ? selected
         : { rowIds: [taskId], cols: [col] }
       : { rowIds: effectiveSelectedIds.has(taskId) ? [...effectiveSelectedIds] : [taskId], cols: editableCols }
-    setContextMenu({ x: e.clientX, y: e.clientY, taskId, rect, insertRows: !(/Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey : e.ctrlKey) })
+    setContextMenu({ x: e.clientX, y: e.clientY, taskId, rect, insertTaskIds, insertRows: !(/Mac|iPhone|iPad/.test(navigator.platform) ? e.metaKey : e.ctrlKey) })
   }, [effectiveSelectedIds, columns, resolveSelectionRect, editableCols])
 
   const closeContextMenu = useCallback(() => setContextMenu(null), [])
@@ -3404,11 +3411,11 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           rowClipboardMode={rowClipboard?.mode ?? null}
           onInsertAbove={() => {
             closeContextMenu()
-            void insertRow(contextMenu.taskId, 'above')
+            void insertRow(contextMenu.insertTaskIds, 'above')
           }}
           onInsertBelow={() => {
             closeContextMenu()
-            void insertRow(contextMenu.taskId, 'below')
+            void insertRow(contextMenu.insertTaskIds, 'below')
           }}
           onCopy={() => {
             closeContextMenu()

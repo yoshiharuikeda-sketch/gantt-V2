@@ -17,8 +17,9 @@ import { LineBarGraphic } from './LineBarGraphic'
 import { barLineColor, barSurface, resolveBarAppearance, type BarPreferences } from '@/lib/utils/barAppearance'
 import { useT } from '@/components/i18n/LocaleController'
 
-export function CollapsedPhaseBar({ preferences, onBarContextMenu, tasks, axis, rowHeight, selectedIds = [] }: {
+export function CollapsedPhaseBar({ preferences, onBarContextMenu, onMove, tasks, axis, rowHeight, selectedIds = [] }: {
   onBarContextMenu: (e: React.MouseEvent<HTMLDivElement>, taskId: string) => void
+  onMove?: (e: React.MouseEvent, task: TaskWithBaseline) => void
   selectedIds?: string[]
   preferences: BarPreferences; tasks: TaskWithBaseline[]; axis: TimelineAxis; rowHeight: number
 }) {
@@ -77,7 +78,7 @@ export function CollapsedPhaseBar({ preferences, onBarContextMenu, tasks, axis, 
           : 160
       const description = t(`${task.name}：${task.start_date}（マイルストーン・展開して編集）`, `${task.name}: ${task.start_date} (Milestone — expand to edit)`)
       return <div key={task.id} onContextMenu={e => onBarContextMenu(e, task.id)} title={description} aria-label={description}>
-        <div data-gantt-bar={task.id} role="button" aria-pressed={selectedIds.includes(task.id)} tabIndex={0} aria-label={t(`${task.name}のバー`, `${task.name} bar`)} className="absolute cursor-default"
+        <div data-gantt-bar={task.id} onMouseDown={e => { if (e.button === 0) onMove?.(e, task) }} role="button" aria-pressed={selectedIds.includes(task.id)} tabIndex={0} aria-label={t(`${task.name}のバー`, `${task.name} bar`)} className="absolute cursor-default"
           style={{ outline: selectedIds.includes(task.id) ? '2px solid #2563eb' : undefined, outlineOffset: 2, left: centerX - size / 2, top: centerY - size / 2,
             width: size, height: size, zIndex: 2 }}><MilestoneGraphic shape={appearance.milestoneShape} size={size} color={appearance.color} /></div>
         {appearance.showDates && (singleLane || laneHeight >= 14) && <BarDates singleDate start={task.start_date} end={task.end_date} width={size} left={centerX - size / 2} top={singleLane ? rowHeight - 10 : centerY + halfDiagonal} />}
@@ -96,7 +97,7 @@ export function CollapsedPhaseBar({ preferences, onBarContextMenu, tasks, axis, 
       : 0
 
     return (
-      <div key={task.id} data-gantt-bar={task.id} role="button" aria-pressed={selectedIds.includes(task.id)} tabIndex={0} onContextMenu={e => onBarContextMenu(e, task.id)}
+      <div key={task.id} data-gantt-bar={task.id} onMouseDown={e => { if (e.button === 0) onMove?.(e, task) }} role="button" aria-pressed={selectedIds.includes(task.id)} tabIndex={0} onContextMenu={e => onBarContextMenu(e, task.id)}
         title={t(`${task.name}：${task.start_date} → ${task.end_date}（展開して編集）`, `${task.name}: ${task.start_date} → ${task.end_date} (expand to edit)`)}
         aria-label={t(`${task.name}：${task.start_date} → ${task.end_date}`, `${task.name}: ${task.start_date} → ${task.end_date}`)}
         className={`absolute whitespace-nowrap cursor-default overflow-visible`}
