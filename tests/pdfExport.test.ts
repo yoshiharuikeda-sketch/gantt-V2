@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { PDFDocument, PDFArray, PDFRawStream, decodePDFRawStream } from 'pdf-lib'
 import { readFile } from 'node:fs/promises'
 import fontkit from '@pdf-lib/fontkit'
-import { parsePdfSettings, pdfPresetSettings, pdfHeaderTexts, pdfTodayLineOffset, dateDay, clippedTaskRange, selectedPdfRows, readPdfPresets, taskDateRange, type PdfTask, type PdfExportSettings } from '../src/lib/pdf/exportSettings.ts'
+import { parsePdfSettings, pdfPresetSettings, pdfHeaderTexts, pdfTodayLineOffset, dateDay, clippedTaskRange, selectedPdfRows, readPdfPresets, taskDateRange, defaultPdfTaskIds, toggleSideTaskSelection, defaultPdfDateRange, type PdfTask, type PdfExportSettings } from '../src/lib/pdf/exportSettings.ts'
 import { renderSchedulePdf } from '../src/lib/pdf/renderSchedulePdf.ts'
 import { DEFAULT_BAR_PREFERENCES } from '../src/lib/utils/barAppearance.ts'
 
@@ -335,7 +335,7 @@ test('alphanumeric header codes use glyphs with embedded PDF width entries', asy
 })
 
 test('PDF progress line selection survives presets and rejects invalid choices', () => {
-  const preset = { id: 'lightning', name: '稲妻線', settings: { ...config, showTodayLine: true, referenceLine: 'progress' as const } }
+  const preset = { id: 'lightning', name: 'イナヅマ線', settings: { ...config, showTodayLine: true, referenceLine: 'progress' as const } }
   assert.deepEqual(readPdfPresets(JSON.parse(JSON.stringify([preset]))), [{ ...preset, settings: pdfPresetSettings(preset.settings) }])
   assert.throws(() => parsePdfSettings({ ...config, referenceLine: 'invalid' }))
 })
@@ -589,4 +589,70 @@ test('PDF distinguishes light, outline and hatched bars while retaining progress
   assert.equal(fills(operators.light), fills(operators.outline) + 1)
   assert.ok(fills(operators.outline) > 0)
   assert.ok(segments(operators.striped) > segments(operators.light))
+})
+
+test('PDF export excludes side tasks by default and toggles all side tasks cleanly', () => {
+  const mixed: PdfTask[] = [
+    ...tasks,
+    { id: 'side-1', is_side_task: true, name: '連絡メモ', parent_task_id: 'parent', display_order: 3, start_date: '2025-12-01', end_date: '2025-12-02', progress: 0, status: 'not_started' },
+    { id: 'side-2', is_side_task: true, name: '確認メモ', parent_task_id: null, display_order: 4, start_date: null, end_date: null, progress: 0, status: 'not_started' },
+  ]
+  assert.deepEqual(defaultPdfTaskIds(mixed), ['parent', 'child', 'point'])
+  assert.deepEqual(defaultPdfTaskIds(mixed, true), ['parent', 'child', 'point', 'side-1', 'side-2'])
+  assert.deepEqual(defaultPdfDateRange(mixed), { startDate: '2026-01-01', endDate: '2026-03-31' })
+  assert.deepEqual(defaultPdfDateRange(mixed, true), { startDate: '2025-12-01', endDate: '2026-03-31' })
+
+  const partial = ['child']
+  const included = toggleSideTaskSelection(mixed, partial, true)
+  assert.deepEqual(included, ['child', 'side-1', 'side-2'])
+  assert.deepEqual(toggleSideTaskSelection(mixed, included, false), ['child'])
+
+  assert.equal(parsePdfSettings({ ...config, includeSideTasks: true }).includeSideTasks, true)
+  assert.equal(parsePdfSettings({ ...config, includeSideTasks: false }).includeSideTasks, false)
+  assert.throws(() => parsePdfSettings({ ...config, includeSideTasks: 'yes' }))
+})
+
+test('PDF progress line branches collapsed phases and active tasks while keeping future 0% and completed tasks on the today line', async () => {
+  const todayIso = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' })
+  const todayIndex = dateDay(todayIso)
+  const isoAt = (offset: number) => new Date((todayIndex + offset) * 86_400_000).toISOString().slice(0, 10)
+  const sampleTasks: PdfTask[] = [
+    { id: 'phase', name: '親工程', parent_task_id: null, display_order: 0, start_date: isoAt(10), end_date: isoAt(29), progress: 0, status: 'in_progress' },
+    { id: 'active', name: '前倒し子工程', parent_task_id: 'phase', display_order: 1, start_date: isoAt(10), end_date: isoAt(29), progress: 50, status: 'in_progress' },
+    { id: 'future0', name: '未来未着手', parent_task_id: null, display_order: 2, start_date: isoAt(10), end_date: isoAt(29), progress: 0, status: 'not_started' },
+    { id: 'done', name: '完了済み', parent_task_id: null, display_order: 3, start_date: isoAt(-15), end_date: isoAt(-5), progress: 100, status: 'completed' },
+  ]
+  const countGreenLineSegments = async (subset: PdfTask[], collapsedPhaseIds: string[]) => {
+    const bytes = await renderSchedulePdf({
+      project: { name: 'イナヅマ線', client_name: null, project_number: null },
+      versionName: '現在',
+      tasks: subset,
+      settings: {
+        ...config,
+        startDate: isoAt(-20),
+        endDate: isoAt(40),
+        showTodayLine: true,
+        referenceLine: 'progress',
+        taskIds: subset.map(task => task.id),
+        collapsedPhaseIds,
+      },
+      appearance: { ...DEFAULT_BAR_PREFERENCES, todayLine: { color: '#00ff00', style: 'solid', showDate: false, mode: 'progress' } },
+    })
+    const contents = (await PDFDocument.load(bytes)).getPage(0).node.Contents()
+    assert.ok(contents instanceof PDFArray)
+    const operators = Buffer.from(decodePDFRawStream(contents.lookup(0, PDFRawStream)).decode()).toString()
+    return operators.split('\n').filter(line => line.includes(' l') && operators.includes('0 1 0 RG')).length
+      ? operators.split('\n').reduce((count, line, idx, lines) => {
+        if (!line.endsWith(' l')) return count
+        for (let k = idx - 1; k >= 0; k--) {
+          if (lines[k].endsWith(' RG')) return lines[k] === '0 1 0 RG' ? count + 1 : count
+        }
+        return count
+      }, 0)
+      : 0
+  }
+
+  assert.equal(await countGreenLineSegments(sampleTasks.slice(2), []), 1)
+  assert.equal(await countGreenLineSegments(sampleTasks, ['phase']), 3)
+  assert.equal(await countGreenLineSegments(sampleTasks, []), 4)
 })

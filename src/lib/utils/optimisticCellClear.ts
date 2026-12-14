@@ -1,6 +1,6 @@
 import type { Task } from '../../types/database.ts'
 
-export type CellClear = { task: Task; changes: Partial<Pick<Task, 'name' | 'start_date' | 'end_date' | 'progress' | 'delay_days'>> }
+export type CellClear = { task: Task; changes: Partial<Pick<Task, 'name' | 'status' | 'start_date' | 'end_date' | 'progress' | 'delay_days'>> }
 
 export function settleCellClear(current: Task, patch: CellClear, saved?: Task): Task {
   if (current.version > (saved?.version ?? patch.task.version)) return current
@@ -8,6 +8,7 @@ export function settleCellClear(current: Task, patch: CellClear, saved?: Task): 
   return {
     ...current,
     ...('name' in patch.changes && current.name === patch.changes.name ? { name: source.name } : {}),
+    ...('status' in patch.changes && current.status === patch.changes.status ? { status: source.status } : {}),
     ...('start_date' in patch.changes && current.start_date === patch.changes.start_date ? { start_date: source.start_date } : {}),
     ...('end_date' in patch.changes && current.end_date === patch.changes.end_date ? { end_date: source.end_date } : {}),
     ...('delay_days' in patch.changes && current.delay_days === patch.changes.delay_days ? { delay_days: source.delay_days } : {}),

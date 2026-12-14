@@ -64,11 +64,11 @@ export function TodayLineStyleControls({
               onChange={event => onChangeMode(event.target.value === 'progress' ? 'progress' : 'today')}
             >
               <option value="today">{t('今日の日付線', 'Today line')}</option>
-              <option value="progress">{t('稲妻線', 'Progress line')}</option>
+              <option value="progress">{t('イナヅマ線', 'Progress line')}</option>
             </select>
           </label>
           {!horizontal && mode === 'progress' && (
-            <p className="text-xs text-muted-foreground">{t('今日から遅延日数を引いた位置を結びます。＋は遅延、−は前倒しです。未報告・フェーズ行は対象外です。', 'Connects today minus reported delay days. Positive is late; negative is early. Unreported and phase rows are excluded.')}</p>
+            <p className="text-xs text-muted-foreground">{t('タスクごとに今日の日付からバーの進捗位置へ線を出します。未来の0%・完了済み・展開中のフェーズ行は対象外です（折りたたみ中のフェーズは集約進捗率で結びます）。', 'Branches from today to each task’s bar progress position. Future 0%, completed, and expanded phase rows are excluded (collapsed phases use aggregated progress).')}</p>
           )}
         </div>
       )}
@@ -220,7 +220,7 @@ export function TodayLine({
   const maxBadgeLeft = Math.max(2, (width ?? x + badgeWidth) - badgeWidth - 2)
   const badgeLeft = Math.max(2, Math.min(maxBadgeLeft, x - badgeWidth / 2))
   return <>
-    {appearance.mode === 'progress' && progressPoints && <svg width={width} height={height} aria-label={t('稲妻線', 'Progress line')} className="pointer-events-none absolute left-0 top-0 z-10 overflow-hidden">
+    {appearance.mode === 'progress' && progressPoints && <svg width={width} height={height} aria-label={t('イナヅマ線', 'Progress line')} className="pointer-events-none absolute left-0 top-0 z-10 overflow-hidden">
       <polyline points={progressPoints} fill="none" stroke={appearance.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap={strokeLineCap} strokeDasharray={todayLineDashArray(appearance.style)} className="cursor-context-menu" style={{ pointerEvents: 'stroke' }} onClick={openEditor} onContextMenu={openContextMenu} />
     </svg>}
     <button ref={lineRef} disabled={readOnly} type="button" aria-label={t('今日の日付線の表示設定', 'Today line appearance settings')} aria-haspopup="menu"

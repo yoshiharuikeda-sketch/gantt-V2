@@ -1,22 +1,29 @@
 import type { Task } from '../../types/database.ts'
 import { japanDate, normalizeProgressReport } from './progressReporting.ts'
 
+export type PhaseProgressTask = Pick<Task, 'id' | 'parent_task_id' | 'display_order' | 'start_date' | 'end_date' | 'progress'> & {
+  project_id?: string
+  is_side_task?: boolean
+  status?: string
+}
+
 const DAY = 86_400_000
-export function phaseProgressTasks(tasks: Task[], phaseId: string): { task: Task; days: number }[] {
+export function phaseProgressTasks<T extends PhaseProgressTask>(tasks: T[], phaseId: string): { task: T; days: number }[] {
   const phase = tasks.find(task => task.id === phaseId)
   if (!phase || phase.is_side_task) return []
-  const children = new Map<string, Task[]>()
+  const children = new Map<string, T[]>()
   for (const task of [...tasks].sort((a, b) => a.display_order - b.display_order)) {
-    if (task.project_id !== phase.project_id || !task.parent_task_id) continue
+    if ((phase.project_id !== undefined || task.project_id !== undefined) && task.project_id !== phase.project_id) continue
+    if (!task.parent_task_id) continue
     const siblings = children.get(task.parent_task_id) ?? []
     siblings.push(task)
     children.set(task.parent_task_id, siblings)
   }
   if (!children.has(phaseId)) return []
-  const result: { task: Task; days: number }[] = []
+  const result: { task: T; days: number }[] = []
   const seen = new Set([phaseId])
   let invalid = false
-  function visit(task: Task) {
+  function visit(task: T) {
     if (seen.has(task.id)) { invalid = true; return }
     seen.add(task.id)
     if (task.is_side_task) return
@@ -31,7 +38,7 @@ export function phaseProgressTasks(tasks: Task[], phaseId: string): { task: Task
   return invalid ? [] : result
 }
 
-export function phaseProgressValue(tasks: Task[], phaseId: string): number | null {
+export function phaseProgressValue(tasks: PhaseProgressTask[], phaseId: string): number | null {
   const rows = phaseProgressTasks(tasks, phaseId)
   if (!rows.length) return null
   return Math.round(rows.reduce((sum, row) => sum + row.days * row.task.progress, 0) / rows.reduce((sum, row) => sum + row.days, 0))

@@ -28,6 +28,23 @@ export function parseVendorUpdateRequest(value: unknown) {
   }
 }
 
+export function canDeleteVendorUpdateHistory(role: string | null | undefined): boolean {
+  return role === 'owner'
+}
+
+export function parseVendorUpdateRequestDelete(value: unknown): { projectId: string; requestIds: string[] } {
+  if (!value || typeof value !== 'object') throw new Error('削除する更新依頼を指定してください。')
+  const body = value as Record<string, unknown>
+  if (!isRequestId(body.projectId)) throw new Error('プロジェクトを指定してください。')
+  if (!Array.isArray(body.requestIds) || !body.requestIds.length || body.requestIds.length > 200 || !body.requestIds.every(isRequestId)) {
+    throw new Error('削除する更新依頼を1〜200件選択してください。')
+  }
+  return {
+    projectId: body.projectId,
+    requestIds: [...new Set(body.requestIds as string[])],
+  }
+}
+
 export function latestCompletedUpdate(recipients: { status: string; responded_at?: string | null }[]): string | null {
   return recipients.reduce<string | null>((latest, recipient) => {
     const date = recipient.responded_at

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Resend } from 'resend'
 import { createClient } from '@/lib/supabase/server'
 import { guestFailure, hashSecret, secret, sameOrigin } from '@/lib/vendor/server'
+import { cleanupUnusedVendorCompany } from '@/lib/vendor/companyCleanupServer'
 
 export async function GET(req: NextRequest) {
   const { failure: appFailure } = await appAccess()
@@ -24,10 +25,25 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     if (!['issue', 'revoke', 'restore'].includes(body.action)) return NextResponse.json({ error: '操作が不正です。' }, { status: 400 })
     const token = secret()
+    let previousCompanyId: string | null = null
+    if (body.action === 'revoke' || body.action === 'issue') {
+      const existing = await db.rpc('manage_vendor_links', { p_project: body.project_id, p_action: 'list' })
+      if (!existing.error && Array.isArray(existing.data)) {
+        const rows = existing.data as { id?: unknown; contact_id?: unknown; company_id?: unknown }[]
+        const match = body.action === 'revoke'
+          ? rows.find(row => row.id === body.id)
+          : rows.find(row => row.contact_id === body.contact_id)
+        if (typeof match?.company_id === 'string') previousCompanyId = match.company_id
+      }
+    }
     const { data, error } = await db.rpc('manage_vendor_links', { p_project: body.project_id, p_action: body.action,
       p_data: body.action === 'issue' ? { contact_id: body.contact_id, company_id: body.company_id, expires_at: body.expires_at, token_hash: hashSecret(token) } : { id: body.id } })
     if (error) return guestFailure(error)
-    if (body.action !== 'issue') return NextResponse.json({ data: {} })
+    const deletedCompanyId =
+      previousCompanyId && (body.action === 'revoke' || previousCompanyId !== body.company_id)
+        ? await cleanupUnusedVendorCompany(db, body.project_id, previousCompanyId)
+        : null
+    if (body.action !== 'issue') return NextResponse.json({ data: {}, deletedCompanyId })
     const link = data as { email: string; name: string }
     const base = process.env.APP_URL || req.nextUrl.origin
     const url = `${base}/vendor/${token}`
@@ -39,6 +55,6 @@ export async function POST(req: NextRequest) {
         mailed = !sent.error
       } catch { mailed = false }
     }
-    return NextResponse.json({ url, mailed, notice: body.send_email && !mailed ? 'リンクを発行しましたがメールは未送信です。URLをコピーして共有してください。' : 'リンクを発行しました。' }, { headers: { 'Cache-Control': 'no-store' } })
+    return NextResponse.json({ url, mailed, deletedCompanyId, notice: body.send_email && !mailed ? 'リンクを発行しましたがメールは未送信です。URLをコピーして共有してください。' : 'リンクを発行しました。' }, { headers: { 'Cache-Control': 'no-store' } })
   } catch { return NextResponse.json({ error: '入力内容を確認してください。' }, { status: 400 }) }
 }

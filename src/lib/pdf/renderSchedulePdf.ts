@@ -6,7 +6,8 @@ import path from 'node:path'
 import { PDFDocument, LineCapStyle, rgb, type Color, type PDFPage, type PDFFont } from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 import { pdfHeaderTexts, pdfTodayLineOffset, selectedPdfRows, clippedTaskRange, dateDay, type PdfExportSettings, type PdfTask } from './exportSettings.ts'
-import { taskDelayOffset, formatDelayDays } from '../utils/delayDays.ts'
+import { formatDelayDays } from '../utils/delayDays.ts'
+import { buildProgressLineVertices, ganttRowProgressTarget } from '../utils/progressLine.ts'
 import { collapsedLineCapPlacement, intervalLanes } from '../utils/collapsedTasks.ts'
 import { interleaveGanttSeparators } from '../utils/ganttSeparators.ts'
 import { resolvedBarPattern, type BarAppearance, lineBarSpan, resolveBarAppearance, wavyLinePath, type BarPreferences, type LineCapPlacement, type LineEndCap, type LinePattern } from '../utils/barAppearance.ts'
@@ -437,14 +438,25 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         ...(roundCap ? { lineCap: LineCapStyle.Round } : {}),
       }
       if (settings.referenceLine === 'progress') {
-        const points = [{ x, y: bodyTop }, ...currentRows.flatMap(({ entry, height, offset }) => {
-          if (entry.kind === 'task' && entry.row.task.isGroup) return []
-          const task = entry.kind === 'task' ? entry.row.task : null
-          const progressOffset = task ? taskDelayOffset(task) : null
-          if (progressOffset === null) return []
-          const day = todayDay + progressOffset
-          return [{ x: chartX + Math.max(0, Math.min(totalDays, day)) * dayWidth, y: bodyTop - offset - height / 2 }]
-        }), { x, y: bottom }]
+        const startDay = dateDay(settings.startDate)
+        const points = buildProgressLineVertices(
+          x,
+          bodyTop,
+          bottom,
+          currentRows.map(({ entry, height, offset }) => {
+            const target = entry.kind === 'task'
+              ? ganttRowProgressTarget(entry.row.task, entry.row.task.collapsed, tasks, today)
+              : null
+            const pointX = target === null
+              ? null
+              : chartX + Math.max(0, Math.min(totalDays, dateDay(target.startDate) - startDay + target.offsetDays)) * dayWidth
+            return {
+              topY: bodyTop - offset,
+              bottomY: bodyTop - offset - height,
+              pointX,
+            }
+          }),
+        )
         for (let i = 1; i < points.length; i++) page.drawLine({ start: points[i - 1], end: points[i], ...lineStyle })
       } else page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, ...lineStyle })
       if (todayLineStyle.showDate) {

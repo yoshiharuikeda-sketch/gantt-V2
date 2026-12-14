@@ -2,6 +2,7 @@ import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { classifyInviteResult, normalizeInviteEmail } from '@/lib/utils/memberInvite'
+import { cleanupUnusedVendorCompany } from '@/lib/vendor/companyCleanupServer'
 import type { UserRole } from '@/types/database'
 
 export async function GET(req: NextRequest) {
@@ -199,7 +200,7 @@ export async function DELETE(req: NextRequest) {
     // 削除対象メンバーの情報を取得
     const { data: targetMember, error: fetchError } = await supabase
       .from('project_members')
-      .select('project_id, user_id, role')
+      .select('project_id, user_id, role, vendor_company_id')
       .eq('id', memberId)
       .single()
 
@@ -234,7 +235,10 @@ export async function DELETE(req: NextRequest) {
 
     if (error) throw new Error(error.message)
     if (!deleted) return NextResponse.json({ error: 'メンバーを削除できませんでした。権限を確認してください。' }, { status: 403 })
-    return NextResponse.json({ data: null })
+    const deletedCompanyId = targetMember.role === 'vendor'
+      ? await cleanupUnusedVendorCompany(supabase, targetMember.project_id, targetMember.vendor_company_id)
+      : null
+    return NextResponse.json({ data: null, deletedCompanyId })
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Unknown error'
     return NextResponse.json({ error: message }, { status: 500 })

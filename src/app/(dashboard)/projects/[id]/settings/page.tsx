@@ -44,15 +44,21 @@ export default async function ProjectSettingsPage({
     redirect(`/projects/${projectId}`)
   }
 
-  const { data: pendingInvites } = permissions.canInviteMembers
-    ? await supabase.from('pending_invites').select('id, email, role').eq('project_id', projectId)
-    : { data: [] }
+  const [{ data: pendingInvites }, { data: guestCompanyIds }] = await Promise.all([
+    permissions.canInviteMembers
+      ? supabase.from('pending_invites').select('id, email, role').eq('project_id', projectId)
+      : Promise.resolve({ data: [] }),
+    projectWithMembers.vendor_companies_available
+      ? supabase.rpc('vendor_guest_company_ids', { p_project: projectId })
+      : Promise.resolve({ data: [] as string[] }),
+  ])
 
   return (
     <ProjectSettings
       project={projectWithMembers}
       members={members}
       companies={projectWithMembers.vendor_companies}
+      guestCompanyIds={guestCompanyIds ?? []}
       companyManagementAvailable={projectWithMembers.vendor_companies_available}
       pendingInvites={pendingInvites ?? []}
       tasks={tasks as Task[]}

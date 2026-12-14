@@ -195,6 +195,7 @@ export type VendorUpdateRecipient = {
   project_id: string
   vendor_id: string | null
   company_id: string | null
+  company_name?: string | null
   responded_by: string | null
   responded_email?: string | null
   status: 'pending' | 'completed' | 'cancelled'
@@ -339,6 +340,8 @@ export type Database = {
     }
     Functions: {
       delete_project_vendor_company: { Args: { p_project_id: string; p_company_id: string }; Returns: boolean }
+      cleanup_unused_vendor_company: { Args: { p_project_id: string; p_company_id: string }; Returns: boolean }
+      delete_vendor_update_requests: { Args: { p_project_id: string; p_request_ids: string[] }; Returns: number }
       is_app_member_active: { Args: { p_user_id?: string }; Returns: boolean }
       is_internal_app_member: { Args: { p_user_id?: string }; Returns: boolean }
       is_app_admin: { Args: { p_user_id?: string }; Returns: boolean }

@@ -10,7 +10,7 @@ import { useTaskStore } from '@/store/taskStore'
 import { buildTaskPanelWbs } from '@/lib/utils/taskRowWbs'
 import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { useProjectStore } from '@/store/projectStore'
-import { pendingCompanyUpdates } from '@/lib/utils/vendorUpdateRequest'
+import { canDeleteVendorUpdateHistory, pendingCompanyUpdates } from '@/lib/utils/vendorUpdateRequest'
 import { VendorUpdateBanner } from '@/components/vendor/VendorUpdateBanner'
 import { ProjectMenuActions } from '@/components/layout/HeaderActionsMenu'
 import { useVendorUpdateStore } from '@/store/vendorUpdateStore'
@@ -52,7 +52,9 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
   const [message, setMessage] = useState('')
   const [dueDate, setDueDate] = useState('')
   const [selected, setSelected] = useState<string[]>([])
+  const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const canDeleteHistory = canDeleteVendorUpdateHistory(role)
   const session = taskEditSession(projectId)
   const saveStatus = useSyncExternalStore(session?.subscribe ?? subscribeIdle, session?.snapshot ?? idleSnapshot, idleSnapshot)
   const appearance = useBarAppearanceStore(state => state.status[projectId])
@@ -68,6 +70,7 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
     if (signal?.aborted) return
     setGuestCompanyIds(json.guestCompanyIds ?? [])
     setRequests(json.data)
+    setSelectedRequestIds(prev => prev.filter(id => json.data!.some(req => req.id === id)))
     useVendorUpdateStore.getState().setRequests(projectId, userId, json.data)
     setCompanies(json.companies ?? [])
     setCompanyId(json.companyId ?? null)
@@ -139,6 +142,32 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
     finally { setBusy(false) }
   }
 
+  async function deleteSelectedRequests() {
+    if (!canDeleteHistory || busy || selectedRequestIds.length === 0) return
+    if (!window.confirm(t(
+      `選択した${selectedRequestIds.length}件の更新依頼履歴を削除しますか？`,
+      `Delete ${selectedRequestIds.length} selected update request(s)?`,
+    ))) return
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const res = await fetch('/api/vendor-update-requests', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectId, requestIds: selectedRequestIds }),
+      })
+      const json = await res.json() as { error?: string; deletedCount?: number }
+      if (!res.ok) throw new Error(json.error ?? t('更新依頼履歴を削除できませんでした。', 'Failed to delete update request history.'))
+      setSelectedRequestIds([])
+      window.dispatchEvent(new Event('vendor-update-change'))
+      setNotice(t(`${json.deletedCount ?? 0}件の更新依頼履歴を削除しました。`, `Deleted ${json.deletedCount ?? 0} update request(s).`))
+      await refresh()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('更新依頼履歴を削除できませんでした。', 'Failed to delete update request history.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return <>
     {role === 'vendor' && <ProjectMenuActions targetId={`vendor-update-banner-${projectId}`}><VendorUpdateBanner
       requests={pendingCompanyUpdates(requests, companyId)}
@@ -193,12 +222,49 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
         <div className="space-y-3">
           {!loaded && !error && <p className="text-sm text-slate-500">{t('読み込み中…', 'Loading…')}</p>}
           {loaded && requests.length === 0 && <p className="text-sm text-slate-500">{t('更新リクエストはありません。', 'No update requests.')}</p>}
+          {canDeleteHistory && loaded && requests.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span>{t(`選択中：${selectedRequestIds.length} / ${requests.length}件`, `Selected: ${selectedRequestIds.length} / ${requests.length}`)}</span>
+                <Button type="button" size="xs" variant="outline" disabled={busy || selectedRequestIds.length === requests.length}
+                  onClick={() => setSelectedRequestIds(requests.map(req => req.id))}>
+                  {t('すべて選択', 'Select All')}
+                </Button>
+                <Button type="button" size="xs" variant="outline" disabled={busy || selectedRequestIds.length === 0}
+                  onClick={() => setSelectedRequestIds([])}>
+                  {t('すべて解除', 'Clear All')}
+                </Button>
+              </div>
+              <Button type="button" size="xs" variant="destructive" disabled={busy || selectedRequestIds.length === 0}
+                onClick={() => void deleteSelectedRequests()}>
+                {t('選択した履歴を削除', 'Delete Selected History')}
+              </Button>
+            </div>
+          )}
           {requests.map(request => <article key={request.id} className="space-y-2 rounded border p-3">
-            <h3 className="text-sm font-semibold">{request.name}</h3>
+            <div className="flex items-start gap-2">
+              {canDeleteHistory && (
+                <input
+                  type="checkbox"
+                  className="mt-0.5 shrink-0 accent-indigo-600"
+                  aria-label={t(`${request.name}を選択`, `Select ${request.name}`)}
+                  disabled={busy}
+                  checked={selectedRequestIds.includes(request.id)}
+                  onChange={e => setSelectedRequestIds(prev => e.target.checked ? [...prev, request.id] : prev.filter(id => id !== request.id))}
+                />
+              )}
+              <h3 className="text-sm font-semibold">{request.name}</h3>
+            </div>
             {request.message && <p className="whitespace-pre-wrap text-sm text-slate-600">{request.message}</p>}
             <p className="text-xs text-slate-500">{t('依頼日：', 'Requested: ')}{formatLocalizedDate(request.created_at, locale)}{request.due_date && t(` ／ 期限：${request.due_date}`, ` / Due: ${request.due_date}`)}</p>
             {request.recipients.map(recipient => <div key={recipient.id} className="flex flex-wrap items-center gap-2 text-sm">
-              <span>{recipient.company_id ? companyName(recipient.company_id) : t(`${vendorName(recipient.vendor_id)}（旧個人宛）`, `${vendorName(recipient.vendor_id)} (legacy individual)`)}</span>
+              <span>
+                {recipient.company_id
+                  ? companyName(recipient.company_id)
+                  : recipient.company_name
+                    ? t(`${recipient.company_name}（削除済み会社）`, `${recipient.company_name} (Deleted company)`)
+                    : t(`${vendorName(recipient.vendor_id)}（旧個人宛）`, `${vendorName(recipient.vendor_id)} (legacy individual)`)}
+              </span>
               <span className={recipient.status === 'pending' ? 'text-amber-700' : 'text-slate-500'}>
                 {recipient.status === 'pending' ? t('未完了', 'Pending') : recipient.status === 'completed' ? t('完了', 'Completed') : t('取消済み', 'Cancelled')}
               </span>

@@ -7,6 +7,8 @@ import { ProgressReviewValue } from '@/components/task/ProgressReviewValue'
 import { VendorRequestIcon } from '@/components/vendor/VendorRequestIcon'
 import { VendorTaskLock } from '@/components/vendor/VendorTaskLock'
 import { TaskResponsibleName } from '@/components/task/TaskResponsibleName'
+import { PhaseAssigneeCell } from '@/components/gantt/PhaseAssigneeCell'
+import { TASK_STATUS_BADGE_CLASSES, TASK_STATUS_LABELS, aggregateTaskStatuses, parseTaskStatus } from '@/lib/utils/taskStatus'
 
 import { sideTaskInput, SIDE_TASK_TEXT_STYLE } from '@/lib/utils/sideTasks'
 
@@ -14,6 +16,9 @@ import { sideTaskInput, SIDE_TASK_TEXT_STYLE } from '@/lib/utils/sideTasks'
 import { getLayoutViewport, toLayoutPixels } from '@/lib/utils/appZoom'
 import { parseDelayDays, formatDelayDays } from '@/lib/utils/delayDays'
 import { useProjectViewState } from '@/hooks/useProjectViewState'
+import { useColumnReorder } from '@/hooks/useColumnReorder'
+import { GanttColumnMenu } from '@/components/gantt/GanttColumnMenu'
+import { ColumnDragGhost } from '@/components/shared/ColumnDragGhost'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
 import { aggregateTaskDates } from '@/lib/utils/taskDates'
@@ -31,6 +36,7 @@ import {
 import { ChevronUp, ChevronDown, ChevronsUpDown, Undo2, Redo2 } from 'lucide-react'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
+import { useUiStore } from '@/store/uiStore'
 import { usePermissions } from '@/hooks/usePermissions'
 import { useVisibleTasks } from '@/hooks/useVisibleTasks'
 import { useUndoRedo } from '@/hooks/useUndoRedo'
@@ -46,7 +52,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { Task, TaskStatus } from '@/types'
+import type { Task, TaskStatus, GanttColKey } from '@/types'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 
 // ─── Context menu (right-click on task row) ───────────────────────────────────
@@ -138,6 +144,7 @@ declare module '@tanstack/react-table' {
     /** wrapText: when true, cell display text wraps instead of truncating */
     wrapText: boolean
     canEditTask: (task: Task) => boolean
+    isPhaseTask: (rowId: string) => boolean
     selectCell: (rowId: string, columnId: string) => void
     editCell: (rowId: string, columnId: string, char?: string) => void
     commitCell: (rowId: string, columnId: string, value: string) => void
@@ -149,22 +156,10 @@ declare module '@tanstack/react-table' {
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const STATUS_LABELS: Record<TaskStatus, { ja: string; en: string }> = {
-  not_started: { ja: '未着手', en: 'Not Started' },
-  in_progress: { ja: '進行中', en: 'In Progress' },
-  completed: { ja: '完了', en: 'Completed' },
-  blocked: { ja: 'ブロック中', en: 'Blocked' },
-}
+const STATUS_LABELS = TASK_STATUS_LABELS
+const STATUS_BADGE_CLASSES = TASK_STATUS_BADGE_CLASSES
 
-const STATUS_BADGE_CLASSES: Record<TaskStatus, string> = {
-  not_started: 'bg-slate-100 text-slate-600',
-  in_progress: 'bg-blue-100 text-blue-700',
-  completed: 'bg-green-100 text-green-700',
-  blocked: 'bg-red-100 text-red-700',
-}
-
-// Column order used for Tab/Enter/Arrow navigation
-const COLUMN_ORDER = ['name', 'status', 'start_date', 'end_date', 'progress', 'delay_days'] as const
+const EDITABLE_COLUMNS = new Set<string>(['name', 'status', 'start_date', 'end_date', 'progress', 'delay_days'])
 
 function formatDate(iso: string | null): string {
   if (!iso) return '—'
@@ -182,8 +177,6 @@ function rawValue(task: Task, columnId: string): string {
     default:           return ''
   }
 }
-
-const EDITABLE_COLUMNS = new Set(COLUMN_ORDER)
 
 // ─── Cell highlight helper ────────────────────────────────────────────────────
 
@@ -363,14 +356,18 @@ function EditableStatusCell({ info }: { info: CellContext<Task, TaskStatus> }) {
   const skipBlurCommit = useRef(false)
   const isEditing =
     meta.editingCell?.rowId === row.id && meta.editingCell.columnId === column.id
-  const canEdit = meta.canEditTask(row.original)
+  const isPhase = meta.isPhaseTask(row.id)
+  const canEdit = !isPhase && meta.canEditTask(row.original)
 
   useEffect(() => {
     if (isEditing) selectRef.current?.focus()
   }, [isEditing])
 
   return (
-    <span className={`group relative block w-full h-full px-2 py-1 ${meta.wrapText ? 'whitespace-normal' : ''}`}>
+    <span
+      className={`group relative block w-full h-full px-2 py-1 ${meta.wrapText ? 'whitespace-normal' : ''}`}
+      title={isPhase ? t('フェーズのステータスは子タスクから自動判別されます', 'Phase status is automatically derived from child tasks') : undefined}
+    >
       <span className={`inline-block rounded px-2 py-0.5 text-xs font-medium ${STATUS_BADGE_CLASSES[status]}`}>
         {STATUS_LABELS[status][locale]}
       </span>
@@ -414,7 +411,8 @@ function EditableStatusCell({ info }: { info: CellContext<Task, TaskStatus> }) {
 // ─── Empty row (Excel-style blank row for new-task entry) ─────────────────────
 
 interface EmptyRowProps {
-  colSpan: number
+  columnIds: readonly GanttColKey[]
+  showWbs: boolean
   rowIndex: number
   isEditing: boolean
   selectedColumnId: string | null
@@ -424,7 +422,7 @@ interface EmptyRowProps {
   onCellClick: (columnId: string) => void
 }
 
-function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClick, onCommit, onCancel, onCellClick }: EmptyRowProps) {
+function EmptyRow({ columnIds, showWbs, rowIndex, isEditing, selectedColumnId, onDoubleClick, onCommit, onCancel, onCellClick }: EmptyRowProps) {
   const t = useT()
   const inputRef = useRef<HTMLInputElement>(null)
   const isEven = rowIndex % 2 === 0
@@ -439,7 +437,9 @@ function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClic
     return (
       <TableRow className={isEven ? 'bg-white' : 'bg-slate-50/60'}>
         {/* Row number cell — empty rows have no WBS number */}
-        <td className="p-0 border border-dashed border-slate-300 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums" />
+        {showWbs && (
+          <td className="p-0 border border-dashed border-slate-300 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums" />
+        )}
         <TableCell className="border border-dashed border-slate-300 p-0 h-9 ring-2 ring-inset ring-indigo-500 bg-white" colSpan={1}>
           <input
             ref={inputRef}
@@ -458,23 +458,23 @@ function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClic
             }}
           />
         </TableCell>
-        {Array.from({ length: colSpan - 1 }).map((_, i) => (
-          <TableCell key={i} className="border border-dashed border-slate-300 h-9" />
+        {columnIds.slice(1).map((colId) => (
+          <TableCell key={colId} className="border border-dashed border-slate-300 h-9" />
         ))}
       </TableRow>
     )
   }
 
-  // Render each column cell individually so clicks can identify which column was clicked
-  const columnIds = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'progress', 'delay_days', 'vendor', 'updated_at'] as const
   return (
     <TableRow
       className={isEven ? 'bg-white' : 'bg-slate-50/60'}
       onDoubleClick={onDoubleClick}
     >
       {/* Row number cell — empty rows have no WBS number */}
-      <td className="p-0 border border-dashed border-slate-300 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums" />
-      {columnIds.slice(0, colSpan).map((colId) => {
+      {showWbs && (
+        <td className="p-0 border border-dashed border-slate-300 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums" />
+      )}
+      {columnIds.map((colId) => {
         const isSelected = selectedColumnId === colId
         return (
           <TableCell
@@ -510,8 +510,18 @@ export function TaskSheet() {
   const currentProject = useProjectStore((s) => s.currentProject)
   const filteredTasks = useVisibleTasks()
   const numberingTasks = useVisibleTasks(true)
-  const tasks = useMemo(() => orderHierarchy(aggregateTaskDates(filteredTasks)), [filteredTasks])
+  const tasks = useMemo(() => orderHierarchy(aggregateTaskStatuses(aggregateTaskDates(filteredTasks))), [filteredTasks])
+  const sheetColumns = useUiStore((s) => s.sheetColumns)
+  const showSheetWbs = useUiStore((s) => s.showSheetWbs)
+  const visibleEditableColumns = useMemo(
+    () => sheetColumns.filter((col) => EDITABLE_COLUMNS.has(col)),
+    [sheetColumns],
+  )
   const [sorting, setSorting] = useProjectViewState<SortingState>('sheet-sorting', [])
+  const activeSorting = useMemo(
+    () => sorting.filter((item) => sheetColumns.includes(item.id as GanttColKey)),
+    [sorting, sheetColumns],
+  )
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
   const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null)
   // Range selection: anchor is the fixed corner, head tracks the moving corner (Shift+Click / Shift+Arrow)
@@ -535,6 +545,34 @@ export function TaskSheet() {
   const editingCellRef = useRef(editingCell)
   editingCellRef.current = editingCell
 
+  const columnReorderDisabled = editingCell !== null || editingEmptyRowIndex !== null
+  const handleColumnReorder = useCallback((nextColumns: GanttColKey[]) => {
+    useUiStore.getState().setSheetColumns(nextColumns)
+  }, [])
+  const { columnGhost, startColumnDrag, consumeSuppressClick } = useColumnReorder({
+    columns: sheetColumns,
+    disabled: columnReorderDisabled,
+    headerDataAttr: 'data-sheet-header-col',
+    headerDatasetKey: 'sheetHeaderCol',
+    onReorder: handleColumnReorder,
+  })
+
+  useEffect(() => {
+    if (selectedCell && !sheetColumns.includes(selectedCell.columnId as GanttColKey)) {
+      setSelectedCell(null)
+    }
+    if (selectedEmptyRow && !sheetColumns.includes(selectedEmptyRow.columnId as GanttColKey)) {
+      setSelectedEmptyRow(null)
+    }
+    if (
+      (selectionAnchor && !sheetColumns.includes(selectionAnchor.columnId as GanttColKey)) ||
+      (selectionHead && !sheetColumns.includes(selectionHead.columnId as GanttColKey))
+    ) {
+      setSelectionAnchor(null)
+      setSelectionHead(null)
+    }
+  }, [sheetColumns, selectedCell, selectedEmptyRow, selectionAnchor, selectionHead])
+
   const { pushCommand, undo, redo, canUndo, canRedo } = useUndoRedo(() => editingCellRef.current !== null)
 
   // Derive the set of "rowId:columnId" keys that form the current rectangular selection range.
@@ -543,8 +581,8 @@ export function TaskSheet() {
     if (!selectionAnchor || !selectionHead) return null
     const anchorRowIdx = tasks.findIndex((t) => t.id === selectionAnchor.rowId)
     const headRowIdx   = tasks.findIndex((t) => t.id === selectionHead.rowId)
-    const anchorColIdx = COLUMN_ORDER.indexOf(selectionAnchor.columnId as typeof COLUMN_ORDER[number])
-    const headColIdx   = COLUMN_ORDER.indexOf(selectionHead.columnId as typeof COLUMN_ORDER[number])
+    const anchorColIdx = visibleEditableColumns.indexOf(selectionAnchor.columnId as GanttColKey)
+    const headColIdx   = visibleEditableColumns.indexOf(selectionHead.columnId as GanttColKey)
     if (anchorRowIdx === -1 || headRowIdx === -1 || anchorColIdx === -1 || headColIdx === -1) return null
     const minRow = Math.min(anchorRowIdx, headRowIdx)
     const maxRow = Math.max(anchorRowIdx, headRowIdx)
@@ -557,12 +595,12 @@ export function TaskSheet() {
       const task = tasks[r]
       if (!task) continue
       for (let c = minCol; c <= maxCol; c++) {
-        const col = COLUMN_ORDER[c]
+        const col = visibleEditableColumns[c]
         if (col) keys.add(`${task.id}:${col}`)
       }
     }
     return keys.size > 0 ? keys : null
-  }, [selectionAnchor, selectionHead, tasks])
+  }, [selectionAnchor, selectionHead, tasks, visibleEditableColumns])
   // TSV clipboard for cell-level Cmd+C/X/V (mirrors GanttLeftPanel behaviour)
   const tsvClipboardRef = useRef<string>('')
   // Ref so that navigateCell (inside useCallback) can read the latest emptyRowCount without re-creating
@@ -581,7 +619,7 @@ export function TaskSheet() {
 
   const selectCell = useCallback(
     (rowId: string, columnId: string) => {
-      if (!EDITABLE_COLUMNS.has(columnId as typeof COLUMN_ORDER[number])) return
+      if (!EDITABLE_COLUMNS.has(columnId)) return
       if (rowId.startsWith('__empty__')) {
         // Delegate to the empty-row selection path
         const emptyIndex = parseInt(rowId.slice('__empty__'.length), 10)
@@ -620,13 +658,13 @@ export function TaskSheet() {
   const editCell = useCallback(
     (rowId: string, columnId: string, char?: string) => {
       const task = tasks.find((t) => t.id === rowId)
-      if (!task || !canEditTask(task) || !EDITABLE_COLUMNS.has(columnId as typeof COLUMN_ORDER[number])) return
-      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && tasks.some(t => t.parent_task_id === rowId)) return
+      if (!task || !canEditTask(task) || !EDITABLE_COLUMNS.has(columnId)) return
+      if ((columnId === 'status' || columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(t => t.parent_task_id === rowId)) return
       setSelectedCell({ rowId, columnId })
       setEditingCell({ rowId, columnId })
       setInitialChar(char ?? null)
     },
-    [tasks, canEditTask],
+    [tasks, storeTasks, canEditTask],
   )
 
   // Cancel edit: return to selected state
@@ -640,9 +678,9 @@ export function TaskSheet() {
   // openEditOnArrive=true immediately enters edit mode on the destination cell (Tab/Enter in edit).
   const navigateCell = useCallback(
     (rowId: string, columnId: string, direction: 'next' | 'prev' | 'up' | 'down', openEditOnArrive = false) => {
-      const colIndex = COLUMN_ORDER.indexOf(columnId as typeof COLUMN_ORDER[number])
+      const colIndex = visibleEditableColumns.indexOf(columnId as GanttColKey)
       const rowIndex = tasks.findIndex((t) => t.id === rowId)
-      if (rowIndex === -1) return
+      if (rowIndex === -1 || colIndex === -1) return
 
       let nextColIndex = colIndex
       let nextRowIndex = rowIndex
@@ -650,7 +688,7 @@ export function TaskSheet() {
       switch (direction) {
         case 'next':
           nextColIndex = colIndex + 1
-          if (nextColIndex >= COLUMN_ORDER.length) {
+          if (nextColIndex >= visibleEditableColumns.length) {
             nextColIndex = 0
             nextRowIndex = rowIndex + 1
           }
@@ -658,7 +696,7 @@ export function TaskSheet() {
         case 'prev':
           nextColIndex = colIndex - 1
           if (nextColIndex < 0) {
-            nextColIndex = COLUMN_ORDER.length - 1
+            nextColIndex = visibleEditableColumns.length - 1
             nextRowIndex = rowIndex - 1
           }
           break
@@ -683,7 +721,7 @@ export function TaskSheet() {
         setInitialChar(null)
         setSelectedCell(null)
         // Use column as-is when moving down into empty rows
-        const emptyColId = COLUMN_ORDER[nextColIndex] ?? columnId
+        const emptyColId = visibleEditableColumns[nextColIndex] ?? columnId
         setSelectedEmptyRow({ rowIndex: 0, columnId: emptyColId })
         tableRef.current?.focus()
         return
@@ -697,7 +735,7 @@ export function TaskSheet() {
       }
 
       const nextTask = tasks[nextRowIndex]
-      const nextColumn = COLUMN_ORDER[nextColIndex]
+      const nextColumn = visibleEditableColumns[nextColIndex]
 
       setSelectedCell({ rowId: nextTask.id, columnId: nextColumn })
       setSelectedEmptyRow(null)
@@ -715,7 +753,7 @@ export function TaskSheet() {
     },
     // emptyRowCountRef is a ref so it doesn't cause stale closure issues
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tasks],
+    [tasks, visibleEditableColumns],
   )
 
   const commitCell = useCallback(
@@ -738,7 +776,7 @@ export function TaskSheet() {
         progress?: number
       }
 
-      if ((columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && tasks.some(t => t.parent_task_id === rowId)) return
+      if ((columnId === 'status' || columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(t => t.parent_task_id === rowId)) return
       const patch: EditablePayload = { id: task.id, version: task.version }
       // Capture before value for undo
       let beforeValue: string | number | null = null
@@ -752,12 +790,14 @@ export function TaskSheet() {
           try { Object.assign(patch, sideTaskInput({ name: rawInput.trim() })) }
           catch (error) { window.alert(error instanceof Error ? error.message : '入力内容を確認してください。'); return }
           break
-        case 'status':
-          if (rawInput === task.status) return
+        case 'status': {
+          const parsed = parseTaskStatus(rawInput)
+          if (!parsed || parsed === task.status) return
           beforeValue = task.status
-          afterValue = rawInput
-          patch.status = rawInput as TaskStatus
+          afterValue = parsed
+          patch.status = parsed
           break
+        }
         case 'start_date':
           patch.start_date = rawInput || null
           if (patch.start_date === task.start_date) return
@@ -814,7 +854,7 @@ export function TaskSheet() {
         upsertTask(task)
       }
     },
-    [tasks, upsertTask, pushCommand],
+    [tasks, storeTasks, upsertTask, pushCommand],
   )
 
   // Clear a single cell value and persist via API (Delete/Backspace key)
@@ -823,7 +863,7 @@ export function TaskSheet() {
       if (columnId === 'name') return // name is required; cannot be cleared
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task)) return
-      if ((columnId === 'progress' || columnId === 'delay_days') && tasks.some(child => child.parent_task_id === rowId)) return
+      if ((columnId === 'status' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(child => child.parent_task_id === rowId)) return
 
       type ClearPayload = {
         id: string
@@ -887,7 +927,7 @@ export function TaskSheet() {
         upsertTask(task)
       }
     },
-    [tasks, canEditTask, upsertTask, pushCommand],
+    [tasks, storeTasks, canEditTask, upsertTask, pushCommand],
   )
 
   // Delete a task by ID without confirmation
@@ -975,23 +1015,34 @@ export function TaskSheet() {
     if (!currentProject || !permissions.canEdit) return
     const rows: Parameters<typeof pasteTasksOptimistically>[0] = []
     for (const line of text.split('\n').slice(0, emptyRowCountRef.current - emptyRowIndex)) {
-      const [name, status, start, end, progress, delay] = line.split('\t')
-      if (!name?.trim()) continue
+      const cells = line.split('\t')
+      const nameIdx = visibleEditableColumns.indexOf('name')
+      const name = nameIdx !== -1 ? cells[nameIdx]?.trim() : ''
+      if (!name) continue
       const valid: TaskStatus[] = ['not_started', 'in_progress', 'completed', 'blocked']
-      rows.push({ project_id: currentProject.id, phase_id: phases[0]?.id ?? null,
-        name: name.trim(), display_order: useTaskStore.getState().tasks.length + rows.length,
-        ...(valid.includes(status as TaskStatus) ? { status: status as TaskStatus } : {}),
-        ...(start !== undefined ? { start_date: start || null } : {}),
-        ...(end !== undefined ? { end_date: end || null } : {}),
-        ...(delay !== undefined ? { delay_days: parseDelayDays(delay) ?? null } : {}),
-        ...(progress !== undefined && !isNaN(parseInt(progress, 10))
-          ? { progress: Math.min(100, Math.max(0, parseInt(progress, 10))) } : {}),
+      const row: Parameters<typeof pasteTasksOptimistically>[0][number] = {
+        project_id: currentProject.id,
+        phase_id: phases[0]?.id ?? null,
+        name,
+        display_order: useTaskStore.getState().tasks.length + rows.length,
+      }
+      visibleEditableColumns.forEach((col, idx) => {
+        const val = cells[idx]
+        if (val === undefined || col === 'name') return
+        if (col === 'status' && valid.includes(val as TaskStatus)) row.status = val as TaskStatus
+        else if (col === 'start_date') row.start_date = val || null
+        else if (col === 'end_date') row.end_date = val || null
+        else if (col === 'delay_days') row.delay_days = parseDelayDays(val) ?? null
+        else if (col === 'progress' && !isNaN(parseInt(val, 10))) {
+          row.progress = Math.min(100, Math.max(0, parseInt(val, 10)))
+        }
       })
+      rows.push(row)
     }
     if (!rows.length) return
     try { await createRows(rows) }
     catch (error) { window.alert(error instanceof Error ? error.message : t('貼り付けに失敗しました。', 'Failed to paste.')) }
-  }, [currentProject, permissions.canEdit, phases, createRows, t])
+  }, [currentProject, permissions.canEdit, phases, createRows, visibleEditableColumns, t])
 
   // Write text to clipboard with execCommand fallback for non-secure contexts
   const writeClipboard = useCallback(async (text: string) => {
@@ -1030,7 +1081,7 @@ export function TaskSheet() {
           e.preventDefault()
           if (tasks.length > 0) {
             const firstTask = tasks[0]
-            const firstCol = COLUMN_ORDER[0]
+            const firstCol = visibleEditableColumns[0]
             setSelectedCell({ rowId: firstTask.id, columnId: firstCol })
             setSelectedEmptyRow(null)
             setSelectionAnchor(null)
@@ -1042,7 +1093,7 @@ export function TaskSheet() {
           e.preventDefault()
           if (tasks.length > 0) {
             const lastTask = tasks[tasks.length - 1]
-            const lastCol = COLUMN_ORDER[COLUMN_ORDER.length - 1]
+            const lastCol = visibleEditableColumns[visibleEditableColumns.length - 1]
             setSelectedCell({ rowId: lastTask.id, columnId: lastCol })
             setSelectedEmptyRow(null)
             setSelectionAnchor(null)
@@ -1055,7 +1106,7 @@ export function TaskSheet() {
       // ─── Empty-row keyboard handling ─────────────────────────────────────────
       if (!selectedCell && selectedEmptyRow) {
         const { rowIndex, columnId } = selectedEmptyRow
-        const colIndex = COLUMN_ORDER.indexOf(columnId as typeof COLUMN_ORDER[number])
+        const colIndex = visibleEditableColumns.indexOf(columnId as GanttColKey)
         const isMod = e.ctrlKey || e.metaKey
 
         if (e.key === 'ArrowUp') {
@@ -1079,15 +1130,15 @@ export function TaskSheet() {
         }
         if (e.key === 'ArrowRight') {
           e.preventDefault()
-          if (colIndex < COLUMN_ORDER.length - 1) {
-            setSelectedEmptyRow({ rowIndex, columnId: COLUMN_ORDER[colIndex + 1] })
+          if (colIndex !== -1 && colIndex < visibleEditableColumns.length - 1) {
+            setSelectedEmptyRow({ rowIndex, columnId: visibleEditableColumns[colIndex + 1] })
           }
           return
         }
         if (e.key === 'ArrowLeft') {
           e.preventDefault()
           if (colIndex > 0) {
-            setSelectedEmptyRow({ rowIndex, columnId: COLUMN_ORDER[colIndex - 1] })
+            setSelectedEmptyRow({ rowIndex, columnId: visibleEditableColumns[colIndex - 1] })
           }
           return
         }
@@ -1153,8 +1204,8 @@ export function TaskSheet() {
           e.preventDefault()
           const anchorRowIdx = tasks.findIndex((t) => t.id === selectionAnchor.rowId)
           const headRowIdx   = tasks.findIndex((t) => t.id === selectionHead.rowId)
-          const anchorColIdx = COLUMN_ORDER.indexOf(selectionAnchor.columnId as typeof COLUMN_ORDER[number])
-          const headColIdx   = COLUMN_ORDER.indexOf(selectionHead.columnId as typeof COLUMN_ORDER[number])
+          const anchorColIdx = visibleEditableColumns.indexOf(selectionAnchor.columnId as GanttColKey)
+          const headColIdx   = visibleEditableColumns.indexOf(selectionHead.columnId as GanttColKey)
           const minRow = Math.min(anchorRowIdx, headRowIdx)
           const maxRow = Math.max(anchorRowIdx, headRowIdx)
           const minCol = Math.min(anchorColIdx, headColIdx)
@@ -1165,7 +1216,7 @@ export function TaskSheet() {
             if (!task) continue
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
-              const col = COLUMN_ORDER[c]
+              const col = visibleEditableColumns[c]
               if (col) cells.push(rawValue(task, col))
             }
             lines.push(cells.join('\t'))
@@ -1178,8 +1229,8 @@ export function TaskSheet() {
           e.preventDefault()
           const anchorRowIdx = tasks.findIndex((t) => t.id === selectionAnchor.rowId)
           const headRowIdx   = tasks.findIndex((t) => t.id === selectionHead.rowId)
-          const anchorColIdx = COLUMN_ORDER.indexOf(selectionAnchor.columnId as typeof COLUMN_ORDER[number])
-          const headColIdx   = COLUMN_ORDER.indexOf(selectionHead.columnId as typeof COLUMN_ORDER[number])
+          const anchorColIdx = visibleEditableColumns.indexOf(selectionAnchor.columnId as GanttColKey)
+          const headColIdx   = visibleEditableColumns.indexOf(selectionHead.columnId as GanttColKey)
           const minRow = Math.min(anchorRowIdx, headRowIdx)
           const maxRow = Math.max(anchorRowIdx, headRowIdx)
           const minCol = Math.min(anchorColIdx, headColIdx)
@@ -1190,7 +1241,7 @@ export function TaskSheet() {
             if (!task) continue
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
-              const col = COLUMN_ORDER[c]
+              const col = visibleEditableColumns[c]
               if (col) cells.push(rawValue(task, col))
             }
             lines.push(cells.join('\t'))
@@ -1250,8 +1301,8 @@ export function TaskSheet() {
           // Copy the rectangular range as TSV
           const anchorRowIdx = tasks.findIndex((t) => t.id === selectionAnchor.rowId)
           const headRowIdx   = tasks.findIndex((t) => t.id === selectionHead.rowId)
-          const anchorColIdx = COLUMN_ORDER.indexOf(selectionAnchor.columnId as typeof COLUMN_ORDER[number])
-          const headColIdx   = COLUMN_ORDER.indexOf(selectionHead.columnId as typeof COLUMN_ORDER[number])
+          const anchorColIdx = visibleEditableColumns.indexOf(selectionAnchor.columnId as GanttColKey)
+          const headColIdx   = visibleEditableColumns.indexOf(selectionHead.columnId as GanttColKey)
           const minRow = Math.min(anchorRowIdx, headRowIdx)
           const maxRow = Math.max(anchorRowIdx, headRowIdx)
           const minCol = Math.min(anchorColIdx, headColIdx)
@@ -1262,7 +1313,7 @@ export function TaskSheet() {
             if (!task) continue
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
-              const col = COLUMN_ORDER[c]
+              const col = visibleEditableColumns[c]
               if (col) cells.push(rawValue(task, col))
             }
             lines.push(cells.join('\t'))
@@ -1282,8 +1333,8 @@ export function TaskSheet() {
           // Copy range as TSV, then clear non-name cells
           const anchorRowIdx = tasks.findIndex((t) => t.id === selectionAnchor.rowId)
           const headRowIdx   = tasks.findIndex((t) => t.id === selectionHead.rowId)
-          const anchorColIdx = COLUMN_ORDER.indexOf(selectionAnchor.columnId as typeof COLUMN_ORDER[number])
-          const headColIdx   = COLUMN_ORDER.indexOf(selectionHead.columnId as typeof COLUMN_ORDER[number])
+          const anchorColIdx = visibleEditableColumns.indexOf(selectionAnchor.columnId as GanttColKey)
+          const headColIdx   = visibleEditableColumns.indexOf(selectionHead.columnId as GanttColKey)
           const minRow = Math.min(anchorRowIdx, headRowIdx)
           const maxRow = Math.max(anchorRowIdx, headRowIdx)
           const minCol = Math.min(anchorColIdx, headColIdx)
@@ -1294,7 +1345,7 @@ export function TaskSheet() {
             if (!task) continue
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
-              const col = COLUMN_ORDER[c]
+              const col = visibleEditableColumns[c]
               if (col) cells.push(rawValue(task, col))
             }
             lines.push(cells.join('\t'))
@@ -1347,17 +1398,17 @@ export function TaskSheet() {
         if (e.shiftKey) {
           // Extend range: anchor stays fixed, head advances in arrow direction
           const currentHead = selectionHead ?? { rowId, columnId }
-          const headColIdx = COLUMN_ORDER.indexOf(currentHead.columnId as typeof COLUMN_ORDER[number])
+          const headColIdx = visibleEditableColumns.indexOf(currentHead.columnId as GanttColKey)
           const headRowIdx = tasks.findIndex((t) => t.id === currentHead.rowId)
           if (headRowIdx === -1 || headColIdx === -1) return
           let nextHeadRowIdx = headRowIdx
           let nextHeadColIdx = headColIdx
-          if (dir === 'next')  nextHeadColIdx = Math.min(headColIdx + 1, COLUMN_ORDER.length - 1)
+          if (dir === 'next')  nextHeadColIdx = Math.min(headColIdx + 1, visibleEditableColumns.length - 1)
           if (dir === 'prev')  nextHeadColIdx = Math.max(headColIdx - 1, 0)
           if (dir === 'down')  nextHeadRowIdx = Math.min(headRowIdx + 1, tasks.length - 1)
           if (dir === 'up')    nextHeadRowIdx = Math.max(headRowIdx - 1, 0)
           const nextHeadTask = tasks[nextHeadRowIdx]
-          const nextHeadCol = COLUMN_ORDER[nextHeadColIdx]
+          const nextHeadCol = visibleEditableColumns[nextHeadColIdx]
           if (!nextHeadTask || !nextHeadCol) return
           if (!selectionAnchor) setSelectionAnchor({ rowId, columnId })
           setSelectionHead({ rowId: nextHeadTask.id, columnId: nextHeadCol })
@@ -1406,71 +1457,91 @@ export function TaskSheet() {
         }
       }
     },
-    [selectedCell, selectedEmptyRow, editingCell, selectionRange, selectionAnchor, selectionHead, navigateCell, editCell, tasks, canEditTask, commitCell, writeClipboard, handlePasteIntoEmpty, clearCell, deleteTaskById, permissions.canEdit],
+    [selectedCell, selectedEmptyRow, editingCell, selectionRange, selectionAnchor, selectionHead, navigateCell, editCell, tasks, visibleEditableColumns, canEditTask, commitCell, writeClipboard, handlePasteIntoEmpty, clearCell, deleteTaskById, permissions.canEdit],
   )
 
-  const columns = useMemo(() => [
-    columnHelper.accessor('name', {
-      header: t('タスク名', 'Task Name'),
-      cell: (info) => (
-        <span className="block" style={{ paddingLeft: (tasks.find(t => t.id === info.row.id)?.depth ?? 0) * 16 }}>
-          {tasks.some(t => t.parent_task_id === info.row.id) && <span className="text-xs text-indigo-600 font-semibold">{t('フェーズ', 'Phase')}</span>}
-          <EditableTextCell info={info} />
-        </span>
-      ),
-    }),
-    columnHelper.accessor('phase_id', {
-      header: t('フェーズ', 'Phase'),
-      enableSorting: false,
-      cell: (info) => {
-        const id = info.row.original.parent_task_id
-        return (
-          <span className="block px-2 py-1 text-sm text-slate-600">
-            {id ? (phaseMap.get(id) ?? '—') : '—'}
+  const columns = useMemo(() => {
+    const allColumns = [
+      columnHelper.accessor('name', {
+        id: 'name',
+        header: t('タスク名', 'Task Name'),
+        cell: (info) => (
+          <span className="block" style={{ paddingLeft: (tasks.find(t => t.id === info.row.id)?.depth ?? 0) * 16 }}>
+            {tasks.some(t => t.parent_task_id === info.row.id) && <span className="text-xs text-indigo-600 font-semibold">{t('フェーズ', 'Phase')}</span>}
+            <EditableTextCell info={info} />
           </span>
-        )
-      },
-    }),
-    columnHelper.accessor('status', {
-      header: t('ステータス', 'Status'),
-      cell: (info) => <EditableStatusCell info={info} />,
-    }),
-    columnHelper.accessor('start_date', {
-      header: t('開始日', 'Start Date'),
-      cell: (info) => <EditableDateCell info={info} />,
-    }),
-    columnHelper.accessor('end_date', {
-      header: t('終了日', 'End Date'),
-      cell: (info) => <EditableDateCell info={info} />,
-    }),
-    columnHelper.accessor('progress', {
-      header: t('進捗', 'Progress'),
-      cell: (info) => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground" aria-label={t('フェーズの進捗は対象外', 'Progress not applicable to phases')}>—</span> : <EditableProgressCell info={info} />,
-    }),
-    columnHelper.accessor('delay_days', {
-      header: t('遅延日数（＋遅延／−前倒し）', 'Delay days (+ late / − early)'),
-      cell: info => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground">—</span> : <EditableProgressCell info={info} />,
-    }),
-    columnHelper.display({
-      id: 'vendor',
-      header: t('担当', 'Responsible'),
-      cell: info => <span className="block px-2 py-1"><TaskResponsibleName task={info.row.original} /></span>,
-    }),
-    columnHelper.accessor('updated_at', {
-      header: t('更新日', 'Updated'),
-      cell: (info) => (
-        <span className="block px-2 py-1 text-sm text-slate-500">
-          {formatDate(info.getValue())}
-        </span>
-      ),
-    }),
+        ),
+      }),
+      columnHelper.accessor('phase_id', {
+        id: 'phase_id',
+        header: t('フェーズ', 'Phase'),
+        enableSorting: false,
+        cell: (info) => {
+          const id = info.row.original.parent_task_id
+          return (
+            <span className="block px-2 py-1 text-sm text-slate-600">
+              {id ? (phaseMap.get(id) ?? '—') : '—'}
+            </span>
+          )
+        },
+      }),
+      columnHelper.accessor('status', {
+        id: 'status',
+        header: t('ステータス', 'Status'),
+        cell: (info) => <EditableStatusCell info={info} />,
+      }),
+      columnHelper.accessor('start_date', {
+        id: 'start_date',
+        header: t('開始日', 'Start Date'),
+        cell: (info) => <EditableDateCell info={info} />,
+      }),
+      columnHelper.accessor('end_date', {
+        id: 'end_date',
+        header: t('終了日', 'End Date'),
+        cell: (info) => <EditableDateCell info={info} />,
+      }),
+      columnHelper.display({
+        id: 'assignee',
+        header: t('担当者', 'Assignee'),
+        cell: info => <div className="min-w-[130px] px-2 py-1"><PhaseAssigneeCell task={info.row.original} /></div>,
+      }),
+      columnHelper.accessor('progress', {
+        id: 'progress',
+        header: t('進捗', 'Progress'),
+        cell: (info) => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground" aria-label={t('フェーズの進捗は対象外', 'Progress not applicable to phases')}>—</span> : <EditableProgressCell info={info} />,
+      }),
+      columnHelper.accessor('delay_days', {
+        id: 'delay_days',
+        header: t('遅延日数（＋遅延／−前倒し）', 'Delay days (+ late / − early)'),
+        cell: info => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground">—</span> : <EditableProgressCell info={info} />,
+      }),
+      columnHelper.display({
+        id: 'vendor',
+        header: t('担当', 'Responsible'),
+        cell: info => <span className="block px-2 py-1"><TaskResponsibleName task={info.row.original} /></span>,
+      }),
+      columnHelper.accessor('updated_at', {
+        id: 'updated_at',
+        header: t('更新日', 'Updated'),
+        cell: (info) => (
+          <span className="block px-2 py-1 text-sm text-slate-500">
+            {formatDate(info.getValue())}
+          </span>
+        ),
+      }),
+    ]
+    const byId = new Map(allColumns.map((col) => [col.id ?? '', col]))
+    return sheetColumns.flatMap((key) => {
+      const def = byId.get(key)
+      return def ? [def] : []
+    })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [phaseMap, tasks, t])
+  }, [phaseMap, sheetColumns, tasks, t])
 
   const table = useReactTable({
     data: tasks,
     columns,
-    state: { sorting },
+    state: { sorting: activeSorting },
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -1480,6 +1551,7 @@ export function TaskSheet() {
       initialChar,
       wrapText,
       canEditTask,
+      isPhaseTask: (rowId) => storeTasks.some(t => t.parent_task_id === rowId),
       selectCell,
       editCell,
       commitCell,
@@ -1512,6 +1584,7 @@ export function TaskSheet() {
 
   return (
     <div className="flex min-h-0 flex-col h-full" style={{ '--wbs-width': `${wbsWidth}px` } as React.CSSProperties}>
+      <ColumnDragGhost ghost={columnGhost} />
       <span ref={wbsProbe} aria-hidden="true" className="pointer-events-none invisible absolute whitespace-nowrap text-xs tabular-nums">{wbsProbeText}</span>
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
@@ -1547,19 +1620,30 @@ export function TaskSheet() {
       <Table className="border-collapse text-sm">
         <TableHeader className="sticky top-0 z-20 bg-slate-50">
           {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id} className="bg-slate-50">
+            <GanttColumnMenu key={headerGroup.id} scope="sheet" disabled={columnReorderDisabled}>
+            <TableRow className="bg-slate-50">
               {/* Row number column header */}
-              <TableHead className="border border-slate-300 px-1 py-2 text-xs font-semibold text-slate-400 bg-slate-50 select-none whitespace-nowrap text-center" style={{ width: 'var(--wbs-width, 36px)', minWidth: 'var(--wbs-width, 36px)' }}>
-                #
-              </TableHead>
+              {showSheetWbs && (
+                <TableHead className="border border-slate-300 px-1 py-2 text-xs font-semibold text-slate-400 bg-slate-50 select-none whitespace-nowrap text-center" style={{ width: 'var(--wbs-width, 36px)', minWidth: 'var(--wbs-width, 36px)' }}>
+                  #
+                </TableHead>
+              )}
               {headerGroup.headers.map((header) => {
                 const sorted = header.column.getIsSorted()
-                const colId = header.column.id
-                const isSelectableCol = EDITABLE_COLUMNS.has(colId as typeof COLUMN_ORDER[number])
+                const colId = header.column.id as GanttColKey
+                const isSelectableCol = EDITABLE_COLUMNS.has(colId)
+                const isDraggableCol = colId !== 'name' && !columnReorderDisabled
                 return (
                   <TableHead
                     key={header.id}
+                    data-sheet-header-col={colId}
+                    title={colId !== 'name' ? t('ドラッグで列を移動', 'Drag to reorder column') : undefined}
+                    onMouseDown={(e) => {
+                      if (e.button !== 0 || !isDraggableCol) return
+                      startColumnDrag(colId, e.clientX)
+                    }}
                     onClick={(e) => {
+                      if (consumeSuppressClick()) return
                       // Column-wide selection: select all rows in this column
                       if (isSelectableCol && tasks.length > 0) {
                         const firstTask = tasks[0]
@@ -1576,7 +1660,9 @@ export function TaskSheet() {
                     }}
                     className={[
                       'border border-slate-300 px-2 py-2 text-xs font-semibold text-slate-700 bg-slate-50 select-none',
-                      header.column.getCanSort() || isSelectableCol ? 'cursor-pointer hover:bg-indigo-50' : '',
+                      header.column.getCanSort() || isSelectableCol ? (columnGhost ? 'cursor-pointer' : 'cursor-pointer hover:bg-indigo-50') : '',
+                      isDraggableCol ? 'cursor-grab active:cursor-grabbing' : '',
+                      columnGhost?.col === colId ? 'opacity-40' : '',
                     ].join(' ')}
                   >
                     <span className="inline-flex items-center gap-1">
@@ -1591,14 +1677,15 @@ export function TaskSheet() {
                 )
               })}
             </TableRow>
+            </GanttColumnMenu>
           ))}
         </TableHeader>
         <TableBody>
           {rows.length === 0 && (
             <TableRow>
-              {/* +1 for the row number column */}
+              {/* +1 for the row number column when shown */}
               <TableCell
-                colSpan={columns.length + 1}
+                colSpan={columns.length + (showSheetWbs ? 1 : 0)}
                 className="h-16 text-center text-slate-400 border border-slate-200"
               >
                 {t('タスクがありません', 'No tasks')}
@@ -1622,65 +1709,67 @@ export function TaskSheet() {
                 }
               >
                 {/* Row number cell — clicking selects the entire row; dragging extends the range */}
-                <td
-                  style={{ minWidth: 'var(--wbs-width, 36px)' }}
-                  className="p-0 border border-slate-200 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums px-1 cursor-pointer hover:bg-indigo-100"
-                  onMouseDown={(e) => {
-                    if (e.button !== 0) return
-                    // Prevent text selection during drag
-                    e.preventDefault()
-                    e.stopPropagation()
-                    const firstCol = COLUMN_ORDER[0]
-                    const lastCol = COLUMN_ORDER[COLUMN_ORDER.length - 1]
-                    const isMod = e.ctrlKey || e.metaKey
-                    setSelectedEmptyRow(null)
-                    setEditingCell(null)
-                    setInitialChar(null)
-                    setSelectedCell(null)
+                {showSheetWbs && (
+                  <td
+                    style={{ minWidth: 'var(--wbs-width, 36px)' }}
+                    className="p-0 border border-slate-200 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums px-1 cursor-pointer hover:bg-indigo-100"
+                    onMouseDown={(e) => {
+                      if (e.button !== 0) return
+                      // Prevent text selection during drag
+                      e.preventDefault()
+                      e.stopPropagation()
+                      const firstCol = visibleEditableColumns[0]
+                      const lastCol = visibleEditableColumns[visibleEditableColumns.length - 1]
+                      const isMod = e.ctrlKey || e.metaKey
+                      setSelectedEmptyRow(null)
+                      setEditingCell(null)
+                      setInitialChar(null)
+                      setSelectedCell(null)
 
-                    if (e.shiftKey && selectionAnchor) {
-                      // Shift+click: extend existing anchor to this row
-                      setSelectionHead({ rowId: row.id, columnId: lastCol })
-                      tableRef.current?.focus()
-                      return
-                    }
+                      if (e.shiftKey && selectionAnchor) {
+                        // Shift+click: extend existing anchor to this row
+                        setSelectionHead({ rowId: row.id, columnId: lastCol })
+                        tableRef.current?.focus()
+                        return
+                      }
 
-                    if (isMod && (selectionAnchor || selectedCell)) {
-                      // Cmd+click: extend range to span from existing anchor to this row
-                      const currentAnchorRowId = selectionAnchor?.rowId ?? selectedCell?.rowId ?? null
-                      if (currentAnchorRowId) {
-                        const anchorIdx = tasks.findIndex((t) => t.id === currentAnchorRowId)
-                        const currentIdx = tasks.findIndex((t) => t.id === row.id)
-                        if (anchorIdx !== -1 && currentIdx !== -1) {
-                          const lo = Math.min(anchorIdx, currentIdx)
-                          const hi = Math.max(anchorIdx, currentIdx)
-                          setSelectionAnchor({ rowId: tasks[lo].id, columnId: firstCol })
-                          setSelectionHead({ rowId: tasks[hi].id, columnId: lastCol })
-                          tableRef.current?.focus()
-                          return
+                      if (isMod && (selectionAnchor || selectedCell)) {
+                        // Cmd+click: extend range to span from existing anchor to this row
+                        const currentAnchorRowId = selectionAnchor?.rowId ?? selectedCell?.rowId ?? null
+                        if (currentAnchorRowId) {
+                          const anchorIdx = tasks.findIndex((t) => t.id === currentAnchorRowId)
+                          const currentIdx = tasks.findIndex((t) => t.id === row.id)
+                          if (anchorIdx !== -1 && currentIdx !== -1) {
+                            const lo = Math.min(anchorIdx, currentIdx)
+                            const hi = Math.max(anchorIdx, currentIdx)
+                            setSelectionAnchor({ rowId: tasks[lo].id, columnId: firstCol })
+                            setSelectionHead({ rowId: tasks[hi].id, columnId: lastCol })
+                            tableRef.current?.focus()
+                            return
+                          }
                         }
                       }
-                    }
 
-                    // Plain mousedown: start drag from this row
-                    isWbsDraggingRef.current = true
-                    setSelectionAnchor({ rowId: row.id, columnId: firstCol })
-                    setSelectionHead({ rowId: row.id, columnId: lastCol })
-                    tableRef.current?.focus()
-                  }}
-                  onMouseEnter={() => {
-                    if (!isWbsDraggingRef.current) return
-                    const lastCol = COLUMN_ORDER[COLUMN_ORDER.length - 1]
-                    setSelectionHead({ rowId: row.id, columnId: lastCol })
-                  }}
-                >
-                  {row.original.is_side_task ? '' : wbsNumberMap.get(row.id) ?? ''}
-                </td>
+                      // Plain mousedown: start drag from this row
+                      isWbsDraggingRef.current = true
+                      setSelectionAnchor({ rowId: row.id, columnId: firstCol })
+                      setSelectionHead({ rowId: row.id, columnId: lastCol })
+                      tableRef.current?.focus()
+                    }}
+                    onMouseEnter={() => {
+                      if (!isWbsDraggingRef.current) return
+                      const lastCol = visibleEditableColumns[visibleEditableColumns.length - 1]
+                      setSelectionHead({ rowId: row.id, columnId: lastCol })
+                    }}
+                  >
+                    {row.original.is_side_task ? '' : wbsNumberMap.get(row.id) ?? ''}
+                  </td>
+                )}
                 {row.getVisibleCells().map((cell) => {
                   const colId = cell.column.id
                   const isEditable =
-                    EDITABLE_COLUMNS.has(colId as typeof COLUMN_ORDER[number]) &&
-                    !((colId === 'progress' || colId === 'delay_days') && storeTasks.some(task => task.parent_task_id === row.id)) &&
+                    EDITABLE_COLUMNS.has(colId) &&
+                    !((colId === 'status' || colId === 'progress' || colId === 'delay_days') && storeTasks.some(task => task.parent_task_id === row.id)) &&
                     canEditTask(row.original)
                   const isSelected =
                     selectedCell?.rowId === row.id && selectedCell.columnId === colId
@@ -1726,7 +1815,8 @@ export function TaskSheet() {
           {Array.from({ length: emptyRowCount }).map((_, i) => (
             <EmptyRow
               key={`empty-${i}`}
-              colSpan={columns.length}
+              columnIds={sheetColumns}
+              showWbs={showSheetWbs}
               rowIndex={rows.length + i}
 
               isEditing={editingEmptyRowIndex === i}
@@ -1792,24 +1882,23 @@ export function TaskSheet() {
             const task = tasks.find((t) => t.id === contextMenu.rowId)
             setContextMenu(null)
             if (!task) return
-            // Build TSV for all editable columns of this row
-            const tsv = COLUMN_ORDER.map((col) => rawValue(task, col)).join('\t')
+            // Build TSV for all visible editable columns of this row
+            const tsv = visibleEditableColumns.map((col) => rawValue(task, col)).join('\t')
             void writeClipboard(tsv)
             // Also set the selection range to the whole row so Cmd+V can paste correctly
-            setSelectionAnchor({ rowId: task.id, columnId: COLUMN_ORDER[0] })
-            setSelectionHead({ rowId: task.id, columnId: COLUMN_ORDER[COLUMN_ORDER.length - 1] })
+            setSelectionAnchor({ rowId: task.id, columnId: visibleEditableColumns[0] })
+            setSelectionHead({ rowId: task.id, columnId: visibleEditableColumns[visibleEditableColumns.length - 1] })
             setSelectedCell(null)
           }}
           onCutRow={() => {
             const task = tasks.find((t) => t.id === contextMenu.rowId)
             setContextMenu(null)
             if (!task || !permissions.canEdit) return
-            const tsv = COLUMN_ORDER.map((col) => rawValue(task, col)).join('\t')
+            const tsv = visibleEditableColumns.map((col) => rawValue(task, col)).join('\t')
             void writeClipboard(tsv)
-            // Clear non-name columns
-            const cols: typeof COLUMN_ORDER[number][] = ['status', 'start_date', 'end_date', 'progress', 'delay_days']
-            for (const col of cols) {
-              void clearCell(task.id, col)
+            // Clear visible editable non-name columns
+            for (const col of visibleEditableColumns) {
+              if (col !== 'name') void clearCell(task.id, col)
             }
           }}
           onDeleteTask={() => {

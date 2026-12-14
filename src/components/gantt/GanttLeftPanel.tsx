@@ -47,10 +47,14 @@ import { DatePickerButton } from './left-panel/DatePickerButton'
 import { CellTextMenu } from './CellTextMenu'
 import { ContextMenu, EmptyRowContextMenu } from './left-panel/ContextMenu'
 import { formatDelayDays, parseDelayDays } from '@/lib/utils/delayDays'
-import { useT } from '@/components/i18n/LocaleController'
+import { TASK_STATUS_BADGE_CLASSES, TASK_STATUS_LABELS, TASK_STATUS_ORDER, parseTaskStatus } from '@/lib/utils/taskStatus'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
+import type { TaskStatus } from '@/types/database'
 
 const DEFAULT_COL_WIDTHS: Record<GanttColKey, number> = {
   name:       180,
+  phase_id:   120,
+  status:     96,
   start_date: 90,
   end_date:   90,
   assignee:   140,
@@ -62,6 +66,8 @@ const DEFAULT_COL_WIDTHS: Record<GanttColKey, number> = {
 
 const COL_LABELS: Record<GanttColKey, { ja: string; en: string }> = {
   name:       { ja: 'タスク名', en: 'Task Name' },
+  phase_id:   { ja: 'フェーズ', en: 'Phase' },
+  status:     { ja: 'ステータス', en: 'Status' },
   start_date: { ja: '開始日', en: 'Start Date' },
   end_date:   { ja: '終了日', en: 'End Date' },
   assignee:   { ja: '担当者', en: 'Assignee' },
@@ -81,6 +87,8 @@ function loadColWidths(): Record<GanttColKey, number> {
     const parsed = JSON.parse(stored) as Partial<Record<GanttColKey, number>>
     return {
       name:       typeof parsed.name       === 'number' ? parsed.name       : DEFAULT_COL_WIDTHS.name,
+      phase_id:   typeof parsed.phase_id   === 'number' ? parsed.phase_id   : DEFAULT_COL_WIDTHS.phase_id,
+      status:     typeof parsed.status     === 'number' ? parsed.status     : DEFAULT_COL_WIDTHS.status,
       start_date: typeof parsed.start_date === 'number' ? parsed.start_date : DEFAULT_COL_WIDTHS.start_date,
       end_date:   typeof parsed.end_date   === 'number' ? parsed.end_date   : DEFAULT_COL_WIDTHS.end_date,
       assignee:   typeof parsed.assignee === 'number' ? parsed.assignee : DEFAULT_COL_WIDTHS.assignee,
@@ -95,7 +103,7 @@ function loadColWidths(): Record<GanttColKey, number> {
 }
 
 // Columns that cannot be directly edited in the inline cell
-const NON_EDITABLE_COLS = new Set<GanttColKey>(['vendor', 'updated_at', 'assignee'])
+const NON_EDITABLE_COLS = new Set<GanttColKey>(['phase_id', 'vendor', 'updated_at', 'assignee'])
 
 // Vendor column locking is implemented via the `members` prop on GanttLeftPanel.
 // vendorLockedPhaseIds (built inside GanttLeftPanel) marks phases assigned to any vendor
@@ -145,6 +153,7 @@ interface GanttLeftPanelProps {
 // ─── TaskRow ──────────────────────────────────────────────────────────────────
 
 interface TaskRowProps {
+  phaseName: string
   phaseDelay: number | null
   phaseProgress: number | null
   cellTextStyles?: CellTextStyles
@@ -196,9 +205,11 @@ interface TaskRowProps {
   onHiddenInputBlur?: (taskId: string, col: GanttColKey) => void
   /** Called when the user picks a date via the calendar icon on a date cell */
   onDatePickerCommit?: (task: TaskWithBaseline, col: 'start_date' | 'end_date', dateVal: string) => void
+  onStatusCommit?: (task: TaskWithBaseline, status: TaskStatus) => void
 }
 
 function TaskRow({
+  phaseName,
   phaseDelay,
   phaseProgress,
   cellTextStyles,
@@ -247,7 +258,9 @@ function TaskRow({
   onHiddenInputKeyDown,
   onHiddenInputBlur,
   onDatePickerCommit,
+  onStatusCommit,
 }: TaskRowProps) {
+  const locale = useLocale()
   const t = useT()
   const isPhase = task.children.length > 0
   const normalRowBg = rowIndex % 2 === 0 ? 'bg-white' : 'bg-slate-50'
@@ -293,7 +306,7 @@ function TaskRow({
         const cellKey = `${task.id}:${col}`
         const isInSelectionRange = selectionRange !== null && selectionRange.has(cellKey)
         const isSelected_ = !isEditing && !isInSelectionRange && selectedCell?.taskId === task.id && selectedCell?.col === col
-        const isEditable = !NON_EDITABLE_COLS.has(col)
+        const isEditable = !NON_EDITABLE_COLS.has(col) && !(col === 'status' && isPhase)
         const indentPx = col === 'name' ? task.depth * 16 : 0
         // Vendor column is locked for tasks in vendor-assigned phases
         const isVendorLocked = col === 'vendor' && task.phase_id != null && vendorLockedPhaseIds.has(task.phase_id)
@@ -356,6 +369,29 @@ function TaskRow({
           >
             {col === 'vendor' ? (
               <TaskResponsibleName task={task} />
+            ) : isEditing && col === 'status' ? (
+              <select
+                autoFocus
+                aria-label={t(`${task.name}のステータス`, `Status for ${task.name}`)}
+                value={editValue || task.status}
+                onChange={(e) => {
+                  const next = parseTaskStatus(e.target.value)
+                  if (!next) return
+                  onEditValueChange(next)
+                  onStatusCommit?.(task, next)
+                }}
+                onBlur={() => onCommitEdit(task)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') { e.preventDefault(); onCancelEdit(); return }
+                  onKeyDown(e, task, col)
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full text-xs bg-transparent border-none outline-none cursor-pointer"
+              >
+                {TASK_STATUS_ORDER.map(s => (
+                  <option key={s} value={s}>{TASK_STATUS_LABELS[s][locale]}</option>
+                ))}
+              </select>
             ) : isEditing ? (
               <input
                 autoFocus
@@ -406,7 +442,19 @@ function TaskRow({
                 </>}
                 {col === 'name' && <VendorTaskLock task={task} />}
                 {/* 表示span（isSelected時は合成テキストを重ねて表示） */}
-                {col === 'assignee' ? <PhaseAssigneeCell task={task} emptyLabel={wbsNumber || task.is_side_task ? undefined : ''} /> : <span
+                {col === 'assignee' ? <PhaseAssigneeCell task={task} emptyLabel={wbsNumber || task.is_side_task ? undefined : ''} />
+                  : col === 'status' ? (
+                    !wbsNumber && !task.is_side_task ? <span className="text-xs w-full" /> : (
+                      <span className={`inline-block truncate rounded px-1.5 py-0.5 text-[11px] font-medium ${TASK_STATUS_BADGE_CLASSES[task.status]}`}>
+                        {TASK_STATUS_LABELS[task.status][locale]}
+                      </span>
+                    )
+                  )
+                  : col === 'phase_id' ? (
+                    <span className="text-xs w-full truncate text-slate-600" title={phaseName}>
+                      {!wbsNumber && !task.is_side_task ? '' : phaseName}
+                    </span>
+                  ) : <span
                   title={col === 'progress' && isPhase && phaseProgress !== null ? t('配下の通常タスクへ期間に応じて上から順に進捗を配分します。', 'Distribute progress to regular subtasks in order, weighted by duration.') : col === 'start_date' || col === 'end_date' ? getDisplayValue(task, col, dateStyle) : undefined}
                   className={`text-xs w-full ${wrapText ? 'whitespace-normal break-words' : 'truncate'}`}
                   style={{ color: cellCutCols?.has(col) ? '#94a3b8' : undefined }}
@@ -674,6 +722,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const upsertTasks = useTaskStore(s => s.upsertTasks)
   const removeTask = useTaskStore((s) => s.removeTask)
   const storeTasks = useTaskStore((s) => s.tasks)
+  const phaseMap = useMemo(() => new Map(storeTasks.map((p) => [p.id, p.name])), [storeTasks])
   const phases = useTaskStore((s) => s.phases)
   const reorderTasks = useTaskStore((s) => s.reorderTasks)
 
@@ -980,7 +1029,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string) => {
     if (!canEditTask(task) || NON_EDITABLE_COLS.has(col)) return
     const phaseValue = (col === 'progress' || col === 'delay_days') && task.children.length && collapsedPhaseIds.has(task.id) ? phaseProgressValue(storeTasks, task.id) : null
-    if ((col === 'start_date' || col === 'end_date' || col === 'progress' || col === 'delay_days') && task.children.length) {
+    if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'progress' || col === 'delay_days') && task.children.length) {
       if ((col !== 'progress' && col !== 'delay_days') || phaseValue === null || !permissions || !phaseProgressTasks(storeTasks, task.id).every(row => canEditAssignedTask(permissions.role, currentUserId, row.task, storeTasks))) return
     }
     const fromKey = initialValue !== undefined
@@ -1132,7 +1181,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       finally { committingRef.current = false }
       return
     }
-    if ((cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
+    if ((cell.col === 'status' || cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
     const latestTask = useTaskStore.getState().tasks.find(t => t.id === task.id)
     const projectState = useProjectStore.getState()
     if (!latestTask || !projectState.permissions || !canEditAssignedTask(
@@ -1154,6 +1203,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       version: number
       name?: string
       is_side_task?: boolean
+      status?: TaskStatus
       start_date?: string | null
       end_date?: string | null
       delay_days?: number | null
@@ -1170,6 +1220,13 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         afterValue = trimmed
         try { Object.assign(payload, sideTaskInput({ name: trimmed })) }
         catch (error) { committingRef.current = false; window.alert(error instanceof Error ? error.message : '入力内容を確認してください。'); return }
+      }
+    } else if (field === 'status') {
+      const parsed = parseTaskStatus(currentValue)
+      if (parsed && parsed !== task.status) {
+        beforeValue = task.status
+        afterValue = parsed
+        payload.status = parsed
       }
     } else if (field === 'start_date') {
       const normalized = currentValue ? normalizeDateInput(currentValue) : ''
@@ -1247,6 +1304,11 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const handleDatePickerCommit = useCallback((task: TaskWithBaseline, col: 'start_date' | 'end_date', dateVal: string) => {
     const fakeCell: ActiveCell = { taskId: task.id, col, fromKey: false }
     void commitEditWithValues(fakeCell, dateVal, task)
+  }, [commitEditWithValues])
+
+  const handleStatusCommit = useCallback((task: TaskWithBaseline, status: TaskStatus) => {
+    const fakeCell: ActiveCell = { taskId: task.id, col: 'status', fromKey: false }
+    void commitEditWithValues(fakeCell, status, task)
   }, [commitEditWithValues])
 
   const cancelEdit = useCallback(() => {
@@ -2271,7 +2333,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         const targetColIdx = originColIdx + c
         if (targetColIdx >= editableCols.length) break
         const col = editableCols[targetColIdx]
-        if ((col === 'progress' || col === 'delay_days') && task.children.length) continue
+        if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (NON_EDITABLE_COLS.has(col)) continue
         const rawVal = cellPasteRows[r][c] ?? ''
         if (col === 'name') {
@@ -2279,6 +2341,11 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           if (!rawVal.trim()) continue
           beforeValues[col] = task.name
           payload[col] = rawVal.trim()
+        } else if (col === 'status') {
+          const parsed = parseTaskStatus(rawVal)
+          if (!parsed) continue
+          beforeValues[col] = task.status
+          payload[col] = parsed
         } else if (col === 'delay_days') {
           const value = parseDelayDays(rawVal)
           if (value === undefined) continue
@@ -2324,13 +2391,16 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           : baseTask
         const payload: Record<string, string | number | null> = {}
         for (const col of liveCutRect.cols) {
-          if ((col === 'progress' || col === 'delay_days') && task.children.length) continue
+          if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
           // Preserve destination cells when source and destination overlap.
           if (patches.some(patch => patch.task.id === rowId && col in patch.payload)) continue
           const defaultVal = getDefaultRawValue(col)
           if (col === 'name') {
             pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
             payload[col] = ''
+          } else if (col === 'status') {
+            pushCommand({ taskId: task.id, field: 'status', before: task.status, after: 'not_started' })
+            payload[col] = 'not_started'
           } else if (col === 'delay_days') {
             pushCommand({ taskId: task.id, field: col, before: task.delay_days ?? null, after: null })
             payload[col] = null
@@ -2427,6 +2497,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       id: string
       version: number
       name?: string
+      status?: TaskStatus
       start_date?: null
       end_date?: null
       delay_days?: number | null
@@ -2439,10 +2510,13 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       if (!task || !canEditTask(task)) continue
       const payload: ClearPayload = { id: task.id, version: task.version }
       for (const col of rect.cols) {
-        if ((col === 'progress' || col === 'delay_days') && task.children.length) continue
+        if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (col === 'name') {
           pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
           payload.name = ''
+        } else if (col === 'status') {
+          pushCommand({ taskId: task.id, field: 'status', before: task.status, after: 'not_started' })
+          payload.status = 'not_started'
         } else if (col === 'start_date') {
           // Record one undo command per cell cleared
           pushCommand({ taskId: task.id, field: 'start_date', before: task.start_date, after: null })
@@ -2457,7 +2531,6 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           pushCommand({ taskId: task.id, field: 'progress', before: task.progress, after: 0 })
           payload.progress = 0
         }
-        // vendor / updated_at are not editable; GanttLeftPanel has no status col
       }
       // Only patch if there's something beyond id+version
       if (Object.keys(payload).length > 2) patches.push({ task, payload })
@@ -2465,6 +2538,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
     const failures = await clearCellsOptimistically(patches.map(({ task, payload }) => ({ task, changes: {
       ...('name' in payload ? { name: payload.name } : {}),
+      ...('status' in payload ? { status: payload.status } : {}),
       ...('start_date' in payload ? { start_date: payload.start_date } : {}),
       ...('end_date' in payload ? { end_date: payload.end_date } : {}),
       ...('delay_days' in payload ? { delay_days: payload.delay_days } : {}),
@@ -2811,6 +2885,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
             openCell(task as TaskWithBaseline, selectedCell.col, halfWidth)
           }
           // Non-digit keys on date cells are silently ignored in key-press path
+        } else if (selectedCell.col === 'status') {
+          openCell(task as TaskWithBaseline, selectedCell.col)
         } else {
           openCell(task as TaskWithBaseline, selectedCell.col, e.key)
         }
@@ -3223,7 +3299,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
             // covers the remaining areas where blur is suppressed by preventDefault.
             const cell = activeCellRef.current
             if (!cell) return
-            if (e.target instanceof HTMLInputElement) return
+            if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return
             const editingTask = tasksRef.current.find((t) => t.id === cell.taskId)
             if (editingTask) void commitEditWithValues(cell, editValueRef.current, editingTask)
           }}
@@ -3238,6 +3314,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
               : null
             return (
               <TaskRow
+                phaseName={task.parent_task_id ? (phaseMap.get(task.parent_task_id) ?? '—') : '—'}
                 phaseDelay={collapsedPhaseIds.has(task.id) && task.children.length ? phaseDelayValue(storeTasks, task.id) : null}
                 phaseProgress={collapsedPhaseIds.has(task.id) && task.children.length ? phaseProgressValue(storeTasks, task.id) : null}
                 cellTextStyles={cellTextStyles}
@@ -3287,6 +3364,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                 onHiddenInputKeyDown={handleHiddenInputKeyDown}
                 onHiddenInputBlur={handleHiddenInputBlur}
                 onDatePickerCommit={handleDatePickerCommit}
+                onStatusCommit={handleStatusCommit}
               />
             )
           })}

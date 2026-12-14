@@ -1,6 +1,7 @@
 import { formatDelayDays } from '@/lib/utils/delayDays'
 import { formatTaskPanelDate, type TaskPanelDateStyle } from '@/lib/utils/ganttTextSettings'
 import { format, parseISO } from '@/lib/utils/dateUtils'
+import { TASK_STATUS_LABELS } from '@/lib/utils/taskStatus'
 import type { TaskWithBaseline, GanttColKey } from '@/types'
 
 export function fmtDate(val: string | null | undefined): string {
@@ -24,6 +25,7 @@ export function normalizeDateInput(raw: string): string {
 export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
   switch (col) {
     case 'name':       return task.name
+    case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
     case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
@@ -35,6 +37,7 @@ export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
 export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey, dateStyle: TaskPanelDateStyle = 'yy/MM/dd'): string {
   switch (col) {
     case 'name':       return task.name
+    case 'status':     return TASK_STATUS_LABELS[task.status].ja
     case 'start_date': return formatTaskPanelDate(task.start_date, dateStyle)
     case 'end_date':   return formatTaskPanelDate(task.end_date, dateStyle)
     case 'delay_days': return formatDelayDays(task.delay_days)
@@ -48,6 +51,7 @@ export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey, dateSt
 // Default cell value to use when clearing a cell during cut
 export function getDefaultRawValue(col: GanttColKey): string {
   switch (col) {
+    case 'status':     return 'not_started'
     case 'progress':   return '0'
     case 'start_date': return ''
     case 'end_date':   return ''

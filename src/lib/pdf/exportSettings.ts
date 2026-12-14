@@ -17,7 +17,7 @@ export const PDF_COLUMNS = { wbs: 'WBS', name: 'タスク名', start_date: '開�
 export type PdfColumn = keyof typeof PDF_COLUMNS
 export const PDF_COLUMN_ORDER = Object.keys(PDF_COLUMNS) as PdfColumn[]
 export type PdfTask = { is_side_task?: boolean; id: string; name: string; parent_task_id: string | null; display_order: number; start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; status: string }
-export type PdfExportSettings = { textSettings?: GanttTextSettings; headingLocale?: Locale; monthLabelInterval?: number; title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; todayLine?: PdfTodayLineSettings; calendarStyle?: CalendarStyleSettings; elapsedTime?: ElapsedTimeSettings; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null; locale?: Locale }
+export type PdfExportSettings = { textSettings?: GanttTextSettings; headingLocale?: Locale; monthLabelInterval?: number; title?: string | null; projectName?: string; clientName?: string; projectNumber?: string; clientText?: string; projectNumberText?: string; sourceId: string; startDate: string; endDate: string; columns: PdfColumn[]; taskIds: string[]; includeSideTasks?: boolean; paper: 'A4' | 'A3'; orientation?: 'landscape' | 'portrait'; showTodayLine?: boolean; referenceLine?: 'today' | 'progress'; todayLine?: PdfTodayLineSettings; calendarStyle?: CalendarStyleSettings; elapsedTime?: ElapsedTimeSettings; alternatingRowColors?: boolean; collapsedPhaseIds?: string[]; separatorHeight?: number; separatorTopLine?: boolean; separatorBottomLine?: boolean; logo: string | null; locale?: Locale }
 export type PdfPresetSettings = Omit<PdfExportSettings, 'sourceId'>
 export type PdfPreset = { id: string; name: string; settings: PdfPresetSettings; taskNames?: Record<string, string> }
 
@@ -51,6 +51,7 @@ export function parsePdfSettings(value: unknown, errorLocale?: Locale): PdfExpor
   if (v.separatorBottomLine !== undefined && typeof v.separatorBottomLine !== 'boolean') throw new Error(msg('区切り行の下側の太線設定が不正です。', 'Invalid bottom border setting for divider rows.'))
   if (v.collapsedPhaseIds !== undefined && (!Array.isArray(v.collapsedPhaseIds) || v.collapsedPhaseIds.length > 5000 || !v.collapsedPhaseIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 100))) throw new Error(msg('折りたたみ設定が不正です。', 'Invalid collapsed phase setting.'))
   if (v.paper !== 'A4' && v.paper !== 'A3') throw new Error(msg('用紙サイズが不正です。', 'Invalid paper size.'))
+  if (v.includeSideTasks !== undefined && typeof v.includeSideTasks !== 'boolean') throw new Error(msg('サイドタスク設定が不正です。', 'Invalid side task setting.'))
   if (v.alternatingRowColors !== undefined && typeof v.alternatingRowColors !== 'boolean') throw new Error(msg('交互の背景色の設定が不正です。', 'Invalid alternating row shading setting.'))
   if (v.showTodayLine !== undefined && typeof v.showTodayLine !== 'boolean') throw new Error(msg('今日の日付線の設定が不正です。', 'Invalid today line setting.'))
   if (v.monthLabelInterval !== undefined && (typeof v.monthLabelInterval !== 'number' || ![1, 2, 3, 6, 12].includes(v.monthLabelInterval))) throw new Error(msg('月名の表示間隔が不正です。', 'Invalid month label interval.'))
@@ -131,8 +132,9 @@ export function parsePdfSettings(value: unknown, errorLocale?: Locale): PdfExpor
   const referenceLine = v.referenceLine === 'progress' ? { referenceLine: 'progress' as const } : {}
   const headingLocale = isLocale(v.headingLocale) ? { headingLocale: v.headingLocale } : {}
   const locale = v.locale ? { locale: v.locale } : {}
+  const includeSideTasks = v.includeSideTasks === undefined ? {} : { includeSideTasks: v.includeSideTasks as boolean }
   const columns = new Set(v.columns)
-  return { ...textSettings, ...headingLocale, ...(v.monthLabelInterval === undefined ? {} : { monthLabelInterval: v.monthLabelInterval as number }), ...referenceLine, ...todayLine, ...calendarStyle, ...elapsedTime, ...header, ...locale, title: normalizeProjectTitle(v.title ?? null), alternatingRowColors: v.alternatingRowColors ?? true, separatorHeight: v.separatorHeight ?? 26, separatorTopLine: v.separatorTopLine ?? false, separatorBottomLine: v.separatorBottomLine ?? true, sourceId: v.sourceId, startDate: v.startDate, endDate: v.endDate, columns: PDF_COLUMN_ORDER.filter(column => columns.has(column)), taskIds: [...new Set(v.taskIds)] as string[], collapsedPhaseIds: v.collapsedPhaseIds === undefined ? [] : [...new Set(v.collapsedPhaseIds as string[])], paper: v.paper, orientation: v.orientation ?? 'landscape', showTodayLine: v.showTodayLine ?? false, logo: v.logo as string | null }
+  return { ...textSettings, ...headingLocale, ...(v.monthLabelInterval === undefined ? {} : { monthLabelInterval: v.monthLabelInterval as number }), ...referenceLine, ...todayLine, ...calendarStyle, ...elapsedTime, ...header, ...locale, ...includeSideTasks, title: normalizeProjectTitle(v.title ?? null), alternatingRowColors: v.alternatingRowColors ?? true, separatorHeight: v.separatorHeight ?? 26, separatorTopLine: v.separatorTopLine ?? false, separatorBottomLine: v.separatorBottomLine ?? true, sourceId: v.sourceId, startDate: v.startDate, endDate: v.endDate, columns: PDF_COLUMN_ORDER.filter(column => columns.has(column)), taskIds: [...new Set(v.taskIds)] as string[], collapsedPhaseIds: v.collapsedPhaseIds === undefined ? [] : [...new Set(v.collapsedPhaseIds as string[])], paper: v.paper, orientation: v.orientation ?? 'landscape', showTodayLine: v.showTodayLine ?? false, logo: v.logo as string | null }
 }
 export function sourceTasks(tasks: PdfTask[]) {
   const ordered = orderHierarchy(tasks)
@@ -164,6 +166,24 @@ export function selectedPdfRows(tasks: PdfTask[], settings: PdfExportSettings) {
   return collapsedRows(rows, collapsed).filter(row => selected.has(row.task.id)).map(row => ({
     ...row.task, collapsed: row.collapsed, collapsedLeaves: row.leaves.filter(task => selected.has(task.id)),
   }))
+}
+export function defaultPdfTaskIds(tasks: readonly Pick<PdfTask, 'id' | 'is_side_task'>[], includeSideTasks = false): string[] {
+  return (includeSideTasks ? tasks : tasks.filter(task => !task.is_side_task)).map(task => task.id)
+}
+export function toggleSideTaskSelection(
+  tasks: readonly Pick<PdfTask, 'id' | 'is_side_task'>[],
+  selectedIds: readonly string[],
+  include: boolean,
+): string[] {
+  const sideTaskIds = tasks.filter(task => task.is_side_task).map(task => task.id)
+  if (!sideTaskIds.length) return [...selectedIds]
+  if (include) return [...new Set([...selectedIds, ...sideTaskIds])]
+  const sideSet = new Set(sideTaskIds)
+  return selectedIds.filter(id => !sideSet.has(id))
+}
+export function defaultPdfDateRange(tasks: PdfTask[], includeSideTasks = false) {
+  const scoped = includeSideTasks ? tasks : tasks.filter(task => !task.is_side_task)
+  return taskDateRange(scoped.length ? scoped : tasks)
 }
 export function taskDateRange(tasks: PdfTask[]) {
   const dates = tasks.flatMap(t => [t.start_date, t.end_date]).filter((d): d is string => !!d && Number.isFinite(dateDay(d))).sort()

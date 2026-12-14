@@ -1,6 +1,7 @@
 'use client'
 
 import { normalizeProgressReport } from '@/lib/utils/progressReporting'
+import { aggregateTaskStatuses } from '@/lib/utils/taskStatus'
 import { sideTaskInput } from '@/lib/utils/sideTasks'
 
 import { parseDelayDays } from '@/lib/utils/delayDays'
@@ -96,10 +97,10 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
   const isPhase = allTasks.some(child => child.parent_task_id === task.id)
   const admin = permissions?.role === 'owner' || permissions?.role === 'editor'
   const canEdit = !!permissions && canEditAssignedTask(permissions.role, currentUserId, task, allTasks)
-
+  const resolvedStatus = isPhase ? (aggregateTaskStatuses(allTasks).find(t => t.id === task.id)?.status ?? task.status) : form.status
 
   function isDisabled(field: 'name' | 'description' | 'status' | 'dates' | 'progress' | 'delay_days' | 'phase_id' | 'assignee_id' | 'assigned_company_id'): boolean {
-    if ((field === 'dates' || field === 'progress' || field === 'delay_days') && isPhase) return true
+    if ((field === 'dates' || field === 'status' || field === 'progress' || field === 'delay_days') && isPhase) return true
     if (field === 'assignee_id') return !admin
     if (field === 'assigned_company_id' || field === 'phase_id') return !admin
     if (!canEdit) return true
@@ -130,7 +131,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     const updates: Partial<Task> = {
       ...nameInput,
       description: form.description || null,
-      status: form.status,
+      ...(!isPhase ? { status: form.status } : {}),
       start_date: form.start_date || null,
       end_date: form.end_date || null,
       ...(!isPhase && reportSource ? normalizeProgressReport({ ...task, start_date: form.start_date || null, end_date: form.end_date || null }, reportSource === 'progress' ? { progress: form.progress } : { delay_days: delayDays }) : {}),
@@ -211,7 +212,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
           <div className="grid gap-1.5">
             <Label>{t('ステータス', 'Status')}</Label>
             <Select
-              value={form.status}
+              value={resolvedStatus}
               onValueChange={(v) => { if (v !== null) setField('status', v as TaskStatus) }}
               disabled={isDisabled('status') || loading}
             >

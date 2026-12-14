@@ -27,6 +27,7 @@ import { useProjectStore } from '@/store/projectStore'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { formatLocalizedDate } from '@/lib/i18n/locale'
 import { roleLabel } from '@/lib/i18n/messages'
+import { applyCompanyDeletionToState, isVendorCompanyDeletionBlocked } from '@/lib/utils/vendorCompanyCleanup'
 import type {
   Project,
   ProjectVendorCompany,
@@ -41,6 +42,7 @@ interface ProjectSettingsProps {
   project: Project
   companyManagementAvailable: boolean
   companies: ProjectVendorCompany[]
+  guestCompanyIds?: string[]
   members: MemberWithProfile[]
   tasks: Task[]
   pendingInvites: { id: string; email: string; role: string }[]
@@ -55,6 +57,7 @@ export function ProjectSettings({
   project,
   members: initialMembers,
   companies: initialCompanies,
+  guestCompanyIds: initialGuestCompanyIds = [],
   companyManagementAvailable,
   pendingInvites: initialPending,
   tasks: initialTasks,
@@ -78,6 +81,7 @@ export function ProjectSettings({
   const [infoSuccess, setInfoSuccess] = useState<string | null>(null)
 
   const [companies, setCompanies] = useState(initialCompanies)
+  const [guestCompanyIds, setGuestCompanyIds] = useState(initialGuestCompanyIds)
   const [companyDeleting, setCompanyDeleting] = useState<string | null>(null)
   const [newCompanyName, setNewCompanyName] = useState('')
   const [companyError, setCompanyError] = useState('')
@@ -92,14 +96,57 @@ export function ProjectSettings({
 
   const updateTask = useTaskStore((s) => s.updateTask)
   const setStoreMembers = useProjectStore((s) => s.setMembers)
+  const setStoreCompanies = useProjectStore((s) => s.setVendorCompanies)
+
+  function applyDeletedCompany(deletedCompanyId: string | null | undefined) {
+    if (!deletedCompanyId) return
+    setCompanies((prev) => {
+      const next = prev.filter((item) => item.id !== deletedCompanyId)
+      setStoreCompanies(next)
+      return next
+    })
+    setGuestCompanyIds((prev) => prev.filter((id) => id !== deletedCompanyId))
+    setTasks((prev) => applyCompanyDeletionToState([], prev, deletedCompanyId).tasks)
+    const taskState = useTaskStore.getState()
+    if (taskState.tasks.some((task) => task.project_id === project.id && task.assigned_company_id === deletedCompanyId)) {
+      taskState.setTasks(
+        taskState.tasks.map((task) =>
+          task.project_id === project.id && task.assigned_company_id === deletedCompanyId
+            ? { ...task, assigned_company_id: null }
+            : task,
+        ),
+      )
+    }
+  }
 
   async function refreshMembers() {
-    const res = await fetch(`/api/members?projectId=${project.id}`)
-    const json = await res.json()
-    if (!res.ok) throw new Error(t('メンバー一覧を更新できませんでした。画面を再読み込みしてください。', 'Failed to refresh the member list. Please reload the page.'))
+    const [membersRes, companiesRes] = await Promise.all([
+      fetch(`/api/members?projectId=${project.id}`),
+      companyManagementAvailable
+        ? fetch(`/api/vendor-companies?projectId=${project.id}`)
+        : Promise.resolve(null),
+    ])
+    const json = await membersRes.json()
+    if (!membersRes.ok) throw new Error(t('メンバー一覧を更新できませんでした。画面を再読み込みしてください。', 'Failed to refresh the member list. Please reload the page.'))
     setPendingInvites(json.pending ?? [])
     setMembers(json.data)
     setStoreMembers(json.data)
+    if (companiesRes && companiesRes.ok) {
+      const compJson = await companiesRes.json() as { data?: ProjectVendorCompany[]; guestCompanyIds?: string[] }
+      if (Array.isArray(compJson.data)) {
+        const currentIds = new Set(compJson.data.map((item) => item.id))
+        setCompanies(compJson.data)
+        setStoreCompanies(compJson.data)
+        setGuestCompanyIds(compJson.guestCompanyIds ?? [])
+        setTasks((prev) =>
+          prev.map((task) =>
+            task.assigned_company_id && !currentIds.has(task.assigned_company_id)
+              ? { ...task, assigned_company_id: null }
+              : task,
+          ),
+        )
+      }
+    }
   }
 
   async function handleRoleChange(memberId: string, newRole: UserRole) {
@@ -161,11 +208,12 @@ export function ProjectSettings({
       const res = await fetch(`/api/members?memberId=${memberId}`, {
         method: 'DELETE',
       })
-      const json = await res.json() as { error?: string }
+      const json = await res.json() as { error?: string; deletedCompanyId?: string | null }
       if (!res.ok) throw new Error(json.error ?? t('メンバー削除に失敗しました', 'Failed to remove member'))
       // DELETE confirms the removal; a second request must not turn it into a failure.
       setMembers((prev) => prev.filter((m) => m.id !== memberId))
       setStoreMembers(useProjectStore.getState().members.filter((m) => m.id !== memberId))
+      applyDeletedCompany(json.deletedCompanyId)
     } catch (err) {
       console.error('Delete failed:', err)
       setGlobalError(err instanceof Error ? err.message : t('メンバー削除に失敗しました', 'Failed to remove member'))
@@ -475,7 +523,7 @@ export function ProjectSettings({
                     <DialogTrigger render={<Button variant="outline" size="sm" />}>{t('会社一覧', 'Companies')}</DialogTrigger>
                     <DialogContent className="sm:max-w-xl">
                       <DialogTitle>{t('会社一覧', 'Companies')}</DialogTitle>
-                      <DialogDescription>{t('会社名の変更は、この会社の参加者全員に反映されます。所属・担当・追加閲覧・依頼履歴のない会社だけ削除できます。', 'Renaming a company updates it for all members in that company. Only companies with no members, assigned tasks, additional view scopes, or request history can be deleted.')}</DialogDescription>
+                      <DialogDescription>{t('会社名の変更は、この会社の参加者全員に反映されます。所属メンバーと有効な共有リンクがない会社は削除でき、削除時は担当タスクと追加閲覧設定も解除されます。', 'Renaming a company updates it for all members in that company. Companies with no members or active share links can be deleted, which also clears their task assignments and view scopes.')}</DialogDescription>
                       {companyError && <p role="alert" className="text-sm text-destructive">{companyError}</p>}
                       {permissions.canManageMembers && companyManagementAvailable && <form className="flex gap-2" onSubmit={async event => {
                         event.preventDefault(); setCompanyError('')
@@ -485,16 +533,33 @@ export function ProjectSettings({
                       <div className="max-h-[calc(var(--app-vh)*60)] overflow-auto space-y-2">
                         {companies.map(company => {
                           const memberCount = members.filter(member => member.vendor_company_id === company.id).length
+                          const hasActiveGuest = guestCompanyIds.includes(company.id)
+                          const assignedCount = tasks.filter(task => task.assigned_company_id === company.id).length
+                          const hasViewScope = !!company.view_task_ids?.length
+                          const deleteBlocked = isVendorCompanyDeletionBlocked({
+                            memberCount,
+                            hasActiveGuest,
+                            deleting: companyDeleting !== null,
+                          })
+                          const disabledReason = memberCount > 0
+                            ? t('所属メンバーがいる会社は削除できません', 'Cannot delete a company that still has members')
+                            : hasActiveGuest
+                              ? t('有効な共有リンクがある会社は削除できません', 'Cannot delete a company with active share links')
+                              : undefined
                           return <div key={company.id} className="flex items-center justify-between gap-3 border-b py-2">
                           <VendorCompanyEditor name={company.name} value={company.name} canEdit={permissions.canManageMembers && companyManagementAvailable} onSave={name => saveCompany(company.id, name)} />
                           <span className="shrink-0 text-xs text-muted-foreground">{t(`${memberCount}人`, `${memberCount} ${memberCount === 1 ? 'member' : 'members'}`)}</span>
-                          {permissions.canManageMembers && companyManagementAvailable && <Button variant="ghost" size="sm" disabled={companyDeleting !== null || members.some(member => member.vendor_company_id === company.id) || tasks.some(task => task.assigned_company_id === company.id) || !!company.view_task_ids?.length} onClick={async () => {
+                          {permissions.canManageMembers && companyManagementAvailable && <Button variant="ghost" size="sm" aria-label={t(`${company.name}を削除`, `Delete ${company.name}`)} title={disabledReason} disabled={deleteBlocked} onClick={async () => {
+                            if ((assignedCount > 0 || hasViewScope) && !window.confirm(t(
+                              `「${company.name}」を削除しますか？\n設定されている担当タスク（${assignedCount}件）および追加閲覧範囲も解除されます。`,
+                              `Delete "${company.name}"?\nIts assigned tasks (${assignedCount}) and additional view scopes will also be cleared.`,
+                            ))) return
                             setCompanyDeleting(company.id); setCompanyError('')
                             try {
                               const response = await fetch('/api/vendor-companies', { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project_id: project.id, id: company.id }) })
                               const json = await response.json() as { error?: string }
                               if (!response.ok) throw new Error(json.error ?? t('会社を削除できませんでした。', 'Failed to delete company.'))
-                              setCompanies(previous => previous.filter(item => item.id !== company.id))
+                              applyDeletedCompany(company.id)
                             } catch (cause) { setCompanyError(cause instanceof Error ? cause.message : t('削除できませんでした。', 'Failed to delete.')) }
                             finally { setCompanyDeleting(null) }
                           }}>{t('削除', 'Delete')}</Button>}
@@ -507,9 +572,10 @@ export function ProjectSettings({
                 </div>
                 <VendorMemberSheet members={members.filter(member => member.role === 'vendor')} companies={companies}
                   canEdit={permissions.canManageMembers && companyManagementAvailable} onCompany={companySaved}
-                  onMember={updated => {
+                  onMember={(updated, deletedCompanyId) => {
                     setMembers(previous => previous.map(member => member.id === updated.id ? { ...member, ...updated } : member))
                     setStoreMembers(useProjectStore.getState().members.map(member => member.id === updated.id ? { ...member, ...updated } : member))
+                    applyDeletedCompany(deletedCompanyId)
                   }} onRemove={handleDelete} deletingIds={deletingIds} />
                 {permissions.canManageMembers && companyManagementAvailable && (
                   <div className="border rounded-lg p-3 space-y-2">

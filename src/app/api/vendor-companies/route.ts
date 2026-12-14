@@ -12,9 +12,15 @@ export async function GET(request: NextRequest) {
   if (!user) return NextResponse.json({ error: 'ログインしてください。' }, { status: 401 })
   const projectId = request.nextUrl.searchParams.get('projectId')
   if (!isRequestId(projectId)) return NextResponse.json({ error: 'プロジェクトを指定してください。' }, { status: 400 })
-  const { data, error } = await supabase.from('project_vendor_companies').select('*').eq('project_id', projectId).order('name')
-  if (error) return NextResponse.json({ error: '会社一覧を取得できませんでした。' }, { status: 500 })
-  return NextResponse.json({ data }, { headers: { 'Cache-Control': 'no-store' } })
+  const [companies, guestCompanies] = await Promise.all([
+    supabase.from('project_vendor_companies').select('*').eq('project_id', projectId).order('name'),
+    supabase.rpc('vendor_guest_company_ids', { p_project: projectId }),
+  ])
+  if (companies.error) return NextResponse.json({ error: '会社一覧を取得できませんでした。' }, { status: 500 })
+  return NextResponse.json(
+    { data: companies.data, guestCompanyIds: guestCompanies.error ? [] : (guestCompanies.data ?? []) },
+    { headers: { 'Cache-Control': 'no-store' } },
+  )
 }
 
 async function save(request: NextRequest, create: boolean) {
@@ -67,9 +73,9 @@ export async function DELETE(request: NextRequest) {
   if (ownerError) return NextResponse.json({ error: '権限を確認できませんでした。' }, { status: 500 })
   if (!owner) return NextResponse.json({ error: '会社の削除はオーナーのみ行えます。' }, { status: 403 })
   // Company DELETE is intentionally not granted to browser clients. Foreign keys
-  // reject concurrent membership, assignment and request references at deletion.
+  // reject deletion while participants remain; the RPC cleans up task assignments and view scopes.
   const { data, error } = await supabase.rpc('delete_project_vendor_company', { p_project_id: projectId, p_company_id: body.id as string })
-  if (error) return NextResponse.json({ error: error.code === '23503' ? '所属・担当タスク・依頼履歴のある会社は削除できません。' : '会社を削除できませんでした。' }, { status: error.code === '23503' ? 409 : 500 })
-  if (!data) return NextResponse.json({ error: '会社が見つからないか、追加閲覧が設定されています。' }, { status: 409 })
+  if (error) return NextResponse.json({ error: error.code === '23503' ? '所属メンバー・有効な共有リンク・未移行参照がある会社は削除できません。' : '会社を削除できませんでした。' }, { status: error.code === '23503' ? 409 : 500 })
+  if (!data) return NextResponse.json({ error: '会社が見つからないか削除できませんでした。' }, { status: 404 })
   return NextResponse.json({ data })
 }

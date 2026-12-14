@@ -14,7 +14,7 @@ export function VendorMemberSheet({ members, companies, canEdit, onCompany, onMe
   companies: ProjectVendorCompany[]
   canEdit: boolean
   onCompany: (company: ProjectVendorCompany) => void
-  onMember: (member: MemberWithProfile) => void
+  onMember: (member: MemberWithProfile, deletedCompanyId?: string | null) => void
   onRemove: (id: string) => void
   deletingIds: Set<string>
 }) {
@@ -58,9 +58,9 @@ export function VendorMemberSheet({ members, companies, canEdit, onCompany, onMe
         const companyId = company?.id ?? null
         if (member.vendor_company_id !== companyId) {
           const response = await fetch(`/api/members/${member.id}/company`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company_id: companyId }) })
-          const json = await response.json() as { data?: MemberWithProfile; error?: string }
+          const json = await response.json() as { data?: MemberWithProfile; deletedCompanyId?: string | null; error?: string }
           if (!response.ok || !json.data) throw new Error(json.error ?? t('所属会社を保存できませんでした。', 'Failed to save company assignment.'))
-          onMember({ ...member, ...json.data })
+          onMember({ ...member, ...json.data }, json.deletedCompanyId)
         }
         completed++
       }

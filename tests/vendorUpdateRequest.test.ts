@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { derivePermissions } from '../src/types/rbac.ts'
-import { parseVendorUpdateRequest } from '../src/lib/utils/vendorUpdateRequest.ts'
+import { parseVendorUpdateRequest, parseVendorUpdateRequestDelete, canDeleteVendorUpdateHistory } from '../src/lib/utils/vendorUpdateRequest.ts'
 
 const project = '00000000-0000-0000-0000-000000000001'
 const vendor = '00000000-0000-0000-0000-000000000002'
@@ -57,4 +57,26 @@ test('pending indicators and completion controls use only the target company pen
   assert.deepEqual(pendingCompanyUpdates([request], 'company-a'), [{ id: 'a', name: '月次報告', due_date: '2026-12-18' }])
   for (const company of ['company-b', 'company-c', 'other', null, undefined]) assert.deepEqual(pendingCompanyUpdates([request], company), [])
   assert.deepEqual(pendingCompanyUpdates([{ ...request, recipients: [{ ...request.recipients[0], status: 'completed' }] }], 'company-a'), [])
+})
+
+test('only project owners can delete update request history and request IDs are validated and deduplicated', () => {
+  const reqA = '00000000-0000-0000-0000-000000000010'
+  const reqB = '00000000-0000-0000-0000-000000000011'
+  for (const role of ['owner', 'editor', 'viewer', 'limited_viewer', 'vendor', null, undefined]) {
+    assert.equal(canDeleteVendorUpdateHistory(role), role === 'owner')
+  }
+  assert.deepEqual(parseVendorUpdateRequestDelete({ projectId: project, requestIds: [reqA, reqA, reqB] }), {
+    projectId: project,
+    requestIds: [reqA, reqB],
+  })
+  for (const bad of [
+    null,
+    {},
+    { projectId: 'bad', requestIds: [reqA] },
+    { projectId: project, requestIds: [] },
+    { projectId: project, requestIds: ['bad'] },
+    { projectId: project, requestIds: Array(201).fill(reqA) },
+  ]) {
+    assert.throws(() => parseVendorUpdateRequestDelete(bad))
+  }
 })

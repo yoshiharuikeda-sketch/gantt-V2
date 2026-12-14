@@ -14,7 +14,7 @@ import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
 import { DEFAULT_ELAPSED_TIME, ELAPSED_TIME_UNITS, elapsedHeaderCaption, isElapsedTimeActive, validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings, type ElapsedTimeUnit } from '@/lib/utils/elapsedTime'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { elapsedUnitLabel, pdfColumnLabel } from '@/lib/i18n/messages'
-import { pdfHeaderTexts, pdfPresetSettings, PDF_COLUMN_ORDER, MAX_LOGO_LENGTH, dateDay, parsePdfSettings, taskDateRange, sourceTasks, type PdfExportSettings, type PdfPreset, type PdfTask } from '@/lib/pdf/exportSettings'
+import { pdfHeaderTexts, pdfPresetSettings, PDF_COLUMN_ORDER, MAX_LOGO_LENGTH, dateDay, parsePdfSettings, defaultPdfDateRange, defaultPdfTaskIds, toggleSideTaskSelection, sourceTasks, type PdfExportSettings, type PdfPreset, type PdfTask } from '@/lib/pdf/exportSettings'
 import { loadPdfPresets, savePdfPresets } from '@/lib/pdf/presetStorage'
 import type { Project, Snapshot } from '@/types'
 import { GanttTextSettingsControls, useGanttTextSettings } from '@/components/gantt/GanttTextSettings'
@@ -73,7 +73,7 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   const appearanceStatus = useBarAppearanceStore(s => s.status[project.id])
   const appearanceReady = !!appearanceStatus && !appearanceStatus.loading && !appearanceStatus.saving && !appearanceStatus.error
   useEffect(() => { void useBarAppearanceStore.getState().load(project.id) }, [project.id])
-  const [settings, setSettings] = useState<PdfExportSettings>(() => ({ headingLocale: locale, title: null, sourceId: 'current', ...taskDateRange(liveTasks), columns: ['wbs', 'name', 'start_date', 'end_date'], taskIds: liveTasks.map(task => task.id), paper: 'A4', orientation: 'landscape', showTodayLine: true, referenceLine: 'today', logo: null }))
+  const [settings, setSettings] = useState<PdfExportSettings>(() => ({ headingLocale: locale, title: null, sourceId: 'current', ...defaultPdfDateRange(liveTasks, false), columns: ['wbs', 'name', 'start_date', 'end_date'], taskIds: defaultPdfTaskIds(liveTasks, false), includeSideTasks: false, paper: 'A4', orientation: 'landscape', showTodayLine: true, referenceLine: 'today', logo: null }))
   const [presets, setPresets] = useState<PdfPreset[]>([])
   const [presetId, setPresetId] = useState('')
   const [previewAutoUpdate, setPreviewAutoUpdate] = useState(0)
@@ -111,6 +111,15 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   const selectedIds = new Set(settings.taskIds)
   const knownIds = new Set(tasks.map(task => task.id))
   const selectedCount = settings.taskIds.filter(id => knownIds.has(id)).length
+  const sideTasks = tasks.filter(task => task.is_side_task)
+  const selectedSideCount = sideTasks.filter(task => selectedIds.has(task.id)).length
+  const includeSideTasks = settings.includeSideTasks ?? (sideTasks.length > 0 && selectedSideCount > 0)
+  const allSideTasksSelected = sideTasks.length > 0 && selectedSideCount === sideTasks.length
+  const partialSideTasksSelected = selectedSideCount > 0 && selectedSideCount < sideTasks.length
+  const sideTaskToggleRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (sideTaskToggleRef.current) sideTaskToggleRef.current.indeterminate = partialSideTasksSelected
+  }, [partialSideTasksSelected])
   const missingCount = settings.taskIds.length - selectedCount
   const missingIds = settings.taskIds.filter(id => !knownIds.has(id))
   const selectedPreset = presets.find(preset => preset.id === presetId)
@@ -120,10 +129,14 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
   }
   const versionName = settings.sourceId === 'current' ? t('現在の工程表（未保存）', 'Current Schedule (Unsaved)') : snapshot?.name ?? t('バージョンが見つかりません', 'Version not found')
   function update(patch: Partial<PdfExportSettings>) { setSettings(previous => ({ ...previous, ...patch })); setError(''); setNotice('') }
+  function toggleIncludeSideTasks(include: boolean) {
+    update({ includeSideTasks: include, taskIds: toggleSideTaskSelection(tasks, settings.taskIds, include) })
+  }
   function changeSource(sourceId: string) {
     const nextSnapshot = snapshots.find(s => s.id === sourceId)
     const next = sourceId === 'current' ? liveTasks : nextSnapshot ? toSnapshotTasks(nextSnapshot) : []
-    update({ sourceId, taskIds: next.map(task => task.id), ...taskDateRange(next) })
+    const nextIncludeSide = settings.includeSideTasks ?? false
+    update({ sourceId, includeSideTasks: nextIncludeSide, taskIds: defaultPdfTaskIds(next, nextIncludeSide), ...defaultPdfDateRange(next, nextIncludeSide) })
   }
   function savePreset() {
     setError(''); setNotice('')
@@ -144,7 +157,8 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       const ids = new Set(tasks.map(task => task.id))
       setMissingReviewError('')
       setMissingReviewOpen(validSource && preset.settings.taskIds.some(taskId => !ids.has(taskId)))
-      logoRevision.current++; setLogoLoading(false); setSettings({ ...preset.settings, sourceId: settings.sourceId, headingLocale: preset.settings.headingLocale ?? locale }); setPreviewAutoUpdate(value => value + 1); setPresetName(preset.name); setError(''); setNotice(t('設定を読み込みました。', 'Preset loaded.'))
+      const presetIncludeSide = preset.settings.includeSideTasks ?? tasks.some(task => task.is_side_task && preset.settings.taskIds.includes(task.id))
+      logoRevision.current++; setLogoLoading(false); setSettings({ ...preset.settings, includeSideTasks: presetIncludeSide, sourceId: settings.sourceId, headingLocale: preset.settings.headingLocale ?? locale }); setPreviewAutoUpdate(value => value + 1); setPresetName(preset.name); setError(''); setNotice(t('設定を読み込みました。', 'Preset loaded.'))
     }
   }
   function resolveMissingTasks(overwrite: boolean) {
@@ -308,12 +322,12 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       <PdfSettingsSection
         title={t('表示・装飾', 'Display & Styling')}
         summary={t(
-          `${!settings.showTodayLine ? '基準線なし' : settings.referenceLine === 'progress' ? '稲妻線' : '今日の日付線'}${isElapsedTimeActive(effectiveElapsed) ? ` ・ ${elapsedHeaderCaption(effectiveElapsed, 'ja')}` : ''} ・ 区切り${settings.separatorHeight ?? 26}pt`,
+          `${!settings.showTodayLine ? '基準線なし' : settings.referenceLine === 'progress' ? 'イナヅマ線' : '今日の日付線'}${isElapsedTimeActive(effectiveElapsed) ? ` ・ ${elapsedHeaderCaption(effectiveElapsed, 'ja')}` : ''} ・ 区切り${settings.separatorHeight ?? 26}pt`,
           `${!settings.showTodayLine ? 'No ref. line' : settings.referenceLine === 'progress' ? 'Progress line' : 'Today line'}${isElapsedTimeActive(effectiveElapsed) ? ` · ${elapsedHeaderCaption(effectiveElapsed, 'en')}` : ''} · Divider ${settings.separatorHeight ?? 26}pt`,
         )}
       >
       <div className="space-y-2">
-        <label className="grid gap-1 text-xs">{t('基準線', 'Reference Line')}<select className={inputClass} value={!settings.showTodayLine ? 'none' : settings.referenceLine ?? 'today'} onChange={event => update({ showTodayLine: event.target.value !== 'none', referenceLine: event.target.value === 'progress' ? 'progress' : 'today' })}><option value="none">{t('表示しない', 'Hidden')}</option><option value="today">{t('今日の日付線', 'Today Line')}</option><option value="progress">{t('稲妻線', 'Progress Line')}</option></select></label>
+        <label className="grid gap-1 text-xs">{t('基準線', 'Reference Line')}<select className={inputClass} value={!settings.showTodayLine ? 'none' : settings.referenceLine ?? 'today'} onChange={event => update({ showTodayLine: event.target.value !== 'none', referenceLine: event.target.value === 'progress' ? 'progress' : 'today' })}><option value="none">{t('表示しない', 'Hidden')}</option><option value="today">{t('今日の日付線', 'Today Line')}</option><option value="progress">{t('イナヅマ線', 'Progress Line')}</option></select></label>
       </div>
       <section className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-3" aria-label={t('期間見出し', 'Timeline headings')}>
         <h3 className="text-sm font-medium">{t('期間見出し', 'Timeline headings')}</h3>
@@ -357,12 +371,26 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
       </section>
       </PdfSettingsSection>
       <PdfSettingsSection title={t('文字・日付', 'Text & Dates')} summary={t(`タスクパネル ${textSettings.panel}px ・ チャート ${textSettings.chart}px`, `Task panel ${textSettings.panel}px · Chart ${textSettings.chart}px`)}><GanttTextSettingsControls /></PdfSettingsSection>
-      <PdfSettingsSection title={t('表示列・表示タスク', 'Visible Columns & Tasks')} summary={t(`${settings.columns.length}列 ・ ${selectedCount} / ${tasks.length}件を選択`, `${settings.columns.length} columns · ${selectedCount} / ${tasks.length} selected`)}>
+      <PdfSettingsSection title={t('表示列・表示タスク', 'Visible Columns & Tasks')} summary={t(`${settings.columns.length}列 ・ ${selectedCount} / ${tasks.length}件を選択${sideTasks.length ? (selectedSideCount > 0 ? `（サイド${selectedSideCount}件含む）` : '（サイド除外）') : ''}`, `${settings.columns.length} columns · ${selectedCount} / ${tasks.length} selected${sideTasks.length ? (selectedSideCount > 0 ? ` (${selectedSideCount} side)` : ' (side excluded)') : ''}`)}>
       <fieldset className="space-y-2"><legend className="text-sm font-medium">{t('表示列', 'Visible Columns')}</legend><div className="flex flex-wrap gap-4">{PDF_COLUMN_ORDER.map(key => <label key={key} className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-indigo-600" disabled={key === 'name'} checked={settings.columns.includes(key)} onChange={e => update({ columns: PDF_COLUMN_ORDER.filter(column => column === key ? e.target.checked : settings.columns.includes(column)) })} />{pdfColumnLabel(key, locale)}</label>)}</div></fieldset>
       <section className="space-y-2" aria-label={t('表示タスクの選択', 'Select tasks to include')}>
-        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{t(`表示タスク（${selectedCount} / ${tasks.length}）`, `Tasks to Include (${selectedCount} / ${tasks.length})`)}</h3><div className="flex gap-2"><Button variant="outline" size="xs" onClick={() => update({ taskIds: tasks.map(task => task.id) })}>{t('すべて選択', 'Select All')}</Button><Button variant="outline" size="xs" onClick={() => update({ taskIds: [] })}>{t('すべて解除', 'Clear All')}</Button><Button variant="outline" size="xs" onClick={() => update({ taskIds: tasks.filter(task => task.start_date && task.end_date && dateDay(task.end_date) >= dateDay(settings.startDate) && dateDay(task.start_date) <= dateDay(settings.endDate)).map(task => task.id) })}>{t('期間内を選択', 'Select in Range')}</Button></div></div>
+        <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{t(`表示タスク（${selectedCount} / ${tasks.length}）`, `Tasks to Include (${selectedCount} / ${tasks.length})`)}</h3><div className="flex gap-2"><Button variant="outline" size="xs" onClick={() => update({ taskIds: defaultPdfTaskIds(tasks, includeSideTasks) })}>{t('すべて選択', 'Select All')}</Button><Button variant="outline" size="xs" onClick={() => update({ taskIds: [] })}>{t('すべて解除', 'Clear All')}</Button><Button variant="outline" size="xs" onClick={() => update({ taskIds: tasks.filter(task => (includeSideTasks || !task.is_side_task) && task.start_date && task.end_date && dateDay(task.end_date) >= dateDay(settings.startDate) && dateDay(task.start_date) <= dateDay(settings.endDate)).map(task => task.id) })}>{t('期間内を選択', 'Select in Range')}</Button></div></div>
+        <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-xs font-medium" title={t('!! または ！！ で始まるサイドタスクを印刷に含めるか一括で切り替えます。', 'Toggle whether side tasks (prefixed with !! / ！！) are included in printing.')}>
+          <input ref={sideTaskToggleRef} type="checkbox" className="shrink-0 accent-indigo-600" checked={sideTasks.length > 0 ? allSideTasksSelected : includeSideTasks} onChange={e => toggleIncludeSideTasks(e.target.checked)} />
+          <span className="flex-1">{t('サイドタスクを印刷に含める', 'Include side tasks in print')}</span>
+          <span className="tabular-nums text-muted-foreground">{t(`${selectedSideCount} / ${sideTasks.length}件`, `${selectedSideCount} / ${sideTasks.length}`)}</span>
+        </label>
         <input className={inputClass} placeholder={t('タスク名で絞り込み', 'Filter by task name')} aria-label={t('出力タスクを検索', 'Filter tasks to export')} value={taskSearch} onChange={e => setTaskSearch(e.target.value)} />
-        <div className="max-h-52 overflow-y-auto rounded-md border border-border">{matches.map(task => <label key={task.id} className="grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 border-b border-border px-3 py-2 text-xs last:border-b-0 hover:bg-accent"><input type="checkbox" className="shrink-0 accent-indigo-600" checked={selectedIds.has(task.id)} onChange={e => update({ taskIds: e.target.checked ? [...settings.taskIds, task.id] : settings.taskIds.filter(id => id !== task.id) })} /><span className="text-muted-foreground">{task.wbs}</span><span className="min-w-0 [overflow-wrap:anywhere]" style={{ paddingLeft: Math.min(task.depth, 5) * 8 }}>{task.name || t('名称未設定', 'Untitled')}</span><span className="col-start-3 min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{task.start_date || '-'} {locale === 'en' ? '–' : '〜'} {task.end_date || '-'}</span></label>)}{!matches.length && <p className="p-3 text-sm text-muted-foreground">{t('該当するタスクがありません。', 'No matching tasks.')}</p>}</div>
+        <div className="max-h-52 overflow-y-auto rounded-md border border-border">{matches.map(task => <label key={task.id} className="grid cursor-pointer grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-0.5 border-b border-border px-3 py-2 text-xs last:border-b-0 hover:bg-accent"><input type="checkbox" className="shrink-0 accent-indigo-600" checked={selectedIds.has(task.id)} onChange={e => {
+          const nextIds = e.target.checked ? [...settings.taskIds, task.id] : settings.taskIds.filter(id => id !== task.id)
+          if (task.is_side_task) {
+            const nextSideSet = new Set(nextIds)
+            const nextSelectedSides = sideTasks.filter(item => nextSideSet.has(item.id)).length
+            update({ taskIds: nextIds, ...(nextSelectedSides === sideTasks.length ? { includeSideTasks: true } : nextSelectedSides === 0 ? { includeSideTasks: false } : {}) })
+          } else {
+            update({ taskIds: nextIds })
+          }
+        }} /><span className="text-muted-foreground">{task.wbs}</span><span className="min-w-0 [overflow-wrap:anywhere]" style={{ paddingLeft: Math.min(task.depth, 5) * 8 }}>{task.name || t('名称未設定', 'Untitled')}{task.is_side_task && <span className="ml-1.5 rounded bg-muted px-1 py-0.5 text-[10px] font-normal text-muted-foreground">{t('サイド', 'Side')}</span>}</span><span className="col-start-3 min-w-0 text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{task.start_date || '-'} {locale === 'en' ? '–' : '〜'} {task.end_date || '-'}</span></label>)}{!matches.length && <p className="p-3 text-sm text-muted-foreground">{t('該当するタスクがありません。', 'No matching tasks.')}</p>}</div>
       </section>
       </PdfSettingsSection>
     </div>

@@ -25,7 +25,7 @@ import { DEFAULT_CALENDAR_STYLE, calendarShadeCss, shadeColorForKind, type Calen
 import { useGanttDrag } from './hooks/useGanttDrag'
 import { useBaselineOverlay } from './hooks/useBaselineOverlay'
 import { GanttHeader } from './GanttHeader'
-import { taskDelayOffset } from '@/lib/utils/delayDays'
+import { buildProgressLineVertices, ganttRowProgressTarget } from '@/lib/utils/progressLine'
 import { TodayLine } from './TodayLine'
 import { TimelineViewportProvider } from './TimelineViewport'
 import { DEFAULT_TODAY_LINE, type TodayLineAppearance } from '@/lib/utils/todayLineAppearance'
@@ -479,14 +479,24 @@ export function GanttChart() {
     void saveAppearance(appearanceKey, { ...latest, calendarStyle: { ...current, ...patch } })
   }
   const todayAnchorX = Math.max(0, Math.min(totalWidth, todayX))
-  const progressPoints = [`${todayAnchorX},0`, ...visibleRows.flatMap((entry, index) => {
-    if (entry.kind === 'task' && entry.row.task.children.length) return []
-    const task = entry.kind === 'task' ? entry.row.task : null
-    const offset = task ? taskDelayOffset(task) : null
-    if (offset === null) return []
-    const x = axis.xAtDay(axis.offset(todayDate) + .5 + offset)
-    return `${Math.max(0, Math.min(totalWidth, x))},${(index + .5) * ROW_HEIGHT}`
-  }), `${todayAnchorX},${totalHeight}`].join(' ')
+  const progressPoints = buildProgressLineVertices(
+    todayAnchorX,
+    0,
+    totalHeight,
+    visibleRows.map((entry, index) => {
+      const target = entry.kind === 'separator'
+        ? null
+        : ganttRowProgressTarget(entry.row.task, entry.row.collapsed, storeTasks, todayDate)
+      const pointX = target === null
+        ? null
+        : Math.max(0, Math.min(totalWidth, axis.xAtDay(axis.offset(target.startDate) + target.offsetDays)))
+      return {
+        topY: index * ROW_HEIGHT,
+        bottomY: (index + 1) * ROW_HEIGHT,
+        pointX,
+      }
+    }),
+  ).map(point => `${point.x},${point.y}`).join(' ')
 
 
   return (
