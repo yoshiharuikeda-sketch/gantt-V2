@@ -40,18 +40,27 @@ import { collapsedRows } from '@/lib/utils/collapsedTasks'
 import { interleaveGanttSeparators, type GanttSeparator } from '@/lib/utils/ganttSeparators'
 import { GanttSeparatorRow } from './GanttSeparatorRow'
 import { buildTaskPanelWbs } from '@/lib/utils/taskRowWbs'
-import type { TaskWithBaseline, GanttColKey, UserPermissions, MemberWithProfile } from '@/types'
+import type { TaskWithBaseline, BuiltinGanttColKey, GanttColKey, UserPermissions, MemberWithProfile } from '@/types'
 import type { Task } from '@/types'
 import { normalizeDateInput, getRawValue, getDisplayValue, getDefaultRawValue } from './left-panel/cellValues'
+import {
+  type CustomColumnDefinition,
+  getColumnLabel,
+  isCustomColKey,
+  MAX_CUSTOM_FIELD_VALUE_LENGTH,
+  readTaskCustomFields,
+  updateTaskCustomField,
+} from '@/lib/utils/customColumns'
 import { DatePickerButton } from './left-panel/DatePickerButton'
 import { CellTextMenu } from './CellTextMenu'
 import { ContextMenu, EmptyRowContextMenu } from './left-panel/ContextMenu'
 import { formatDelayDays, parseDelayDays } from '@/lib/utils/delayDays'
+import { isGanttShortcutTarget, resolveGanttShortcutAction } from '@/lib/utils/ganttKeyboardShortcuts'
 import { TASK_STATUS_BADGE_CLASSES, TASK_STATUS_LABELS, TASK_STATUS_ORDER, parseTaskStatus } from '@/lib/utils/taskStatus'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import type { TaskStatus } from '@/types/database'
 
-const DEFAULT_COL_WIDTHS: Record<GanttColKey, number> = {
+const DEFAULT_COL_WIDTHS: Record<BuiltinGanttColKey, number> = {
   name:       180,
   phase_id:   120,
   status:     96,
@@ -64,39 +73,23 @@ const DEFAULT_COL_WIDTHS: Record<GanttColKey, number> = {
   updated_at: 100,
 }
 
-const COL_LABELS: Record<GanttColKey, { ja: string; en: string }> = {
-  name:       { ja: 'タスク名', en: 'Task Name' },
-  phase_id:   { ja: 'フェーズ', en: 'Phase' },
-  status:     { ja: 'ステータス', en: 'Status' },
-  start_date: { ja: '開始日', en: 'Start Date' },
-  end_date:   { ja: '終了日', en: 'End Date' },
-  assignee:   { ja: '担当者', en: 'Assignee' },
-  delay_days: { ja: '遅延日数', en: 'Delay days' },
-  progress:   { ja: '進捗率', en: 'Progress' },
-  vendor:     { ja: '担当', en: 'Responsible' },
-  updated_at: { ja: '更新日', en: 'Updated' },
-}
+const DEFAULT_CUSTOM_COL_WIDTH = 120
 
 const LOCAL_STORAGE_COL_WIDTHS_KEY = 'gantt-column-widths'
 
-function loadColWidths(): Record<GanttColKey, number> {
+function loadColWidths(): Record<string, number> {
   if (typeof window === 'undefined') return { ...DEFAULT_COL_WIDTHS }
   try {
     const stored = localStorage.getItem(LOCAL_STORAGE_COL_WIDTHS_KEY)
     if (!stored) return { ...DEFAULT_COL_WIDTHS }
-    const parsed = JSON.parse(stored) as Partial<Record<GanttColKey, number>>
-    return {
-      name:       typeof parsed.name       === 'number' ? parsed.name       : DEFAULT_COL_WIDTHS.name,
-      phase_id:   typeof parsed.phase_id   === 'number' ? parsed.phase_id   : DEFAULT_COL_WIDTHS.phase_id,
-      status:     typeof parsed.status     === 'number' ? parsed.status     : DEFAULT_COL_WIDTHS.status,
-      start_date: typeof parsed.start_date === 'number' ? parsed.start_date : DEFAULT_COL_WIDTHS.start_date,
-      end_date:   typeof parsed.end_date   === 'number' ? parsed.end_date   : DEFAULT_COL_WIDTHS.end_date,
-      assignee:   typeof parsed.assignee === 'number' ? parsed.assignee : DEFAULT_COL_WIDTHS.assignee,
-      delay_days: typeof parsed.delay_days === 'number' ? parsed.delay_days : DEFAULT_COL_WIDTHS.delay_days,
-      progress:   typeof parsed.progress   === 'number' ? parsed.progress   : DEFAULT_COL_WIDTHS.progress,
-      vendor:     typeof parsed.vendor     === 'number' ? parsed.vendor     : DEFAULT_COL_WIDTHS.vendor,
-      updated_at: typeof parsed.updated_at === 'number' ? parsed.updated_at : DEFAULT_COL_WIDTHS.updated_at,
+    const parsed = JSON.parse(stored) as Record<string, unknown>
+    const result: Record<string, number> = { ...DEFAULT_COL_WIDTHS }
+    for (const [key, value] of Object.entries(parsed)) {
+      if ((key in DEFAULT_COL_WIDTHS || isCustomColKey(key)) && typeof value === 'number' && Number.isFinite(value) && value >= 40) {
+        result[key] = value
+      }
     }
+    return result
   } catch {
     return { ...DEFAULT_COL_WIDTHS }
   }
@@ -131,11 +124,13 @@ interface GanttLeftPanelProps {
   tasks: TaskWithBaseline[]
   rowHeight: number
   columns: GanttColKey[]
+  customColumns?: readonly CustomColumnDefinition[]
   onTaskClick?: (taskId: string) => void
   permissions: UserPermissions | null
   pushCommand: (cmd: UndoCommand) => void
   /** Called with true when a cell enters edit mode, false when it exits */
   onEditingChange: (isEditing: boolean) => void
+  onChangeHierarchy?: (direction: 'indent' | 'outdent') => void | Promise<void>
   /** Called whenever the primary selected row changes (null = deselected) */
   onSelectedRowsChange?: (taskIds: string[]) => void
   /** Width of the left panel container (from the drag divider). Used to compute dynamic name column width. */
@@ -164,7 +159,7 @@ interface TaskRowProps {
   task: TaskWithBaseline
   rowHeight: number
   columns: GanttColKey[]
-  colWidths: Record<GanttColKey, number>
+  colWidths: Record<string, number>
   rowIndex: number
   wbsNumber: string
   canEdit: boolean
@@ -356,7 +351,7 @@ function TaskRow({
                 return
               }
               // Vendor cell is locked for tasks in vendor-assigned phases — ignore the click entirely
-              if (isVendorLocked) return
+              if (isVendorLocked || isEditing) return
               // シングルクリックは行選択＋セル選択のみ（編集開始しない）
               onRowSelect(task.id, e)
               if (isEditable) onCellClick(task, col)
@@ -400,11 +395,20 @@ function TaskRow({
                 title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}
                 min={col === 'progress' ? 0 : undefined}
                 max={col === 'progress' ? 100 : undefined}
+                maxLength={isCustomColKey(col) ? MAX_CUSTOM_FIELD_VALUE_LENGTH : undefined}
                 value={editValue}
                 onChange={(e) => onEditValueChange(e.target.value)}
                 onFocus={(e) => {
-                  // printableキーで開いた場合はカーソルを末尾に置く（全選択すると次打鍵で初期文字が消える）
-                  if (!activeCell?.fromKey) e.target.select()
+                  // printableキー / F2 で開いた場合は全選択せずカーソルを末尾に置く（Excel 同様の追加入力待ち）
+                  const input = e.currentTarget
+                  if (activeCell?.fromKey) {
+                    if (input.type !== 'number') {
+                      const len = input.value.length
+                      input.setSelectionRange(len, len)
+                    }
+                    return
+                  }
+                  input.select()
                 }}
                 onBlur={() => onCommitEdit(task)}
                 onKeyDown={(e) => {
@@ -415,16 +419,9 @@ function TaskRow({
                   (col === 'start_date' || col === 'end_date') ? 'yyyymmdd' : undefined
                 }
                 className="w-full text-xs bg-transparent border-none outline-none"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  const input = e.currentTarget
-                  // 全選択状態でクリックされたらカーソルを末尾に移動（矢印キーと同じ挙動）
-                  if (input.selectionStart === 0 && input.selectionEnd === input.value.length && input.value.length > 0) {
-                    requestAnimationFrame(() => {
-                      input.setSelectionRange(input.value.length, input.value.length)
-                    })
-                  }
-                }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
               />
             ) : (
               <>
@@ -518,7 +515,7 @@ function TaskRow({
 interface EmptyRowProps {
   rowHeight: number
   columns: GanttColKey[]
-  colWidths: Record<GanttColKey, number>
+  colWidths: Record<string, number>
   rowIndex: number
   isEditing: boolean
   editValue: string
@@ -714,7 +711,8 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, permissions, pushCommand, onEditingChange, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+  const locale = useLocale()
   const t = useT()
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
@@ -727,7 +725,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const reorderTasks = useTaskStore((s) => s.reorderTasks)
 
   // Column widths — loaded from localStorage so they survive page reloads
-  const [colWidths, setColWidths, recordColWidths, initializeColWidths] = useProjectViewState<Record<GanttColKey, number>>('column-widths', { ...DEFAULT_COL_WIDTHS })
+  const [colWidths, setColWidths, recordColWidths, initializeColWidths] = useProjectViewState<Record<string, number>>('column-widths', { ...DEFAULT_COL_WIDTHS })
   const [nameWidth, setNameWidth, recordNameWidth, initializeNameWidth] = useProjectViewState<number | null>('name-column-width', null)
   const [colWidthsLoaded, setColWidthsLoaded] = useState(false)
   useEffect(() => {
@@ -943,23 +941,27 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
   // Dynamically compute name column width so the panel fills exactly `containerWidth`
   // (the drag-divider position). Other fixed columns keep their stored widths.
-  const effectiveColWidths = useMemo<Record<GanttColKey, number>>(() => {
+  const effectiveColWidths = useMemo<Record<string, number>>(() => {
     // A newly added column may be absent from persisted widths or live state
     // retained by Fast Refresh. Never let undefined/NaN reach layout arithmetic.
-    const widths = { ...DEFAULT_COL_WIDTHS }
-    for (const key of Object.keys(widths) as GanttColKey[]) {
-      const saved = colWidths[key]
-      if (Number.isFinite(saved) && saved >= 40) widths[key] = saved
+    const widths: Record<string, number> = { ...DEFAULT_COL_WIDTHS }
+    for (const [key, saved] of Object.entries(colWidths)) {
+      if ((key in DEFAULT_COL_WIDTHS || isCustomColKey(key)) && typeof saved === 'number' && Number.isFinite(saved) && saved >= 40) {
+        widths[key] = saved
+      }
+    }
+    for (const col of columns) {
+      if (!(col in widths)) widths[col] = DEFAULT_CUSTOM_COL_WIDTH
     }
     const otherWidth = columns
       .filter((c) => c !== 'name')
-      .reduce((sum, c) => sum + widths[c], 0)
+      .reduce((sum, c) => sum + (widths[c] ?? DEFAULT_CUSTOM_COL_WIDTH), 0)
     const available = containerWidth - ROW_NUM_WIDTH - otherWidth
     const dynamicNameWidth = Math.max(available, MIN_NAME_WIDTH)
     return { ...widths, name: nameWidth ?? dynamicNameWidth }
   }, [containerWidth, columns, colWidths, ROW_NUM_WIDTH, nameWidth])
 
-  const totalWidth = ROW_NUM_WIDTH + columns.reduce((sum, key) => sum + effectiveColWidths[key], 0)
+  const totalWidth = ROW_NUM_WIDTH + columns.reduce((sum, key) => sum + (effectiveColWidths[key] ?? DEFAULT_CUSTOM_COL_WIDTH), 0)
   useLayoutEffect(() => {
     onContentWidthLimitChange?.(nameWidth === null && columns.includes('name') ? null : totalWidth)
   }, [nameWidth, columns, totalWidth, onContentWidthLimitChange])
@@ -968,8 +970,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   // The name column fills the panel until the user explicitly sizes it.
   useEffect(() => {
     if (!colWidthsLoaded) return
-    const persisted: Partial<Record<GanttColKey, number>> = {}
-    for (const key of Object.keys(colWidths) as GanttColKey[]) {
+    const persisted: Record<string, number> = {}
+    for (const key of Object.keys(colWidths)) {
       if (key !== 'name') persisted[key] = colWidths[key]
     }
     if (nameWidth !== null) persisted.name = nameWidth
@@ -977,7 +979,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   }, [colWidths, colWidthsLoaded, nameWidth])
 
   // Column resize drag state
-  const colResizingRef = useRef<{ col: GanttColKey; startX: number; startWidth: number; before: Record<GanttColKey, number>; beforeName: number | null; moved: boolean } | null>(null)
+  const colResizingRef = useRef<{ col: GanttColKey; startX: number; startWidth: number; before: Record<string, number>; beforeName: number | null; moved: boolean } | null>(null)
 
   const handleColResizeMouseDown = useCallback((col: GanttColKey, e: React.MouseEvent) => {
     e.preventDefault()
@@ -1025,14 +1027,14 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   }, [])
 
   // openCell: 編集モードを開始する（ダブルクリック / F2 / printable key 入力で呼ぶ）
-  // fromKey=true のとき input の onFocus で全選択をスキップする（バグ1対策）
-  const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string) => {
+  // fromKey=true のとき input の onFocus で全選択をスキップしてカーソルを末尾に置く
+  const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string, options?: { cursorAtEnd?: boolean }) => {
     if (!canEditTask(task) || NON_EDITABLE_COLS.has(col)) return
     const phaseValue = (col === 'progress' || col === 'delay_days') && task.children.length && collapsedPhaseIds.has(task.id) ? phaseProgressValue(storeTasks, task.id) : null
     if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'progress' || col === 'delay_days') && task.children.length) {
       if ((col !== 'progress' && col !== 'delay_days') || phaseValue === null || !permissions || !phaseProgressTasks(storeTasks, task.id).every(row => canEditAssignedTask(permissions.role, currentUserId, row.task, storeTasks))) return
     }
-    const fromKey = initialValue !== undefined
+    const fromKey = initialValue !== undefined || options?.cursorAtEnd === true
     setSelectedCell(null)
     setSelectionAnchor(null)
     setSelectionHead(null)
@@ -1208,6 +1210,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       end_date?: string | null
       delay_days?: number | null
       progress?: number
+      custom_fields?: Record<string, string>
     }
     const payload: PatchPayload = { id: taskId, version: task.version }
     let beforeValue: string | number | null = null
@@ -1261,6 +1264,14 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         beforeValue = task.progress
         afterValue = Math.min(100, Math.max(0, n))
         payload.progress = afterValue
+      }
+    } else if (isCustomColKey(field)) {
+      const normalized = currentValue.slice(0, MAX_CUSTOM_FIELD_VALUE_LENGTH)
+      const current = getRawValue(task, field)
+      if (normalized !== current) {
+        beforeValue = current
+        afterValue = normalized
+        payload.custom_fields = updateTaskCustomField(task.custom_fields, field, normalized)
       }
     }
 
@@ -1805,7 +1816,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     // means the editing input never receives a blur event. Commit the active edit
     // explicitly here using refs so the closure always sees the latest values.
     const cell = activeCellRef.current
-    if (cell && !(cell.taskId === task.id && cell.col === col)) {
+    if (cell) {
+      if (cell.taskId === task.id && cell.col === col) return
       const editingTask = tasksRef.current.find((t) => t.id === cell.taskId)
       if (editingTask) void commitEditWithValues(cell, editValueRef.current, editingTask)
     }
@@ -2139,7 +2151,10 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
             reorderTasks(orderedIds)
             setSelectedRowId(insertedId)
             setSelectedRowIds(new Set(rows.map(row => row.id)))
+            setSelectionAnchor(null)
+            setSelectionHead(null)
             if (count === 1) setFocusInsertedTaskId(insertedId)
+            else setSelectedCell(null)
           }
         },
         save: savePastedTasks,
@@ -2318,7 +2333,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       return
     }
 
-    const patches: { task: TaskWithBaseline; beforeValues: Record<string, string | number | null>; payload: Record<string, string | number | null> }[] = []
+    const patches: { task: TaskWithBaseline; beforeValues: Record<string, string | number | null>; payload: Record<string, string | number | Record<string, string> | null> }[] = []
 
     for (let r = 0; r < cellPasteRows.length; r++) {
       const targetRowIdx = originRowIdx + r
@@ -2327,7 +2342,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       const task = tasks.find((t) => t.id === targetTaskId)
       if (!task || !canEditTask(task)) continue
 
-      const payload: Record<string, string | number | null> = {}
+      const payload: Record<string, string | number | Record<string, string> | null> = {}
       const beforeValues: Record<string, string | number | null> = {}
       for (let c = 0; c < cellPasteRows[r].length; c++) {
         const targetColIdx = originColIdx + c
@@ -2359,6 +2374,13 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         } else if (col === 'start_date' || col === 'end_date') {
           beforeValues[col] = task[col]
           payload[col] = rawVal || null
+        } else if (isCustomColKey(col)) {
+          const normalized = rawVal.slice(0, MAX_CUSTOM_FIELD_VALUE_LENGTH)
+          const baseFields = (payload.custom_fields && typeof payload.custom_fields === 'object'
+            ? payload.custom_fields
+            : readTaskCustomFields(task.custom_fields)) as Record<string, string>
+          beforeValues[col] = getRawValue(task, col)
+          payload.custom_fields = updateTaskCustomField(baseFields, col, normalized)
         } else {
           beforeValues[col] = getRawValue(task, col)
           payload[col] = rawVal
@@ -2370,16 +2392,17 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     let pasteSucceeded = patches.length > 0
     for (const { task, beforeValues, payload } of patches) {
       // Record each changed cell in the undo stack
-      for (const col of Object.keys(payload) as GanttColKey[]) {
-        if (col in beforeValues) {
-          pushCommand({ taskId: task.id, field: col, before: beforeValues[col], after: payload[col] })
-        }
+      for (const col of Object.keys(beforeValues) as GanttColKey[]) {
+        const afterVal = isCustomColKey(col)
+          ? ((payload.custom_fields as Record<string, string> | undefined)?.[col] ?? '')
+          : (payload[col] as string | number | null)
+        pushCommand({ taskId: task.id, field: col, before: beforeValues[col], after: afterVal })
       }
     }
     flushSync(() => upsertTasks(patches.map(({ task, payload }) => ({ ...task, ...payload } as Task))))
     // Clear source and destination together; persistence still saves the destination first.
     const liveCutRect = cellCutRectRef.current
-    const cutPatches: { task: TaskWithBaseline; payload: Record<string, string | number | null> }[] = []
+    const cutPatches: { task: TaskWithBaseline; payload: Record<string, string | number | Record<string, string> | null> }[] = []
     if (liveCutRect) {
       for (const rowId of liveCutRect.rowIds) {
         // tasksRef may be stale; get the latest version from the live store
@@ -2389,11 +2412,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         const task: TaskWithBaseline = liveVersion !== undefined
           ? { ...baseTask, version: liveVersion }
           : baseTask
-        const payload: Record<string, string | number | null> = {}
+        const destPatch = patches.find(patch => patch.task.id === rowId)
+        const payload: Record<string, string | number | Record<string, string> | null> = {}
         for (const col of liveCutRect.cols) {
           if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
           // Preserve destination cells when source and destination overlap.
-          if (patches.some(patch => patch.task.id === rowId && col in patch.payload)) continue
+          if (patches.some(patch => patch.task.id === rowId && (col in patch.payload || col in patch.beforeValues))) continue
           const defaultVal = getDefaultRawValue(col)
           if (col === 'name') {
             pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
@@ -2413,6 +2437,13 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           } else if (col === 'end_date') {
             pushCommand({ taskId: task.id, field: 'end_date', before: task.end_date, after: null })
             payload[col] = null
+          } else if (isCustomColKey(col)) {
+            const baseFields = (payload.custom_fields && typeof payload.custom_fields === 'object'
+              ? payload.custom_fields
+              : (destPatch?.payload.custom_fields as Record<string, string> | undefined) ?? readTaskCustomFields(task.custom_fields)) as Record<string, string>
+            const updated = updateTaskCustomField(baseFields, col, '')
+            pushCommand({ taskId: task.id, field: col, before: getRawValue(task, col), after: '' })
+            payload.custom_fields = updated
           } else {
             payload[col] = defaultVal || null
           }
@@ -2502,6 +2533,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       end_date?: null
       delay_days?: number | null
       progress?: number
+      custom_fields?: Record<string, string>
     }
 
     const patches: { task: TaskWithBaseline; payload: ClearPayload }[] = []
@@ -2530,6 +2562,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         } else if (col === 'progress') {
           pushCommand({ taskId: task.id, field: 'progress', before: task.progress, after: 0 })
           payload.progress = 0
+        } else if (isCustomColKey(col)) {
+          const current = getRawValue(task, col)
+          if (current !== '') {
+            pushCommand({ taskId: task.id, field: col, before: current, after: '' })
+            payload.custom_fields = updateTaskCustomField(payload.custom_fields ?? task.custom_fields, col, '')
+          }
         }
       }
       // Only patch if there's something beyond id+version
@@ -2543,6 +2581,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       ...('end_date' in payload ? { end_date: payload.end_date } : {}),
       ...('delay_days' in payload ? { delay_days: payload.delay_days } : {}),
       ...('progress' in payload ? { progress: payload.progress } : {}),
+      ...('custom_fields' in payload ? { custom_fields: payload.custom_fields } : {}),
     } })), {
       apply: rows => flushSync(() => upsertTasks(rows)),
       save: async ({ task, changes }) => {
@@ -2586,15 +2625,28 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      // Ignore shortcuts when typing inside an input / textarea
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) return
+      if (e.defaultPrevented || activeCellRef.current || editingEmptyRowIndex !== null || detailTaskId !== null || contextMenu !== null || emptyRowContextMenu !== null) return
+      if (!isGanttShortcutTarget(e.target)) return
 
-      // When the grid div has focus, handleGridKeyDown already handles Cmd+Delete.
-      // Firing here too would trigger a second deleteRow call on the same keystroke.
+      // When the grid div has focus, handleGridKeyDown already handles grid shortcuts.
+      // Firing here too would trigger a second action on the same keystroke.
       if (gridRef.current && gridRef.current.contains(e.target as Node)) return
+
+      const shortcut = resolveGanttShortcutAction(e)
+      if (shortcut === 'insert-above' || shortcut === 'insert-below') {
+        const targetIds = effectiveSelectedIds.size > 0
+          ? [...effectiveSelectedIds]
+          : selectedCell
+            ? [selectedCell.taskId]
+            : selectedRowIdRef.current
+              ? [selectedRowIdRef.current]
+              : []
+        if (targetIds.length > 0 && permissions?.canEdit) {
+          e.preventDefault()
+          void insertRow(targetIds, shortcut === 'insert-above' ? 'above' : 'below')
+        }
+        return
+      }
 
       const isMod = e.ctrlKey || e.metaKey
       // Read the latest selectedRowId from ref to avoid stale closure
@@ -2610,9 +2662,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-    // selectedRowIdRef is a ref — reading it inside handler is always fresh.
-    // permissions and deleteRow are the only true dependencies here.
-  }, [permissions, deleteRow])
+  }, [permissions, deleteRow, insertRow, editingEmptyRowIndex, detailTaskId, contextMenu, emptyRowContextMenu, effectiveSelectedIds, selectedCell])
 
   // ─── Context menu ────────────────────────────────────────────────────────────
 
@@ -2678,7 +2728,30 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
   const handleGridKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
     // 入力中（編集モード）は input 内の onKeyDown が担当するのでここでは処理しない
-    if (activeCell || editingEmptyRowIndex !== null) return
+    if (activeCell || editingEmptyRowIndex !== null || detailTaskId !== null || contextMenu !== null || emptyRowContextMenu !== null) return
+
+    const shortcut = resolveGanttShortcutAction(e)
+    if (shortcut === 'insert-above' || shortcut === 'insert-below') {
+      const targetIds = effectiveSelectedIds.size > 0
+        ? [...effectiveSelectedIds]
+        : selectedCell
+          ? [selectedCell.taskId]
+          : selectedRowId
+            ? [selectedRowId]
+            : []
+      if (targetIds.length > 0 && permissions?.canEdit) {
+        e.preventDefault()
+        e.stopPropagation()
+        void insertRow(targetIds, shortcut === 'insert-above' ? 'above' : 'below')
+      }
+      return
+    }
+    if (shortcut === 'indent' || shortcut === 'outdent') {
+      e.preventDefault()
+      e.stopPropagation()
+      onChangeHierarchy?.(shortcut)
+      return
+    }
 
     const isMod = e.ctrlKey || e.metaKey
 
@@ -2845,12 +2918,16 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         setSelectionHead(null)
         return
       }
-      // 選択行があれば最初の編集可能列を選択
+      // 選択行があれば最初の編集可能列を選択（F2はそのまま末尾カーソルで編集開始）
       if (selectedRowId) {
         const task = tasks.find((t) => t.id === selectedRowId)
         if (task && editableCols_.length > 0 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'F2' || e.key === 'Enter')) {
           e.preventDefault()
-          setSelectedCell({ taskId: task.id, col: editableCols_[0] })
+          if (e.key === 'F2') {
+            openCell(task as TaskWithBaseline, editableCols_[0], undefined, { cursorAtEnd: true })
+          } else {
+            setSelectedCell({ taskId: task.id, col: editableCols_[0] })
+          }
         }
       }
       return
@@ -2930,9 +3007,9 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
 
     switch (e.key) {
       case 'F2': {
-        // 内容保持で編集開始
+        // 内容保持＋カーソル末尾で編集開始（Excel 同様）
         e.preventDefault()
-        openCell(task as TaskWithBaseline, selectedCell.col)
+        openCell(task as TaskWithBaseline, selectedCell.col, undefined, { cursorAtEnd: true })
         return
       }
       case 'Enter': {
@@ -2959,7 +3036,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       }
       case 'ArrowUp': {
         e.preventDefault()
-        if (e.shiftKey) {
+        if (!isMod && !e.altKey && e.shiftKey) {
           // Shift+Arrow: expand range selection without moving selectedCell
           const anchor = selectionAnchor ?? selectedCell
           const currentHead = selectionHead ?? selectedCell
@@ -2984,7 +3061,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       }
       case 'ArrowDown': {
         e.preventDefault()
-        if (e.shiftKey) {
+        if (!isMod && !e.altKey && e.shiftKey) {
           const anchor = selectionAnchor ?? selectedCell
           const currentHead = selectionHead ?? selectedCell
           const headTaskIdx = orderedIds.indexOf(currentHead.taskId)
@@ -3014,7 +3091,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       }
       case 'ArrowLeft': {
         e.preventDefault()
-        if (e.shiftKey) {
+        if (!isMod && !e.altKey && e.shiftKey) {
           const anchor = selectionAnchor ?? selectedCell
           const currentHead = selectionHead ?? selectedCell
           const headColIdx = editableCols_.indexOf(currentHead.col)
@@ -3032,7 +3109,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       }
       case 'ArrowRight': {
         e.preventDefault()
-        if (e.shiftKey) {
+        if (!isMod && !e.altKey && e.shiftKey) {
           const anchor = selectionAnchor ?? selectedCell
           const currentHead = selectionHead ?? selectedCell
           const headColIdx = editableCols_.indexOf(currentHead.col)
@@ -3135,6 +3212,9 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   }, [
     activeCell,
     editingEmptyRowIndex,
+    detailTaskId,
+    contextMenu,
+    emptyRowContextMenu,
     selectedCell,
     selectedEmptyRow,
     selectionRange,
@@ -3142,6 +3222,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     selectionHead,
     selectedRowId,
     selectedRowIds,
+    effectiveSelectedIds,
     tasks,
     columns,
     openCell,
@@ -3152,6 +3233,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     submitEmptyRow,
     permissions,
     deleteRow,
+    insertRow,
+    onChangeHierarchy,
     doPasteIntoEmpty,
     rowClipboard,
     pasteRows,
@@ -3163,7 +3246,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       {columnGhost && createPortal(<div className="pointer-events-none fixed inset-0 z-[100]" aria-hidden="true" data-column-drag-ghost>
         <div className="absolute flex items-center gap-2 rounded border-2 border-indigo-500 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-900 shadow-lg"
           style={{ left: columnGhost.x, top: columnGhost.y }}>
-          <span>↔</span>{t(COL_LABELS[columnGhost.col].ja, COL_LABELS[columnGhost.col].en)}
+          <span>↔</span>{getColumnLabel(columnGhost.col, locale, customColumns)}
         </div>
         {columnGhost.line && <div className="absolute w-1 rounded bg-indigo-500 shadow-sm" data-column-drop-indicator
           style={{ left: columnGhost.line.x - 2, top: columnGhost.line.y, height: columnGhost.line.height }} />}
@@ -3233,10 +3316,10 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                   gridRef.current?.focus()
                 }}
               >
-                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}>{t(COL_LABELS[col].ja, COL_LABELS[col].en)}</span>
+                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
                 {/* Drag handle for column resize */}
                 <div
-                  role="separator" aria-orientation="vertical" aria-label={t(`${COL_LABELS[col].ja}の列幅を調整`, `Resize ${COL_LABELS[col].en} column`)}
+                  role="separator" aria-orientation="vertical" aria-label={t(`${getColumnLabel(col, 'ja', customColumns)}の列幅を調整`, `Resize ${getColumnLabel(col, 'en', customColumns)} column`)}
                   title={t('ドラッグで列幅変更・ダブルクリックで内容に合わせる', 'Drag to resize; double-click to fit contents')}
                   className={`absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize z-10 ${columnGhost ? '' : 'hover:bg-indigo-300'}`}
                   onMouseDown={(e) => handleColResizeMouseDown(col, e)}

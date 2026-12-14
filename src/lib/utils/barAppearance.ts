@@ -6,6 +6,7 @@ import { readElapsedTimeSettings, type ElapsedTimeSettings } from './elapsedTime
 import { readTodayLineAppearance, type TodayLineAppearance } from './todayLineAppearance.ts'
 import { readGanttSeparators, type GanttSeparator } from './ganttSeparators.ts'
 import { readFoldedRanges, type FoldedDateRange } from './timelineAxis.ts'
+import { readCustomColumns, type CustomColumnDefinition } from './customColumns.ts'
 
 export const BAR_STYLES = {
   standard: 'バー', rounded: '角丸', striped: 'ストライプ', line: '線',
@@ -27,7 +28,7 @@ export type BarStyle = keyof typeof BAR_STYLES
 export type LinePattern = keyof typeof LINE_PATTERNS
 export type LineEndCap = keyof typeof LINE_END_CAPS
 export type BarAppearance = MilestoneAppearance & { color: string | null; style: BarStyle; barPattern?: BarPattern; linePattern?: LinePattern; lineEndCap?: LineEndCap; showDates?: boolean; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
-export type BarPreferences = { scheduleAnchorTaskId?: string | null; cellTextStyles?: CellTextStyles; defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; milestoneDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings; calendarStyle?: CalendarStyleSettings }
+export type BarPreferences = { scheduleAnchorTaskId?: string | null; cellTextStyles?: CellTextStyles; customColumns?: CustomColumnDefinition[]; defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; milestoneDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings; calendarStyle?: CalendarStyleSettings }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
 export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
 
@@ -74,7 +75,7 @@ export function readBarPreferences(value: unknown): BarPreferences {
     }
   }
   const defaults = { ...DEFAULT_BAR_PREFERENCES.defaults, ...readAppearance('defaults' in value ? value.defaults : null) }
-  return { ...('scheduleAnchorTaskId' in value && (value.scheduleAnchorTaskId === null || (typeof value.scheduleAnchorTaskId === 'string' && value.scheduleAnchorTaskId.length > 0 && value.scheduleAnchorTaskId.length <= 100)) ? { scheduleAnchorTaskId: value.scheduleAnchorTaskId } : {}), ...('cellTextStyles' in value ? { cellTextStyles: readCellTextStyles(value.cellTextStyles) } : {}), defaults, groupDefaults: { color: defaults.color, style: 'standard',
+  return { ...('scheduleAnchorTaskId' in value && (value.scheduleAnchorTaskId === null || (typeof value.scheduleAnchorTaskId === 'string' && value.scheduleAnchorTaskId.length > 0 && value.scheduleAnchorTaskId.length <= 100)) ? { scheduleAnchorTaskId: value.scheduleAnchorTaskId } : {}), ...('cellTextStyles' in value ? { cellTextStyles: readCellTextStyles(value.cellTextStyles) } : {}), ...('customColumns' in value ? { customColumns: readCustomColumns(value.customColumns) } : {}), defaults, groupDefaults: { color: defaults.color, style: 'standard',
     ...('groupDefaults' in value ? readAppearance(value.groupDefaults) : {}) }, tasks,
     ...('milestoneDefaults' in value ? { milestoneDefaults: readAppearance(value.milestoneDefaults) } : {}),
     ...('todayLine' in value ? { todayLine: readTodayLineAppearance(value.todayLine) } : {}),

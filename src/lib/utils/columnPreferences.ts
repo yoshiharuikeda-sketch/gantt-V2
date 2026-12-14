@@ -1,7 +1,8 @@
-import type { GanttColKey } from '../../types/index.ts'
+import type { BuiltinGanttColKey, CustomGanttColKey, GanttColKey } from '../../types/index.ts'
+import { isCustomColKey, type CustomColumnDefinition } from './customColumns.ts'
 
 export interface ColumnDefinitionMeta {
-  key: GanttColKey
+  key: BuiltinGanttColKey
   ja: string
   en: string
 }
@@ -19,7 +20,7 @@ export const COLUMN_MENU_DEFINITIONS: readonly ColumnDefinitionMeta[] = [
   { key: 'updated_at', ja: '更新日', en: 'Updated' },
 ]
 
-export const COLUMN_LABELS: Record<GanttColKey, { ja: string; en: string }> = {
+export const COLUMN_LABELS: Record<BuiltinGanttColKey, { ja: string; en: string }> = {
   name: { ja: 'タスク名', en: 'Task Name' },
   phase_id: { ja: 'フェーズ', en: 'Phase' },
   status: { ja: 'ステータス', en: 'Status' },
@@ -32,12 +33,25 @@ export const COLUMN_LABELS: Record<GanttColKey, { ja: string; en: string }> = {
   updated_at: { ja: '更新日', en: 'Updated' },
 }
 
-export const DEFAULT_VISIBLE_COLUMNS: GanttColKey[] = COLUMN_MENU_DEFINITIONS.map(col => col.key)
+export const DEFAULT_VISIBLE_COLUMNS: BuiltinGanttColKey[] = COLUMN_MENU_DEFINITIONS.map(col => col.key)
 
-const VALID_COL_SET = new Set<GanttColKey>(DEFAULT_VISIBLE_COLUMNS)
+const VALID_BUILTIN_COL_SET = new Set<BuiltinGanttColKey>(DEFAULT_VISIBLE_COLUMNS)
 
-export function normalizeVisibleColumns(columns: readonly unknown[]): GanttColKey[] {
-  const valid = columns.filter((col): col is GanttColKey => typeof col === 'string' && VALID_COL_SET.has(col as GanttColKey))
+export function isValidColKey(
+  value: unknown,
+  customColumns?: readonly CustomColumnDefinition[],
+): value is GanttColKey {
+  if (typeof value !== 'string') return false
+  if (VALID_BUILTIN_COL_SET.has(value as BuiltinGanttColKey)) return true
+  if (!isCustomColKey(value)) return false
+  return customColumns ? customColumns.some(col => col.key === value) : true
+}
+
+export function normalizeVisibleColumns(
+  columns: readonly unknown[],
+  customColumns?: readonly CustomColumnDefinition[],
+): GanttColKey[] {
+  const valid = columns.filter((col): col is GanttColKey => isValidColKey(col, customColumns))
   return [...new Set<GanttColKey>(['name', ...valid])]
 }
 
@@ -64,26 +78,55 @@ export function reorderVisibleColumns(
   return next
 }
 
+export function reconcileVisibleCustomColumns(
+  columns: readonly GanttColKey[],
+  customColumns: readonly CustomColumnDefinition[],
+  knownCustomKeys: readonly string[],
+): { columns: GanttColKey[]; knownCustomKeys: CustomGanttColKey[]; changed: boolean } {
+  const activeCustomKeys = customColumns.map(col => col.key)
+  const activeCustomSet = new Set<string>(activeCustomKeys)
+  const knownSet = new Set(knownCustomKeys)
+  const nextColumns = normalizeVisibleColumns(
+    columns.filter(key => !isCustomColKey(key) || activeCustomSet.has(key)),
+  )
+  for (const col of customColumns) {
+    if (!knownSet.has(col.key) && !nextColumns.includes(col.key)) {
+      nextColumns.push(col.key)
+    }
+  }
+  const changed =
+    nextColumns.length !== columns.length
+    || nextColumns.some((key, index) => key !== columns[index])
+    || activeCustomKeys.length !== knownCustomKeys.length
+    || activeCustomKeys.some((key, index) => key !== knownCustomKeys[index])
+  return { columns: nextColumns, knownCustomKeys: activeCustomKeys, changed }
+}
+
 export interface StoredColumnPreferences {
   columns: GanttColKey[]
   showWbs: boolean
+  knownCustomKeys: CustomGanttColKey[]
   needsMigration: boolean
 }
 
 export function parseStoredColumnPreferences(raw: string | null, alignLegacy = false): StoredColumnPreferences | null {
   if (!raw) return null
   try {
-    const value = JSON.parse(raw) as { columns?: unknown; showWbs?: unknown; aligned?: unknown } | null
+    const value = JSON.parse(raw) as { columns?: unknown; showWbs?: unknown; aligned?: unknown; knownCustomKeys?: unknown } | null
     if (!value || !Array.isArray(value.columns)) return null
-    const savedColumns = value.columns.filter((key): key is GanttColKey => typeof key === 'string' && VALID_COL_SET.has(key as GanttColKey))
+    const savedColumns = value.columns.filter((key): key is GanttColKey => isValidColKey(key))
     const showWbs = value.showWbs !== false
     const needsMigration = alignLegacy && value.aligned !== true
+    const knownCustomKeys = Array.isArray(value.knownCustomKeys)
+      ? [...new Set(value.knownCustomKeys.filter(isCustomColKey))]
+      : savedColumns.filter(isCustomColKey)
     const columns = needsMigration
       ? DEFAULT_VISIBLE_COLUMNS.filter(key => savedColumns.includes(key) || ['phase_id', 'status', 'vendor', 'updated_at'].includes(key))
       : savedColumns
     return {
       columns: normalizeVisibleColumns(columns),
       showWbs,
+      knownCustomKeys,
       needsMigration,
     }
   } catch {

@@ -1,12 +1,16 @@
 'use client'
 
 import { createPortal } from 'react-dom'
-import { useT } from '@/components/i18n/LocaleController'
-import { COLUMN_LABELS } from '@/lib/utils/columnPreferences'
+import { useLocale } from '@/components/i18n/LocaleController'
+import { getColumnLabel } from '@/lib/utils/customColumns'
+import { useBarAppearanceStore } from '@/store/barAppearanceStore'
+import { useProjectStore } from '@/store/projectStore'
 import type { ColumnDragGhostState } from '@/hooks/useColumnReorder'
 
 export function ColumnDragGhost({ ghost }: { ghost: ColumnDragGhostState | null }) {
-  const t = useT()
+  const locale = useLocale()
+  const projectId = useProjectStore(s => s.currentProject?.id ?? null)
+  const customColumns = useBarAppearanceStore(s => (projectId ? s.preferences[projectId]?.customColumns : undefined) ?? [])
   if (!ghost) return null
   return createPortal(
     <div className="pointer-events-none fixed inset-0 z-[100]" aria-hidden="true" data-column-drag-ghost>
@@ -15,7 +19,7 @@ export function ColumnDragGhost({ ghost }: { ghost: ColumnDragGhostState | null 
         style={{ left: ghost.x, top: ghost.y }}
       >
         <span>↔</span>
-        {t(COLUMN_LABELS[ghost.col].ja, COLUMN_LABELS[ghost.col].en)}
+        {getColumnLabel(ghost.col, locale, customColumns)}
       </div>
       {ghost.line && (
         <div

@@ -2,6 +2,7 @@ import { formatDelayDays } from '@/lib/utils/delayDays'
 import { formatTaskPanelDate, type TaskPanelDateStyle } from '@/lib/utils/ganttTextSettings'
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import { TASK_STATUS_LABELS } from '@/lib/utils/taskStatus'
+import { isCustomColKey } from '@/lib/utils/customColumns'
 import type { TaskWithBaseline, GanttColKey } from '@/types'
 
 export function fmtDate(val: string | null | undefined): string {
@@ -23,6 +24,7 @@ export function normalizeDateInput(raw: string): string {
 
 // Returns the raw editable value for a task cell
 export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
+  if (isCustomColKey(col)) return task.custom_fields?.[col] ?? ''
   switch (col) {
     case 'name':       return task.name
     case 'status':     return task.status
@@ -35,6 +37,7 @@ export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
 }
 
 export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey, dateStyle: TaskPanelDateStyle = 'yy/MM/dd'): string {
+  if (isCustomColKey(col)) return task.custom_fields?.[col] ?? ''
   switch (col) {
     case 'name':       return task.name
     case 'status':     return TASK_STATUS_LABELS[task.status].ja

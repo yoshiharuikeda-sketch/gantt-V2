@@ -1,6 +1,7 @@
 'use client'
 
 import { ProjectDisplayControls } from '@/components/project/ProjectDisplayControls'
+import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 
 import { updateCellTextStyles } from '@/lib/utils/cellTextStyle'
 import { toLayoutPixels } from '@/lib/utils/appZoom'
@@ -12,7 +13,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { ScheduleShiftDialog } from './ScheduleShiftDialog'
 import { GanttPeriodPicker, type GanttDateRange } from './GanttPeriodPicker'
-import { Undo2, Redo2, IndentIncrease, IndentDecrease, Minus, Plus, SlidersHorizontal } from 'lucide-react'
+import { IndentIncrease, IndentDecrease, Minus, Plus, SlidersHorizontal } from 'lucide-react'
 import { useUiStore } from '@/store/uiStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useTaskStore } from '@/store/taskStore'
@@ -53,6 +54,7 @@ import { saveHierarchy } from '@/lib/taskHierarchyClient'
 import { syncVerticalScroll } from '@/lib/utils/syncVerticalScroll'
 import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
 import { canEditAssignedTask, canMoveVendorHierarchy } from '@/lib/utils/taskResponsibility'
+import { isGanttShortcutTarget, resolveGanttShortcutAction } from '@/lib/utils/ganttKeyboardShortcuts'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import type { ZoomLevel } from '@/types'
 
@@ -213,7 +215,7 @@ export function GanttChart() {
     }
     return result
   }, [storeTasks, selectedTaskIds, permissions, currentUserId])
-  const changeHierarchy = async (direction: HierarchyDirection) => {
+  const changeHierarchy = useCallback(async (direction: HierarchyDirection) => {
     if (!currentProject || activeCellRef.current || hierarchyBusyRef.current) return
     const positions = hierarchyPlans[direction]
     if (!positions) return
@@ -231,7 +233,22 @@ export function GanttChart() {
       hierarchyBusyRef.current = false
       setHierarchyBusy(false)
     }
-  }
+  }, [currentProject, hierarchyPlans, storeTasks, pushCommand, t])
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || activeCellRef.current || hierarchyBusyRef.current) return
+      if (bulkAppearanceOpen || !!barMenu || !!barDetail || !!shiftAnchorId) return
+      if (!isGanttShortcutTarget(event.target)) return
+      const shortcut = resolveGanttShortcutAction(event)
+      if (shortcut !== 'indent' && shortcut !== 'outdent') return
+      if (!hierarchyPlans[shortcut]) return
+      event.preventDefault()
+      void changeHierarchy(shortcut)
+    }
+    document.addEventListener('keydown', handler)
+    return () => document.removeEventListener('keydown', handler)
+  }, [bulkAppearanceOpen, barMenu, barDetail, shiftAnchorId, hierarchyPlans, changeHierarchy])
 
   const onPanelDividerMouseDown = useCallback((e: React.MouseEvent) => {
     isDraggingPanel.current = true
@@ -523,6 +540,7 @@ export function GanttChart() {
       {/* Top bar */}
       <div className="workspace-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
+          <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
           <ProjectDisplayControls />
 
 
@@ -533,37 +551,19 @@ export function GanttChart() {
           </>}
           {activeBarIds.length > 0 && <span className="workspace-border mx-1 h-5 border-l" aria-hidden="true" />}
           {(permissions?.role === 'owner' || permissions?.role === 'editor' || permissions?.role === 'vendor') && <>
-            <span className="inline-flex" title={t('階層を上げる', 'Outdent')}>
+            <span className="inline-flex" title={t('階層を上げる (Option+Shift+←)', 'Outdent (Option+Shift+Left)')}>
             <Button variant="outline" size="icon-sm" aria-label={t('階層を上げる', 'Outdent')} disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
-              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('outdent')} title={t('階層を上げる', 'Outdent')}>
+              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('outdent')} title={t('階層を上げる (Option+Shift+←)', 'Outdent (Option+Shift+Left)')}>
               <IndentDecrease className="h-4 w-4" aria-hidden="true" />
             </Button>
             </span>
-            <span className="inline-flex" title={t('階層を下げる', 'Indent')}>
+            <span className="inline-flex" title={t('階層を下げる (Option+Shift+→)', 'Indent (Option+Shift+Right)')}>
             <Button variant="outline" size="icon-sm" aria-label={t('階層を下げる', 'Indent')} disabled={cellEditing || hierarchyBusy || !hierarchyPlans.indent}
-              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('indent')} title={t('階層を下げる', 'Indent')}>
+              onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('indent')} title={t('階層を下げる (Option+Shift+→)', 'Indent (Option+Shift+Right)')}>
               <IndentIncrease className="h-4 w-4" aria-hidden="true" />
             </Button>
             </span>
           </>}
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={!canUndo}
-            onClick={undo}
-            aria-label={t('元に戻す', 'Undo')} title={t('元に戻す (Cmd+Z)', 'Undo (Cmd+Z)')}
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-          </Button>
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={!canRedo}
-            onClick={redo}
-            aria-label={t('やり直す', 'Redo')} title={t('やり直し (Cmd+Shift+Z)', 'Redo (Cmd+Shift+Z)')}
-          >
-            <Redo2 className="h-3.5 w-3.5" />
-          </Button>
           {appearanceKey && <Button ref={appearanceButtonRef} variant="outline" size="sm" aria-expanded={appearanceOpen} aria-controls="bar-appearance-panel"
             onClick={() => setAppearanceOpen(open => !open)}><SlidersHorizontal className="size-3.5" />{t('表示設定', 'Appearance')}</Button>}
 
@@ -633,12 +633,14 @@ export function GanttChart() {
             appearanceReadOnly={!canEditAppearance}
             columnMenuDisabled={cellEditing || hierarchyBusy}
             key={ganttColumns.join(',')}
+            customColumns={preferences.customColumns ?? []}
             tasks={displayRows.tasks}
             rowHeight={ROW_HEIGHT}
             columns={ganttColumns}
             permissions={permissions}
             pushCommand={pushCommand}
             onEditingChange={onEditingChange}
+            onChangeHierarchy={changeHierarchy}
             onSelectedRowsChange={setSelectedTaskIds}
             containerWidth={measuredLeftWidth}
             onContentWidthLimitChange={setContentWidthLimit}

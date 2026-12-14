@@ -93,6 +93,7 @@ export type Task = {
   progress: number
   delay_days?: number | null
   progress_reported_at?: string | null
+  custom_fields?: Record<string, string> | null
   status: TaskStatus
   display_order: number
   dependencies: string[]

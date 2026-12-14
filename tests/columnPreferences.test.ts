@@ -52,6 +52,7 @@ test('parseStoredColumnPreferences restores saved order and WBS setting safely',
   assert.deepEqual(parsed, {
     columns: ['name', 'end_date', 'status'],
     showWbs: false,
+    knownCustomKeys: [],
     needsMigration: false,
   })
   assert.equal(parseStoredColumnPreferences('{broken'), null)

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ViewMode, GanttColKey } from '@/types'
+import type { ViewMode, GanttColKey, CustomGanttColKey } from '@/types'
 import { useProjectStore } from '@/store/projectStore'
 import { projectHistory } from '@/lib/utils/editHistory'
 import { changedValues } from '@/lib/utils/changedValues'
@@ -9,24 +9,28 @@ interface UiStore {
   viewMode: ViewMode
   dayWidth: number
   ganttColumns: GanttColKey[]
+  ganttKnownCustomKeys: CustomGanttColKey[]
   showGanttWbs: boolean
   sheetColumns: GanttColKey[]
+  sheetKnownCustomKeys: CustomGanttColKey[]
   showSheetWbs: boolean
   setShowGanttWbs: (show: boolean, remember?: boolean) => void
   setShowSheetWbs: (show: boolean, remember?: boolean) => void
   setViewMode: (mode: ViewMode) => void
   setDayWidth: (width: number, remember?: boolean) => void
-  setGanttColumns: (columns: GanttColKey[], remember?: boolean) => void
-  setSheetColumns: (columns: GanttColKey[], remember?: boolean) => void
+  setGanttColumns: (columns: GanttColKey[], remember?: boolean, knownCustomKeys?: CustomGanttColKey[]) => void
+  setSheetColumns: (columns: GanttColKey[], remember?: boolean, knownCustomKeys?: CustomGanttColKey[]) => void
 }
 
-type ViewSettings = Pick<UiStore, 'dayWidth' | 'ganttColumns' | 'showGanttWbs' | 'sheetColumns' | 'showSheetWbs'>
+type ViewSettings = Pick<UiStore, 'dayWidth' | 'ganttColumns' | 'ganttKnownCustomKeys' | 'showGanttWbs' | 'sheetColumns' | 'sheetKnownCustomKeys' | 'showSheetWbs'>
 function snapshotViewSettings(state: UiStore): ViewSettings {
   return {
     dayWidth: state.dayWidth,
     ganttColumns: state.ganttColumns,
+    ganttKnownCustomKeys: state.ganttKnownCustomKeys,
     showGanttWbs: state.showGanttWbs,
     sheetColumns: state.sheetColumns,
+    sheetKnownCustomKeys: state.sheetKnownCustomKeys,
     showSheetWbs: state.showSheetWbs,
   }
 }
@@ -37,13 +41,17 @@ function changeView(patch: Partial<ViewSettings>, remember = true) {
   const apply = (value: ViewSettings) => {
     const current = useUiStore.getState()
     const widthChanged = value.dayWidth !== current.dayWidth
-    const ganttChanged = value.showGanttWbs !== current.showGanttWbs || JSON.stringify(value.ganttColumns) !== JSON.stringify(current.ganttColumns)
-    const sheetChanged = value.showSheetWbs !== current.showSheetWbs || JSON.stringify(value.sheetColumns) !== JSON.stringify(current.sheetColumns)
+    const ganttChanged = value.showGanttWbs !== current.showGanttWbs
+      || JSON.stringify(value.ganttColumns) !== JSON.stringify(current.ganttColumns)
+      || JSON.stringify(value.ganttKnownCustomKeys) !== JSON.stringify(current.ganttKnownCustomKeys)
+    const sheetChanged = value.showSheetWbs !== current.showSheetWbs
+      || JSON.stringify(value.sheetColumns) !== JSON.stringify(current.sheetColumns)
+      || JSON.stringify(value.sheetKnownCustomKeys) !== JSON.stringify(current.sheetKnownCustomKeys)
     useUiStore.setState(value)
     try {
       if (widthChanged) localStorage.setItem('gantt-day-width', String(value.dayWidth))
-      if (ganttChanged) localStorage.setItem('gantt-visible-columns', JSON.stringify({ columns: value.ganttColumns, showWbs: value.showGanttWbs, aligned: true }))
-      if (sheetChanged) localStorage.setItem('sheet-visible-columns', JSON.stringify({ columns: value.sheetColumns, showWbs: value.showSheetWbs, aligned: true }))
+      if (ganttChanged) localStorage.setItem('gantt-visible-columns', JSON.stringify({ columns: value.ganttColumns, showWbs: value.showGanttWbs, aligned: true, knownCustomKeys: value.ganttKnownCustomKeys }))
+      if (sheetChanged) localStorage.setItem('sheet-visible-columns', JSON.stringify({ columns: value.sheetColumns, showWbs: value.showSheetWbs, aligned: true, knownCustomKeys: value.sheetKnownCustomKeys }))
     } catch { /* Display remains usable without browser storage. */ }
   }
   if (remember) {
@@ -61,8 +69,10 @@ export const useUiStore = create<UiStore>((set) => ({
   viewMode: 'gantt',
   dayWidth: 14,
   ganttColumns: [...DEFAULT_VISIBLE_COLUMNS],
+  ganttKnownCustomKeys: [],
   showGanttWbs: true,
   sheetColumns: [...DEFAULT_VISIBLE_COLUMNS],
+  sheetKnownCustomKeys: [],
   showSheetWbs: true,
   setShowGanttWbs: (showGanttWbs, remember) => changeView({ showGanttWbs }, remember),
   setShowSheetWbs: (showSheetWbs, remember) => changeView({ showSheetWbs }, remember),
@@ -73,6 +83,12 @@ export const useUiStore = create<UiStore>((set) => ({
     const dayWidth = width
     changeView({ dayWidth }, remember)
   },
-  setGanttColumns: (ganttColumns, remember) => changeView({ ganttColumns: normalizeVisibleColumns(ganttColumns) }, remember),
-  setSheetColumns: (sheetColumns, remember) => changeView({ sheetColumns: normalizeVisibleColumns(sheetColumns) }, remember),
+  setGanttColumns: (ganttColumns, remember, knownCustomKeys) => changeView({
+    ganttColumns: normalizeVisibleColumns(ganttColumns),
+    ...(knownCustomKeys ? { ganttKnownCustomKeys: knownCustomKeys } : {}),
+  }, remember),
+  setSheetColumns: (sheetColumns, remember, knownCustomKeys) => changeView({
+    sheetColumns: normalizeVisibleColumns(sheetColumns),
+    ...(knownCustomKeys ? { sheetKnownCustomKeys: knownCustomKeys } : {}),
+  }, remember),
 }))

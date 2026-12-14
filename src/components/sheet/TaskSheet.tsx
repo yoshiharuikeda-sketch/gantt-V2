@@ -19,6 +19,10 @@ import { useProjectViewState } from '@/hooks/useProjectViewState'
 import { useColumnReorder } from '@/hooks/useColumnReorder'
 import { GanttColumnMenu } from '@/components/gantt/GanttColumnMenu'
 import { ColumnDragGhost } from '@/components/shared/ColumnDragGhost'
+import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
+import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
+import { isCustomColKey, MAX_CUSTOM_FIELD_VALUE_LENGTH, updateTaskCustomField } from '@/lib/utils/customColumns'
+import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
 import { aggregateTaskDates } from '@/lib/utils/taskDates'
@@ -33,7 +37,7 @@ import {
   type SortingState,
   type CellContext,
 } from '@tanstack/react-table'
-import { ChevronUp, ChevronDown, ChevronsUpDown, Undo2, Redo2 } from 'lucide-react'
+import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
@@ -161,6 +165,10 @@ const STATUS_BADGE_CLASSES = TASK_STATUS_BADGE_CLASSES
 
 const EDITABLE_COLUMNS = new Set<string>(['name', 'status', 'start_date', 'end_date', 'progress', 'delay_days'])
 
+function isEditableColumn(columnId: string): boolean {
+  return EDITABLE_COLUMNS.has(columnId) || isCustomColKey(columnId)
+}
+
 function formatDate(iso: string | null): string {
   if (!iso) return '—'
   return iso.slice(2, 10).replace(/-/g, '/')
@@ -174,7 +182,7 @@ function rawValue(task: Task, columnId: string): string {
     case 'end_date':   return task.end_date ?? ''
     case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
-    default:           return ''
+    default:           return isCustomColKey(columnId) ? (task.custom_fields?.[columnId] ?? '') : ''
   }
 }
 
@@ -257,6 +265,7 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
       ref={inputRef}
       autoFocus
       defaultValue={startValue}
+      maxLength={isCustomColKey(column.id) ? MAX_CUSTOM_FIELD_VALUE_LENGTH : undefined}
       className="w-full h-full px-2 py-1 text-sm bg-white outline-none"
       onBlur={(e) => meta.commitCell(row.id, column.id, e.currentTarget.value)}
       onKeyDown={(e) =>
@@ -513,8 +522,20 @@ export function TaskSheet() {
   const tasks = useMemo(() => orderHierarchy(aggregateTaskStatuses(aggregateTaskDates(filteredTasks))), [filteredTasks])
   const sheetColumns = useUiStore((s) => s.sheetColumns)
   const showSheetWbs = useUiStore((s) => s.showSheetWbs)
+  const projectBarPreferences = useBarAppearanceStore((s) =>
+    currentProject?.id ? s.preferences[currentProject.id] : undefined,
+  )
+  const customColumns = useMemo(
+    () => projectBarPreferences?.customColumns ?? DEFAULT_BAR_PREFERENCES.customColumns ?? [],
+    [projectBarPreferences?.customColumns],
+  )
+  const loadBarAppearance = useBarAppearanceStore((s) => s.load)
+  useEffect(() => {
+    if (!currentProject?.id) return
+    void loadBarAppearance(currentProject.id)
+  }, [currentProject?.id, loadBarAppearance])
   const visibleEditableColumns = useMemo(
-    () => sheetColumns.filter((col) => EDITABLE_COLUMNS.has(col)),
+    () => sheetColumns.filter((col) => isEditableColumn(col)),
     [sheetColumns],
   )
   const [sorting, setSorting] = useProjectViewState<SortingState>('sheet-sorting', [])
@@ -619,7 +640,7 @@ export function TaskSheet() {
 
   const selectCell = useCallback(
     (rowId: string, columnId: string) => {
-      if (!EDITABLE_COLUMNS.has(columnId)) return
+      if (!isEditableColumn(columnId)) return
       if (rowId.startsWith('__empty__')) {
         // Delegate to the empty-row selection path
         const emptyIndex = parseInt(rowId.slice('__empty__'.length), 10)
@@ -658,7 +679,7 @@ export function TaskSheet() {
   const editCell = useCallback(
     (rowId: string, columnId: string, char?: string) => {
       const task = tasks.find((t) => t.id === rowId)
-      if (!task || !canEditTask(task) || !EDITABLE_COLUMNS.has(columnId)) return
+      if (!task || !canEditTask(task) || !isEditableColumn(columnId)) return
       if ((columnId === 'status' || columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(t => t.parent_task_id === rowId)) return
       setSelectedCell({ rowId, columnId })
       setEditingCell({ rowId, columnId })
@@ -774,6 +795,7 @@ export function TaskSheet() {
         end_date?: string | null
         delay_days?: number | null
         progress?: number
+        custom_fields?: Record<string, string>
       }
 
       if ((columnId === 'status' || columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(t => t.parent_task_id === rowId)) return
@@ -827,6 +849,15 @@ export function TaskSheet() {
           break
         }
         default:
+          if (isCustomColKey(columnId)) {
+            const normalized = rawInput.slice(0, MAX_CUSTOM_FIELD_VALUE_LENGTH)
+            const current = rawValue(task, columnId)
+            if (normalized === current) return
+            beforeValue = current
+            afterValue = normalized
+            patch.custom_fields = updateTaskCustomField(task.custom_fields, columnId, normalized)
+            break
+          }
           return
       }
 
@@ -861,7 +892,7 @@ export function TaskSheet() {
   const clearCell = useCallback(
     async (rowId: string, columnId: string) => {
       if (columnId === 'name') return // name is required; cannot be cleared
-      const task = tasks.find((t) => t.id === rowId)
+      const task = useTaskStore.getState().tasks.find((t) => t.id === rowId) ?? tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task)) return
       if ((columnId === 'status' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(child => child.parent_task_id === rowId)) return
 
@@ -873,6 +904,7 @@ export function TaskSheet() {
         end_date?: null
         delay_days?: number | null
         progress?: number
+        custom_fields?: Record<string, string>
       }
 
       const patch: ClearPayload = { id: task.id, version: task.version }
@@ -905,7 +937,16 @@ export function TaskSheet() {
           afterValue = 0
           patch.progress = 0
           break
-        default: return
+        default:
+          if (isCustomColKey(columnId)) {
+            const current = rawValue(task, columnId)
+            if (current === '') return
+            beforeValue = current
+            afterValue = ''
+            patch.custom_fields = updateTaskCustomField(task.custom_fields, columnId, '')
+            break
+          }
+          return
       }
 
       pushCommand({ taskId: rowId, field: columnId, before: beforeValue, after: afterValue })
@@ -1035,6 +1076,8 @@ export function TaskSheet() {
         else if (col === 'delay_days') row.delay_days = parseDelayDays(val) ?? null
         else if (col === 'progress' && !isNaN(parseInt(val, 10))) {
           row.progress = Math.min(100, Math.max(0, parseInt(val, 10)))
+        } else if (isCustomColKey(col)) {
+          row.custom_fields = updateTaskCustomField(row.custom_fields, col, val)
         }
       })
       rows.push(row)
@@ -1529,6 +1572,13 @@ export function TaskSheet() {
           </span>
         ),
       }),
+      ...customColumns.map((customCol) =>
+        columnHelper.accessor((row) => row.custom_fields?.[customCol.key] ?? '', {
+          id: customCol.key,
+          header: customCol.name,
+          cell: (info) => <EditableTextCell info={info} />,
+        }),
+      ),
     ]
     const byId = new Map(allColumns.map((col) => [col.id ?? '', col]))
     return sheetColumns.flatMap((key) => {
@@ -1536,7 +1586,7 @@ export function TaskSheet() {
       return def ? [def] : []
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phaseMap, sheetColumns, tasks, t])
+  }, [phaseMap, sheetColumns, customColumns, tasks, t])
 
   const table = useReactTable({
     data: tasks,
@@ -1587,28 +1637,11 @@ export function TaskSheet() {
       <ColumnDragGhost ghost={columnGhost} />
       <span ref={wbsProbe} aria-hidden="true" className="pointer-events-none invisible absolute whitespace-nowrap text-xs tabular-nums">{wbsProbeText}</span>
       {/* Toolbar */}
-      <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
-        <ProjectDisplayControls />
-        <button
-          type="button"
-          disabled={!canUndo}
-          onClick={undo}
-          title={t('元に戻す (Cmd+Z)', 'Undo (Cmd+Z)')}
-          aria-label={t('元に戻す', 'Undo')}
-          className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-        >
-          <Undo2 className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          disabled={!canRedo}
-          onClick={redo}
-          title={t('やり直し (Cmd+Shift+Z)', 'Redo (Cmd+Shift+Z)')}
-          aria-label={t('やり直す', 'Redo')}
-          className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-        >
-          <Redo2 className="h-3.5 w-3.5" />
-        </button>
+      <div className="workspace-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
+          <ProjectDisplayControls />
+        </div>
       </div>
       {/* tabIndex makes the div focusable so it can receive keyboard events for selected-cell navigation */}
       <div
@@ -1631,7 +1664,7 @@ export function TaskSheet() {
               {headerGroup.headers.map((header) => {
                 const sorted = header.column.getIsSorted()
                 const colId = header.column.id as GanttColKey
-                const isSelectableCol = EDITABLE_COLUMNS.has(colId)
+                const isSelectableCol = isEditableColumn(colId)
                 const isDraggableCol = colId !== 'name' && !columnReorderDisabled
                 return (
                   <TableHead
@@ -1768,7 +1801,7 @@ export function TaskSheet() {
                 {row.getVisibleCells().map((cell) => {
                   const colId = cell.column.id
                   const isEditable =
-                    EDITABLE_COLUMNS.has(colId) &&
+                    isEditableColumn(colId) &&
                     !((colId === 'status' || colId === 'progress' || colId === 'delay_days') && storeTasks.some(task => task.parent_task_id === row.id)) &&
                     canEditTask(row.original)
                   const isSelected =

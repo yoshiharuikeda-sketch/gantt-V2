@@ -1,10 +1,13 @@
-import type { GanttColKey } from '../../types/index.ts'
+import type { BuiltinGanttColKey, GanttColKey } from '../../types/index.ts'
+import { isCustomColKey } from './customColumns.ts'
 
 export type CellTextStyle = { color?: string; bold?: boolean; strike?: boolean }
 export type CellTextStyles = Record<string, Partial<Record<GanttColKey, CellTextStyle>>>
 export type FormattedCell = { taskId: string; col: GanttColKey }
-const columns: GanttColKey[] = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'assignee', 'delay_days', 'progress', 'vendor', 'updated_at']
-export function validCellColumn(value: unknown): value is GanttColKey { return columns.some(col => col === value) }
+const columns: BuiltinGanttColKey[] = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'assignee', 'delay_days', 'progress', 'vendor', 'updated_at']
+export function validCellColumn(value: unknown): value is GanttColKey {
+  return columns.some(col => col === value) || isCustomColKey(value)
+}
 
 export function readCellTextStyles(value: unknown): CellTextStyles {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}

@@ -56,6 +56,7 @@ export function ContextMenu({
   onDeleteRow,
 }: ContextMenuProps) {
   const t = useT()
+  const modKey = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd' : 'Ctrl'
   const [showRowInsertion, setShowRowInsertion] = useState(insertRows)
   useEffect(() => {
     const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -107,8 +108,8 @@ export function ContextMenu({
   })
   if (showRowInsertion) {
     menuItems.push(
-      { label: t('行を上に挿入', 'Insert row above'), onClick: onInsertAbove, disabled: !canEdit },
-      { label: t('行を下に挿入', 'Insert row below'), onClick: onInsertBelow, disabled: !canEdit, dividerAfter: true },
+      { label: t('行を上に挿入', 'Insert row above'), shortcut: `${modKey}+Shift+Enter`, onClick: onInsertAbove, disabled: !canEdit },
+      { label: t('行を下に挿入', 'Insert row below'), shortcut: `${modKey}+Enter`, onClick: onInsertBelow, disabled: !canEdit, dividerAfter: true },
     )
   } else {
     if (onInsertSeparatorAbove) menuItems.push({ label: t('区切り行を上に挿入', 'Insert separator above'), onClick: onInsertSeparatorAbove, disabled: false })

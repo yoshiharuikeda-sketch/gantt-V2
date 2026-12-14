@@ -3,7 +3,7 @@ import { normalizeProgressReport } from './progressReporting.ts'
 import { sideTaskInput } from './sideTasks.ts'
 import { EditHistory } from './editHistory.ts'
 
-const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'progress_reported_at', 'status',
+const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'progress_reported_at', 'custom_fields', 'status',
   'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order'] as const
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 type Write = { url: string; init: RequestInit; before: Task[] }
@@ -120,7 +120,7 @@ export class TaskEditSession {
       const previous = fromMap.get(task.id), target = toMap.get(task.id)
       if (!previous || !target) return task
       return { ...task, ...Object.fromEntries([...fields, 'parent_task_id' as const]
-        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : field === 'progress_reported_at' ? target[field] ?? null : target[field]])) }
+        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : field === 'progress_reported_at' ? target[field] ?? null : field === 'custom_fields' ? target[field] ?? {} : target[field]])) }
     })
     this.tasks = next
     this.revision++
@@ -138,7 +138,7 @@ export class TaskEditSession {
     for (const task of to) {
       const previous = fromMap.get(task.id)
       if (!previous) continue
-      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : field === 'progress_reported_at' ? task[field] ?? null : task[field]]))
+      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : field === 'progress_reported_at' ? task[field] ?? null : field === 'custom_fields' ? task[field] ?? {} : task[field]]))
       if (Object.keys(changes).length) write('/api/tasks', 'PATCH', { id: task.id, version: task.version, ...changes })
     }
     if (to.some(task => fromMap.has(task.id) && fromMap.get(task.id)?.parent_task_id !== task.parent_task_id)) {

@@ -1,6 +1,7 @@
 import { normalizeProgressReport } from '../utils/progressReporting.ts'
 import { sideTaskInput } from '../utils/sideTasks.ts'
 import { isDelayDays } from '../utils/delayDays.ts'
+import { readTaskCustomFields } from '../utils/customColumns.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
 import type { Task, Phase } from '@/types'
@@ -81,6 +82,9 @@ export async function createTask(
   data: Database['public']['Tables']['tasks']['Insert']
 ): Promise<Task> {
   data = sideTaskInput(data)
+  if ('custom_fields' in data && data.custom_fields !== undefined) {
+    data = { ...data, custom_fields: readTaskCustomFields(data.custom_fields) }
+  }
   if (data.progress || data.delay_days != null) data = normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, data)
   if (data.delay_days !== undefined && !isDelayDays(data.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   const { data: task, error } = await supabase
@@ -99,7 +103,14 @@ export async function createTasks(
   rows: Database['public']['Tables']['tasks']['Insert'][]
 ): Promise<Task[]> {
   if (rows.some(row => row.delay_days !== undefined && !isDelayDays(row.delay_days))) throw new Error('遅延日数は整数で入力してください。')
-  const values = rows.map(row => ({ ...(row.progress || row.delay_days != null ? normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, sideTaskInput(row)) : sideTaskInput(row)), dependencies: row.dependencies ?? [] }))
+  const values = rows.map(row => {
+    const normalized = row.progress || row.delay_days != null ? normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, sideTaskInput(row)) : sideTaskInput(row)
+    return {
+      ...normalized,
+      ...('custom_fields' in normalized && normalized.custom_fields !== undefined ? { custom_fields: readTaskCustomFields(normalized.custom_fields) } : {}),
+      dependencies: row.dependencies ?? [],
+    }
+  })
   const { data, error } = await supabase.from('tasks').insert(values, { defaultToNull: false }).select()
   if (error) throw new Error(error.message)
   return withVendorAccess(supabase, rows[0].project_id, (data ?? []) as Task[])
@@ -112,6 +123,9 @@ export async function updateTask(
   currentVersion: number
 ): Promise<Task> {
   updates = sideTaskInput(updates)
+  if ('custom_fields' in updates && updates.custom_fields !== undefined) {
+    updates = { ...updates, custom_fields: readTaskCustomFields(updates.custom_fields) }
+  }
   if (updates.delay_days !== undefined && !isDelayDays(updates.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   if (updates.progress !== undefined || updates.delay_days !== undefined) {
     const { data: children, error } = await supabase.from('tasks').select('id').eq('parent_task_id', id).limit(1)
