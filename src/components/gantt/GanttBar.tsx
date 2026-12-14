@@ -81,7 +81,7 @@ export function GanttBar({
       title={t(`${task.name}（グループ） ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`, `${task.name} (Group) ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`)}
       style={{ outline: selected ? '2px solid #2563eb' : undefined, outlineOffset: 3, left: x, top: standard ? rowHeight * 0.35 : top, width, height: standard ? rowHeight * 0.3 : height }}>
       {isLine ? <LineBarGraphic width={width} color={barColor} pattern={appearance.linePattern} endCap={appearance.lineEndCap} />
-        : <div className="absolute inset-0" style={groupBarSurface(barColor, appearance.style)} />}
+        : <div className="absolute inset-0" style={groupBarSurface(barColor, appearance.style, appearance.barPattern)} />}
       <FoldedBarMarks axis={axis} x={x} width={width} />
       <TaskBarLabel sideTask={task.is_side_task} name={task.name} appearance={appearance} width={width} originX={x}
         above={standard || isLine} top={standard ? -14 : undefined} />
@@ -152,7 +152,7 @@ export function GanttBar({
                   height,
                   ...(appearance.style === 'line'
                     ? { borderRadius: 0, backgroundColor: 'transparent', border: 'none' }
-                    : barSurface(barColor, appearance.style)),
+                    : barSurface(barColor, appearance.style, appearance.barPattern)),
                   transition: isDragging ? 'none' : undefined,
                   zIndex: 2,
                 }}

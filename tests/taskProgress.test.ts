@@ -14,6 +14,7 @@ function fixture(hasChildren: boolean, queryFails = false) {
         writes.push(update)
         return new Response(JSON.stringify({ id: 'parent', project_id: 'project', ...update as object }), { headers: { 'Content-Type': 'application/json' } })
       }
+      if (url.searchParams.get('id') === 'eq.parent') return Response.json({ id: 'parent', project_id: 'project', start_date: null, end_date: null, progress: 0, delay_days: null })
       assert.equal(url.searchParams.get('parent_task_id'), 'eq.parent')
       return new Response(JSON.stringify(queryFails ? { message: 'DB unavailable' } : hasChildren ? [{ id: 'child' }] : []), {
         status: queryFails ? 500 : 200, headers: { 'Content-Type': 'application/json' },
@@ -34,7 +35,8 @@ test('phase progress updates are rejected before any write, including zero', asy
 test('leaf progress and unrelated phase fields remain editable', async () => {
   const leaf = fixture(false)
   await updateTask(leaf.client, 'parent', { progress: 40 }, 3)
-  assert.deepEqual(leaf.writes, [{ progress: 40, version: 4 }])
+  assert.deepEqual(leaf.writes, [{ progress: 40, version: 4, progress_reported_at: (leaf.writes[0] as { progress_reported_at: string }).progress_reported_at }])
+  assert.ok(Number.isFinite(Date.parse((leaf.writes[0] as { progress_reported_at: string }).progress_reported_at)))
   const phase = fixture(true)
   await updateTask(phase.client, 'parent', { name: '変更した名前' }, 3)
   assert.deepEqual(phase.writes, [{ name: '変更した名前', version: 4 }])
@@ -50,7 +52,7 @@ test('delay updates preserve signed whole days and reject invalid values before 
   for (const delay_days of [-3, 0, 2, null]) {
     const { client, writes } = fixture(false)
     await updateTask(client, 'parent', { delay_days }, 3)
-    assert.deepEqual(writes, [{ delay_days, version: 4 }])
+    assert.deepEqual(writes, [{ delay_days, version: 4, progress_reported_at: delay_days === null ? null : (writes[0] as { progress_reported_at: string }).progress_reported_at }])
     const phase = fixture(true)
     await assert.rejects(updateTask(phase.client, 'parent', { delay_days }, 3), /フェーズタスク/)
     assert.equal(phase.writes.length, 0)

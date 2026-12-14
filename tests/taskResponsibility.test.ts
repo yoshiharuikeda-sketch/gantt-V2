@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { inAssignedScope, canEditAssignedTask, canCreateAssignedTask } from '../src/lib/utils/taskResponsibility.ts'
+import { inAssignedScope, canEditAssignedTask, canCreateAssignedTask, vendorTaskLockReason } from '../src/lib/utils/taskResponsibility.ts'
 
 const root = { id: 'phase', parent_task_id: null, assignee_id: 'vendor' }
 const child = { id: 'child', parent_task_id: 'phase', assignee_id: null }
@@ -108,4 +108,40 @@ test('company-assigned roots remain protected from a personally assigned ancesto
   const requested = { ...companyRoot, access: { user_id: 'member-b', scope: true, edit: false, create: true } }
   assert.equal(canEditAssignedTask('vendor', 'member-b', requested, [requested]), false)
   assert.equal(canCreateAssignedTask('vendor', 'member-b', requested, [requested]), true)
+})
+
+
+test('vendor locks distinguish protected roots from view-only tasks and omit editable/non-vendor rows', () => {
+  const access = (edit: boolean, create: boolean) => ({ user_id: 'vendor', edit, create })
+  const assigned = { ...root, access: access(false, true) }
+  const editable = { ...child, access: access(true, true) }
+  const viewOnly = { ...outside, access: access(false, false) }
+  const rows = [assigned, editable, viewOnly]
+  assert.equal(vendorTaskLockReason('vendor', 'vendor', assigned, rows), 'assigned')
+  assert.equal(vendorTaskLockReason('vendor', 'vendor', viewOnly, rows), 'view-only')
+  assert.equal(vendorTaskLockReason('vendor', 'vendor', editable, rows), null)
+  assert.equal(vendorTaskLockReason('vendor', 'other', editable, rows), 'view-only')
+  assert.equal(vendorTaskLockReason('vendor', 'vendor', child, rows), 'view-only')
+  for (const role of ['owner', 'editor', 'viewer', 'limited_viewer', undefined]) {
+    assert.equal(vendorTaskLockReason(role, 'vendor', viewOnly, rows), null)
+  }
+})
+
+test('vendor hierarchy stays below the same assigned root', async () => {
+  const { canMoveVendorHierarchy } = await import('../src/lib/utils/taskResponsibility.ts')
+  const access = { user_id: 'vendor', edit: true, create: true }
+  const rows = [
+    { id: 'a', parent_task_id: null, assignee_id: null, assigned_company_id: 'company', access: { ...access, edit: false } },
+    { id: 'b', parent_task_id: null, assignee_id: null, assigned_company_id: 'company', access: { ...access, edit: false } },
+    { id: 'c', parent_task_id: 'a', assignee_id: null, access },
+    { id: 'd', parent_task_id: 'a', assignee_id: null, access },
+    { id: 'e', parent_task_id: 'c', assignee_id: null, access },
+  ]
+  const move = (id: string, parent_task_id: string | null) => canMoveVendorHierarchy('vendor', rows, [{ id, parent_task_id }])
+  assert.equal(move('d', 'c'), true)
+  assert.equal(move('e', 'a'), true)
+  assert.equal(move('c', null), false)
+  assert.equal(move('c', 'b'), false)
+  assert.equal(move('a', 'b'), false)
+  assert.equal(canMoveVendorHierarchy(null, rows, [{ id: 'd', parent_task_id: 'c' }]), false)
 })

@@ -16,7 +16,7 @@ import { CalendarStyleControls } from './CalendarStyleControls'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Button } from '@/components/ui/button'
 import { applyBarAppearance, resetBarAppearance, sharedBarAppearance } from '@/lib/utils/bulkBarAppearance'
-import { DEFAULT_BAR_COLORS, LABEL_ALIGNMENTS, LINE_END_CAPS, LINE_PATTERNS, validLabelAlignment, setGroupVisibility, resolveBarAppearance, validBarStyle, type BarPreferences, type BarAppearance, type LabelAlignment, type LineEndCap, type LinePattern } from '@/lib/utils/barAppearance'
+import { BAR_PATTERNS, resolvedBarPattern, type BarPattern, DEFAULT_BAR_COLORS, LABEL_ALIGNMENTS, LINE_END_CAPS, LINE_PATTERNS, validLabelAlignment, setGroupVisibility, resolveBarAppearance, barSurface, groupBarSurface, type BarPreferences, type BarAppearance, type LabelAlignment, type LineEndCap, type LinePattern } from '@/lib/utils/barAppearance'
 import { DEFAULT_ELAPSED_TIME, ELAPSED_TIME_UNITS, validElapsedTimeUnit, validIsoDate, type ElapsedTimeSettings, type ElapsedTimeUnit } from '@/lib/utils/elapsedTime'
 import { DEFAULT_TODAY_LINE, type TodayLineAppearance } from '@/lib/utils/todayLineAppearance'
 import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
@@ -127,16 +127,37 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
         </label>
       </>}
       {!isMilestone && <>
-      <label className="grid gap-1 text-xs">{t('バーの種類', 'Bar style')}
-        <select className="w-full rounded-md border bg-background p-2 text-sm" value={mixed.includes('style') ? 'mixed' : value.style === 'rounded' || value.style === 'striped' ? 'legacy' : value.style}
-          onChange={e => {
-            if (validBarStyle(e.target.value)) update({ style: e.target.value })
-          }}>
-          {mixed.includes('style') && <option value="mixed" disabled>{t('混在', 'Mixed')}</option>}
-          {!mixed.includes('style') && (value.style === 'rounded' || value.style === 'striped') && <option value="legacy" disabled>{t('種類を選択', 'Select a style')}</option>}
-          {(['standard', 'line'] as const).map(key => <option key={key} value={key}>{barStyleLabel(key, locale)}</option>)}
-        </select>
-      </label>
+      <fieldset className="space-y-2">
+        <legend className="text-xs">{t('バーの種類', 'Bar style')}{mixed.includes('style') && <span className="ml-1 text-muted-foreground">{t('（混在）', ' (Mixed)')}</span>}</legend>
+        <div className="grid grid-cols-2 gap-2">
+          {(['standard', 'line'] as const).map(style => {
+            const label = barStyleLabel(style, locale)
+            const selected = !mixed.includes('style') && (style === 'line' ? value.style === 'line' : value.style !== 'line')
+            const color = (!mixed.includes('color') && value.color) || (isGroup ? DEFAULT_BAR_COLORS.phase : DEFAULT_BAR_COLORS.task)
+            return <button key={style} type="button" aria-label={label} title={label} aria-pressed={selected} onClick={() => update(style === 'line' ? { style } : { style, barPattern: resolvedBarPattern(value) })}
+              className={`flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-md border px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 ${selected ? 'border-primary bg-accent ring-1 ring-primary' : 'border-border bg-background hover:bg-accent/50'}`}>
+              <span aria-hidden="true" className="flex h-6 items-center justify-center">
+                {style === 'line' ? <LineBarGraphic inline width={64} color={color} pattern={value.linePattern ?? 'solid'} endCap={value.lineEndCap ?? 'none'} /> : <span className="block w-16" style={{ height: isGroup ? 10 : 14, ...(isGroup ? groupBarSurface(color, style, value.barPattern) : barSurface(color, style, value.barPattern)) }} />}
+              </span>
+              <span className="text-xs">{label}</span>
+            </button>
+          })}
+        </div>
+      </fieldset>
+      {(value.style !== 'line' || mixed.includes('style')) && <fieldset className="space-y-2">
+        <legend className="text-xs">{t('バーの模様', 'Bar pattern')}{mixed.includes('barPattern') && <span className="ml-1 text-muted-foreground">{t('（混在）', ' (Mixed)')}</span>}</legend>
+        <div className="grid grid-cols-3 gap-2">
+          {(Object.keys(BAR_PATTERNS) as BarPattern[]).map(pattern => {
+            const label = t(BAR_PATTERNS[pattern], { light: 'Light fill', outline: 'Outline', striped: 'Hatched' }[pattern])
+            const selected = !mixed.includes('barPattern') && resolvedBarPattern(value) === pattern
+            const color = (!mixed.includes('color') && value.color) || (isGroup ? DEFAULT_BAR_COLORS.phase : DEFAULT_BAR_COLORS.task)
+            return <button key={pattern} type="button" aria-label={label} title={label} aria-pressed={selected} onClick={() => update({ style: 'standard', barPattern: pattern })}
+              className={`flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-md border px-2 text-xs focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 ${selected ? 'border-primary bg-accent ring-1 ring-primary' : 'border-border bg-background hover:bg-accent/50'}`}>
+              <span aria-hidden="true" className="relative block h-3 w-12 overflow-hidden" style={barSurface(color, 'standard', pattern)}><span className="absolute inset-y-0 left-0 w-2/5" style={{ backgroundColor: color + '88' }} /></span>{label}
+            </button>
+          })}
+        </div>
+      </fieldset>}
       {(value.style === 'line' || mixed.includes('style')) && (() => {
         const previewColor = (!mixed.includes('color') && value.color) || (isGroup ? DEFAULT_BAR_COLORS.phase : isMilestone ? DEFAULT_BAR_COLORS.milestone : DEFAULT_BAR_COLORS.task)
         const activePattern: LinePattern = value.linePattern ?? 'solid'

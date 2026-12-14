@@ -1,5 +1,6 @@
 'use client'
 
+import { normalizeProgressReport } from '@/lib/utils/progressReporting'
 import { sideTaskInput } from '@/lib/utils/sideTasks'
 
 import { parseDelayDays } from '@/lib/utils/delayDays'
@@ -82,11 +83,13 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
   const updateTask = useTaskStore((s) => s.updateTask)
 
   const [form, setForm] = useState<FormState>(() => toFormState(task))
+  const [reportSource, setReportSource] = useState<'progress' | 'delay_days' | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setForm(toFormState(task))
+    setReportSource(null)
     setError(null)
   }, [task])
 
@@ -103,8 +106,15 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
     return false
   }
 
+
   function setField<K extends keyof FormState>(key: K, value: FormState[K]) {
-    setForm((prev) => ({ ...prev, [key]: value }))
+    if (key === 'progress' || key === 'delay_days') setReportSource(key)
+    setForm(prev => {
+      const next = { ...prev, [key]: value }
+      const patch = key === 'progress' ? { progress: next.progress } : key === 'delay_days' ? { delay_days: parseDelayDays(next.delay_days) } : {}
+      const report = normalizeProgressReport({ ...task, start_date: next.start_date || null, end_date: next.end_date || null }, patch)
+      return { ...next, progress: report.progress ?? next.progress, delay_days: report.delay_days === undefined ? next.delay_days : report.delay_days === null ? '' : String(report.delay_days) }
+    })
   }
 
 
@@ -123,7 +133,7 @@ export function TaskDetailModal({ task, open, onClose }: TaskDetailModalProps) {
       status: form.status,
       start_date: form.start_date || null,
       end_date: form.end_date || null,
-      ...(!isPhase ? { progress: form.progress, delay_days: delayDays } : {}),
+      ...(!isPhase && reportSource ? normalizeProgressReport({ ...task, start_date: form.start_date || null, end_date: form.end_date || null }, reportSource === 'progress' ? { progress: form.progress } : { delay_days: delayDays }) : {}),
       assignee_id: form.assignee_id || null,
       ...(task.assigned_company_id !== undefined ? { assigned_company_id: form.assigned_company_id || null } : {}),
     }

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addDays, format } from 'date-fns'
-import { axisDragDelta, createTimelineAxis, fitAxisWindow, readFoldedRanges, FOLD_WIDTH } from '../src/lib/utils/timelineAxis.ts'
+import { axisDateAtX, axisDragDelta, createDragDateRange, createTimelineAxis, fitAxisWindow, readFoldedRanges, FOLD_WIDTH } from '../src/lib/utils/timelineAxis.ts'
 import { timelineColumns } from '../src/lib/utils/timelineColumns.ts'
 import { barLabelLayout, readBarPreferences } from '../src/lib/utils/barAppearance.ts'
 
@@ -90,4 +90,27 @@ test('labels avoid the collapsed marker and retain their alignment', () => {
   assert.deepEqual(barLabelLayout(1000, 'left', 0, 0, viewport), { width: 300, left: 0, textAlign: 'left' })
   assert.deepEqual(barLabelLayout(1000, 'right', 0, 0, viewport), { width: 488, left: 312, textAlign: 'right' })
   assert.deepEqual(barLabelLayout(1000, 'center', 0, 0, viewport), { width: 488, left: 312, textAlign: 'center' })
+})
+
+test('axisDateAtX and createDragDateRange map column bounds and drag directions', () => {
+  const axis = createTimelineAxis(start, 30, 40, [])
+  assert.equal(axisDateAtX(axis, 0), '2026-11-01')
+  assert.equal(axisDateAtX(axis, 39), '2026-11-01')
+  assert.equal(axisDateAtX(axis, 40), '2026-11-02')
+  assert.equal(axisDateAtX(axis, -5), '2026-10-31')
+
+  const forward = createDragDateRange(axisDateAtX(axis, 35), axisDateAtX(axis, 165))
+  assert.deepEqual(forward, { start: '2026-11-01', end: '2026-11-05' })
+
+  const backward = createDragDateRange(axisDateAtX(axis, 165), axisDateAtX(axis, 10))
+  assert.deepEqual(backward, { start: '2026-11-01', end: '2026-11-05' })
+
+  const singleDay = createDragDateRange(axisDateAtX(axis, 85), axisDateAtX(axis, 115))
+  assert.deepEqual(singleDay, { start: '2026-11-03', end: '2026-11-03' })
+
+  const foldedAxis = createTimelineAxis(start, 30, 20, folded)
+  assert.deepEqual(
+    createDragDateRange(axisDateAtX(foldedAxis, foldedAxis.xAtDay(8) + 15), axisDateAtX(foldedAxis, foldedAxis.xAtDay(20) + 10)),
+    { start: '2026-11-09', end: '2026-11-21' },
+  )
 })

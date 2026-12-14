@@ -8,8 +8,13 @@ import { readGanttSeparators, type GanttSeparator } from './ganttSeparators.ts'
 import { readFoldedRanges, type FoldedDateRange } from './timelineAxis.ts'
 
 export const BAR_STYLES = {
-  standard: '標準', rounded: '角丸', striped: 'ストライプ', line: '線',
+  standard: 'バー', rounded: '角丸', striped: 'ストライプ', line: '線',
 } as const
+export const BAR_PATTERNS = { light: '薄塗り', outline: '枠線のみ', striped: '斜線入り' } as const
+export type BarPattern = keyof typeof BAR_PATTERNS
+export function resolvedBarPattern(appearance: { style?: BarStyle; barPattern?: BarPattern }): BarPattern {
+  return appearance.barPattern ?? (appearance.style === 'striped' ? 'striped' : 'light')
+}
 export const LINE_PATTERNS = {
   solid: '実線', wavy: '波線', dotted: '点線', dashed: '破線',
 } as const
@@ -21,7 +26,7 @@ export type LabelAlignment = keyof typeof LABEL_ALIGNMENTS
 export type BarStyle = keyof typeof BAR_STYLES
 export type LinePattern = keyof typeof LINE_PATTERNS
 export type LineEndCap = keyof typeof LINE_END_CAPS
-export type BarAppearance = MilestoneAppearance & { color: string | null; style: BarStyle; linePattern?: LinePattern; lineEndCap?: LineEndCap; showDates?: boolean; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
+export type BarAppearance = MilestoneAppearance & { color: string | null; style: BarStyle; barPattern?: BarPattern; linePattern?: LinePattern; lineEndCap?: LineEndCap; showDates?: boolean; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
 export type BarPreferences = { scheduleAnchorTaskId?: string | null; cellTextStyles?: CellTextStyles; defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; milestoneDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings; calendarStyle?: CalendarStyleSettings }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
 export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
@@ -46,6 +51,7 @@ function readAppearance(value: unknown): Partial<BarAppearance> {
     if (validBarStyle(value.style)) result.style = value.style
     else if (value.style === 'square' || value.style === 'outline') result.style = 'standard'
   }
+  if ('barPattern' in value && typeof value.barPattern === 'string' && Object.hasOwn(BAR_PATTERNS, value.barPattern)) result.barPattern = value.barPattern as BarPattern
   if ('linePattern' in value) {
     if (validLinePattern(value.linePattern)) result.linePattern = value.linePattern
     else if (value.linePattern === 'double') result.linePattern = 'solid'
@@ -85,7 +91,7 @@ export function resolveBarAppearance(preferences: BarPreferences, task: { id: st
 export function barLineColor(color: string) {
   return color
 }
-export function barSurface(color: string, style: BarStyle) {
+export function barSurface(color: string, style: BarStyle, barPattern?: BarPattern) {
   if (style === 'line') return {
     borderRadius: 0,
     backgroundColor: 'transparent',
@@ -93,19 +99,20 @@ export function barSurface(color: string, style: BarStyle) {
     backgroundImage: `linear-gradient(to bottom, transparent calc(100% - 3px), ${barLineColor(color)} calc(100% - 3px), ${barLineColor(color)} calc(100% - 1px), transparent calc(100% - 1px))`,
     border: 'none',
   }
+  const pattern = resolvedBarPattern({ style, barPattern })
   return {
     borderRadius: style === 'rounded' ? 999 : 4,
-    backgroundColor: color + '33',
-    backgroundImage: style === 'striped' ? `repeating-linear-gradient(135deg, ${color}33 0px, ${color}33 5px, ${color}66 5px, ${color}66 10px)` : undefined,
+    backgroundColor: pattern === 'outline' ? 'transparent' : color + '33',
+    backgroundImage: pattern === 'striped' ? `repeating-linear-gradient(135deg, ${color}33 0px, ${color}33 5px, ${color}66 5px, ${color}66 10px)` : undefined,
     border: `1.5px solid ${color}`,
   }
 }
 
-export function groupBarSurface(color: string, style: BarStyle) {
-  return style === 'standard' ? {
+export function groupBarSurface(color: string, style: BarStyle, barPattern?: BarPattern) {
+  return style === 'standard' && barPattern === undefined ? {
     backgroundColor: color,
     clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)',
-  } : barSurface(color, style)
+  } : barSurface(color, style, barPattern)
 }
 
 export function setGroupVisibility(preferences: BarPreferences, groupIds: readonly string[], hidden: boolean): BarPreferences {

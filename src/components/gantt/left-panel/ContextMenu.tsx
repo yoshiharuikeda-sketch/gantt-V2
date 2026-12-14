@@ -5,6 +5,7 @@ import { useT } from '@/components/i18n/LocaleController'
 // ─── ContextMenu ──────────────────────────────────────────────────────────────
 
 interface ContextMenuProps {
+  insertRows?: boolean
   sideTask?: boolean
   onToggleSideTask?: () => void
   cellFormatting?: React.ReactNode
@@ -30,6 +31,7 @@ interface ContextMenuProps {
 }
 
 export function ContextMenu({
+  insertRows = true,
   sideTask,
   onToggleSideTask,
   cellFormatting,
@@ -54,6 +56,20 @@ export function ContextMenu({
   onDeleteRow,
 }: ContextMenuProps) {
   const t = useT()
+  const [showRowInsertion, setShowRowInsertion] = useState(insertRows)
+  useEffect(() => {
+    const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
+    const update = (event: KeyboardEvent) => setShowRowInsertion(!(isMac ? event.metaKey : event.ctrlKey))
+    const reset = () => setShowRowInsertion(true)
+    window.addEventListener('keydown', update, true)
+    window.addEventListener('keyup', update, true)
+    window.addEventListener('blur', reset)
+    return () => {
+      window.removeEventListener('keydown', update, true)
+      window.removeEventListener('keyup', update, true)
+      window.removeEventListener('blur', reset)
+    }
+  }, [])
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
   const menuRef = useRef<HTMLDivElement>(null)
@@ -89,8 +105,15 @@ export function ContextMenu({
     label: sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task'),
     onClick: onToggleSideTask, disabled: !canEdit, dividerAfter: true,
   })
-  if (onInsertSeparatorAbove) menuItems.push({ label: t('区切り行を上に挿入', 'Insert separator above'), onClick: onInsertSeparatorAbove, disabled: false })
-  if (onInsertSeparatorBelow) menuItems.push({ label: t('区切り行を下に挿入', 'Insert separator below'), onClick: onInsertSeparatorBelow, disabled: false, dividerAfter: true })
+  if (showRowInsertion) {
+    menuItems.push(
+      { label: t('行を上に挿入', 'Insert row above'), onClick: onInsertAbove, disabled: !canEdit },
+      { label: t('行を下に挿入', 'Insert row below'), onClick: onInsertBelow, disabled: !canEdit, dividerAfter: true },
+    )
+  } else {
+    if (onInsertSeparatorAbove) menuItems.push({ label: t('区切り行を上に挿入', 'Insert separator above'), onClick: onInsertSeparatorAbove, disabled: false })
+    if (onInsertSeparatorBelow) menuItems.push({ label: t('区切り行を下に挿入', 'Insert separator below'), onClick: onInsertSeparatorBelow, disabled: false, dividerAfter: true })
+  }
 
   if (hasRowClipboard) {
     // When row clipboard is active, show paste-insert options at the top
@@ -110,8 +133,6 @@ export function ContextMenu({
   }
 
   menuItems.push(
-    { label: t('行を上に挿入', 'Insert row above'), onClick: onInsertAbove, disabled: !canEdit },
-    { label: t('行を下に挿入', 'Insert row below'), onClick: onInsertBelow, disabled: !canEdit },
     { label: t('コピー', 'Copy'), shortcut: 'Ctrl+C', onClick: onCopy, disabled: !canEdit },
     { label: t('切り取り', 'Cut'), shortcut: 'Ctrl+X', onClick: onCut, disabled: !canEdit },
     { label: t('貼り付け', 'Paste'), shortcut: 'Ctrl+V', onClick: onPaste, disabled: false },

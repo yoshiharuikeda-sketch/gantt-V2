@@ -573,3 +573,20 @@ test('PDF calendarStyle validates presets and renders weekend shading, weekdays,
   const opsWithout = Buffer.from(decodePDFRawStream(contentsWithout.lookup(0, PDFRawStream)).decode()).toString().toLowerCase()
   assert.ok(!opsWithout.includes(`<${encode('土')}>`), 'weekday label must be omitted when showWeekdays is false')
 })
+
+test('PDF distinguishes light, outline and hatched bars while retaining progress fills', async () => {
+  const operators: Record<string, string> = {}
+  for (const barPattern of ['light', 'outline', 'striped'] as const) {
+    const bytes = await renderSchedulePdf({ project: { name: 'Pattern', client_name: null, project_number: null }, versionName: 'Test', tasks,
+      settings: { ...config, taskIds: ['child'], showTodayLine: false },
+      appearance: { ...DEFAULT_BAR_PREFERENCES, tasks: { child: { style: 'standard', barPattern } } } })
+    const contents = (await PDFDocument.load(bytes)).getPage(0).node.Contents()
+    assert.ok(contents instanceof PDFArray)
+    operators[barPattern] = Buffer.from(decodePDFRawStream(contents.lookup(0, PDFRawStream)).decode()).toString()
+  }
+  const fills = (value: string) => (value.match(/\nf\n/g) ?? []).length
+  const segments = (value: string) => (value.match(/ l\n/g) ?? []).length
+  assert.equal(fills(operators.light), fills(operators.outline) + 1)
+  assert.ok(fills(operators.outline) > 0)
+  assert.ok(segments(operators.striped) > segments(operators.light))
+})

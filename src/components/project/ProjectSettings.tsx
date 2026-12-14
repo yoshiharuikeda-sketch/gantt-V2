@@ -71,6 +71,7 @@ export function ProjectSettings({
   const [infoClientName, setInfoClientName] = useState(project.client_name ?? '')
   const [infoProjectNumber, setInfoProjectNumber] = useState(project.project_number ?? '')
   const [infoStartDate, setInfoStartDate] = useState(project.start_date ?? '')
+  const [reviewDays, setReviewDays] = useState(project.progress_review_days === null ? '' : String(project.progress_review_days ?? 7))
   const [infoEndDate, setInfoEndDate] = useState(project.end_date ?? '')
   const [infoLoading, setInfoLoading] = useState(false)
   const [infoError, setInfoError] = useState<string | null>(null)
@@ -89,12 +90,6 @@ export function ProjectSettings({
   const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set())
   const [globalError, setGlobalError] = useState<string | null>(null)
 
-  // ベンダー招待フォーム
-  const [vendorEmail, setVendorEmail] = useState('')
-  const [vendorInviting, setVendorInviting] = useState(false)
-  const [vendorError, setVendorError] = useState<string | null>(null)
-  const [vendorSuccess, setVendorSuccess] = useState<string | null>(null)
-
   const updateTask = useTaskStore((s) => s.updateTask)
   const setStoreMembers = useProjectStore((s) => s.setMembers)
 
@@ -105,40 +100,6 @@ export function ProjectSettings({
     setPendingInvites(json.pending ?? [])
     setMembers(json.data)
     setStoreMembers(json.data)
-  }
-
-  async function handleVendorInvite() {
-    if (!vendorEmail.trim()) return
-    setVendorInviting(true)
-    setVendorError(null)
-    setVendorSuccess(null)
-    try {
-      // 登録済みユーザーは参加、未登録ユーザーは登録待ちにする。
-      const postRes = await fetch('/api/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          project_id: project.id,
-          email: vendorEmail.trim(),
-          role: 'vendor',
-        }),
-      })
-      const postJson = await postRes.json() as { error?: string; pending?: boolean }
-      if (!postRes.ok) throw new Error(
-        (postJson.error) ?? t('招待に失敗しました', 'Failed to send invitation')
-      )
-
-      setVendorEmail('')
-      setVendorSuccess(postJson.pending
-        ? t('登録待ちとして保存しました。同じメールアドレスでアカウント登録すると参加できます。', 'Saved as pending. They can join after registering an account with the same email address.')
-        : t('ベンダーを追加しました。「タスク割当」で担当タスクを設定できます。', 'Vendor added. You can assign tasks under "Task Assignment".'))
-      await refreshMembers()
-    } catch (err) {
-      console.error('Vendor invite failed:', err)
-      setVendorError(err instanceof Error ? err.message : t('招待に失敗しました', 'Failed to send invitation'))
-    } finally {
-      setVendorInviting(false)
-    }
   }
 
   async function handleRoleChange(memberId: string, newRole: UserRole) {
@@ -222,6 +183,7 @@ export function ProjectSettings({
       setInfoError(t('プロジェクト名は必須です', 'Project name is required'))
       return
     }
+    if (reviewDays !== '' && (!Number.isInteger(Number(reviewDays)) || Number(reviewDays) < 1 || Number(reviewDays) > 3650)) { setInfoError(t('再確認日数は1〜3650日で入力してください。', 'Enter 1–3650 days.')); return }
     setInfoLoading(true)
     setInfoError(null)
     setInfoSuccess(null)
@@ -230,6 +192,7 @@ export function ProjectSettings({
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          progress_review_days: reviewDays === '' ? null : Number(reviewDays),
           name: infoName.trim(),
           description: infoDescription || null,
           color: infoColor,
@@ -242,6 +205,7 @@ export function ProjectSettings({
       const json = await res.json() as { error?: string; data?: Project }
       if (!res.ok) throw new Error(json.error ?? t('保存に失敗しました', 'Failed to save'))
       if (json.data) {
+        setReviewDays(json.data.progress_review_days === null ? '' : String(json.data.progress_review_days ?? 7))
         setInfoName(json.data.name)
         if (useProjectStore.getState().currentProject?.id === project.id) useProjectStore.getState().setCurrentProject(json.data)
         setInfoDescription(json.data.description ?? '')
@@ -471,6 +435,11 @@ export function ProjectSettings({
                 />
               </div>
             </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="progress-review-days">{t('進捗の再確認までの日数', 'Days before progress review')}</Label>
+              <Input id="progress-review-days" type="number" min={1} max={3650} step={1} value={reviewDays} onChange={event => setReviewDays(event.target.value)} placeholder={t('通知しない', 'Disabled')} />
+              <p className="text-xs text-muted-foreground">{t('初期値は7日。空欄にすると通知しません。未完了タスクの進捗率・遅延日数を薄字で表示し、再確認を促します。', 'Default: 7 days. Leave blank to disable. Old progress and delay reports for unfinished tasks appear dimmed with a review indicator.')}</p>
+            </div>
             {infoError && (
               <p className="text-sm text-destructive">{infoError}</p>
             )}
@@ -542,38 +511,14 @@ export function ProjectSettings({
                     setMembers(previous => previous.map(member => member.id === updated.id ? { ...member, ...updated } : member))
                     setStoreMembers(useProjectStore.getState().members.map(member => member.id === updated.id ? { ...member, ...updated } : member))
                   }} onRemove={handleDelete} deletingIds={deletingIds} />
-                {permissions.canInviteMembers && (
-                <div className="border rounded-lg p-3 space-y-2">
-                  <h3 className="font-medium text-sm">{t('ベンダー招待', 'Invite Vendor')}</h3>
-                  <form className="flex gap-2" onSubmit={event => { event.preventDefault(); void handleVendorInvite() }}>
-                    <Input type="email" required aria-label={t('ベンダーのメールアドレス', 'Vendor email address')}
-                      placeholder={t('メールアドレス', 'Email address')} value={vendorEmail}
-                      onChange={event => setVendorEmail(event.target.value)} />
-                    <Button type="submit" disabled={vendorInviting || !vendorEmail.trim()}>
-                      {vendorInviting ? t('処理中...', 'Sending...') : t('招待', 'Invite')}
-                    </Button>
-                  </form>
-                  <p className="text-xs text-muted-foreground">
-                    {t('登録済みの方はすぐに参加します。未登録の方は登録待ちになります。メールは自動送信されません。', 'Registered users join immediately. Unregistered users are saved as pending. No email is sent automatically.')}
-                  </p>
-                  <Button variant="outline" size="sm" onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(`${window.location.origin}/register`)
-                      setVendorSuccess(t('登録用URLをコピーしました。相手に共有してください。', 'Registration URL copied. Share it with the recipient.'))
-                    } catch { setVendorError(t('URLをコピーできませんでした。', 'Failed to copy URL.')) }
-                  }}>{t('登録用URLをコピー', 'Copy Registration URL')}</Button>
-                  {pendingInvites.filter(i => i.role === 'vendor').map(invite => (
-                    <div key={invite.id} className="flex items-center justify-between gap-2 text-sm">
-                      <span className="truncate">{invite.email}</span><Badge variant="secondary">{t('登録待ち', 'Pending')}</Badge>
-                    </div>
-                  ))}
-                  {vendorError && (
-                    <p className="text-sm text-destructive">{vendorError}</p>
-                  )}
-                  {vendorSuccess && (
-                    <p className="text-sm text-green-600">{vendorSuccess}</p>
-                  )}
-                </div>
+                {permissions.canManageMembers && companyManagementAvailable && (
+                  <div className="border rounded-lg p-3 space-y-2">
+                    <ProjectDirectorySharing vendorOnly projectId={project.id} companies={companies} endDate={project.end_date} onMembersChanged={refreshMembers} />
+                    <p className="text-xs text-muted-foreground">{t('ベンダーは専用リンクで参加します。アカウント登録・サインインは不要です。台帳の社外メンバーを選び、担当会社と利用終了日時を指定してください。', 'Vendors join via a dedicated link without registering or signing in. Select an external directory contact, assigned company, and expiration.')}</p>
+                    {pendingInvites.filter(i => i.role === 'vendor').map(invite => (
+                      <p key={invite.id} className="text-xs text-muted-foreground">{invite.email} {t('：旧方式の登録待ち。専用リンクで招待し直してください。', ': Pending legacy invitation. Invite again using a dedicated link.')}</p>
+                    ))}
+                  </div>
                 )}
               </TabsContent>
             </Tabs>

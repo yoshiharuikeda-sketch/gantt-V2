@@ -8,12 +8,12 @@ export type GuestLink = {
   revoked_at: string | null; name: string; email: string; active: boolean
 }
 export type GuestTask = {
-  id: string; parent_task_id: string | null; name: string; description: string | null
-  start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; status: string
+  id: string; parent_task_id: string | null; is_side_task?: boolean; name: string; description: string | null
+  start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; progress_reported_at?: string | null; status: string
   version: number; display_order: number; scope_id: string | null; editable: boolean; can_create: boolean; wbs?: string
 }
 export type GuestData = {
-  project: { id: string; name: string }; name: string; email: string; tasks: GuestTask[]
-  requests: { id: string; name: string; message: string | null; due_date: string | null; status: string; responded_email: string | null }[]
+  project: { id: string; name: string; progress_review_days?: number | null }; name: string; email: string; tasks: GuestTask[]
+  requests: { id: string; name: string; message: string | null; due_date: string | null; status: string; responded_email: string | null; responded_at?: string | null }[]
   history: { id: string; email: string; operation: string; task_name: string; created_at: string; restored_at: string | null; can_restore: boolean }[]
 }

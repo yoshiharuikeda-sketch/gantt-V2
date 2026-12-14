@@ -336,3 +336,47 @@ test('inserting between normal tasks preserves hidden side-task order through pe
   assert.equal(f.session.tasks.find(task => task.id === 'inserted')?.is_side_task, true)
   assert.deepEqual([...buildTaskPanelWbs(f.session.tasks)], numbers)
 })
+
+test('progress and delay synchronize in one saved edit and undo restores both values and report time', async () => {
+  const f = fixture([task('a', { progress: 20, delay_days: 3, progress_reported_at: null })])
+  await f.request('PATCH', { id: 'a', version: 1, progress: 50 })
+  const reported = f.session.tasks[0].progress_reported_at
+  assert.ok(reported)
+  const calculatedDelay = f.session.tasks[0].delay_days
+  assert.notEqual(calculatedDelay, 3)
+  await f.settle()
+  assert.equal(f.db.get('a')?.delay_days, calculatedDelay)
+  f.history.undo()
+  await f.settle()
+  assert.equal(f.db.get('a')?.progress, 20)
+  assert.equal(f.db.get('a')?.delay_days, 3)
+  assert.equal(f.db.get('a')?.progress_reported_at, null)
+  f.history.redo()
+  await f.settle()
+  assert.equal(f.db.get('a')?.progress_reported_at, reported)
+  await f.session.refresh()
+  assert.equal(f.session.tasks[0].progress, 50)
+  assert.equal(f.session.tasks[0].delay_days, calculatedDelay)
+})
+
+test('phase progress patches save and reload, and all child reports undo and redo as one command', async () => {
+  const original = [task('phase'), task('a', { parent_task_id: 'phase' }), task('b', { parent_task_id: 'phase' })]
+  const f = fixture(original)
+  const at = '2026-12-14T00:00:00.000Z'
+  await f.session.patchMany([
+    { id: 'a', progress: 100, delay_days: 9, progress_reported_at: at },
+    { id: 'b', progress: 40, delay_days: 12, progress_reported_at: at },
+  ])
+  await f.settle()
+  assert.deepEqual(['a', 'b'].map(id => f.db.get(id)?.progress), [100, 40])
+  await f.session.refresh()
+  assert.deepEqual(f.visible().filter(t => t.id !== 'phase').map(t => t.progress), [100, 40])
+  f.history.undo()
+  assert.deepEqual(f.visible().filter(t => t.id !== 'phase').map(t => [t.progress, t.delay_days ?? null, t.progress_reported_at ?? null]), [[0, null, null], [0, null, null]])
+  assert.equal(f.history.canUndo, false)
+  await f.settle()
+  f.history.redo()
+  await f.settle()
+  assert.deepEqual(['a', 'b'].map(id => [f.db.get(id)?.progress, f.db.get(id)?.progress_reported_at]), [[100, at], [40, at]])
+  assert.equal(f.db.get('phase')?.progress, 0)
+})

@@ -34,3 +34,27 @@ test('project edit controls follow vendor grants and stay locked for unknown met
   assert.equal(derivePermissions('owner', null, []).canEdit, true)
   assert.equal(derivePermissions('editor', null, []).canEdit, true)
 })
+
+test('previous update uses the latest completion, excluding pending and cancelled requests', async () => {
+  const { latestCompletedUpdate } = await import('../src/lib/utils/vendorUpdateRequest.ts')
+  assert.equal(latestCompletedUpdate([]), null)
+  assert.equal(latestCompletedUpdate([
+    { status: 'completed', responded_at: '2026-12-10T00:00:00Z' },
+    { status: 'cancelled', responded_at: '2026-12-12T00:00:00Z' },
+    { status: 'pending', responded_at: null },
+    { status: 'completed', responded_at: '2026-12-11T00:00:00Z' },
+  ]), '2026-12-11T00:00:00Z')
+})
+
+test('pending indicators and completion controls use only the target company pending recipient', async () => {
+  const { pendingCompanyUpdates } = await import('../src/lib/utils/vendorUpdateRequest.ts')
+  const request = { name: '月次報告', due_date: '2026-12-18', recipients: [
+    { id: 'a', company_id: 'company-a', status: 'pending' },
+    { id: 'b', company_id: 'company-b', status: 'completed' },
+    { id: 'c', company_id: 'company-c', status: 'cancelled' },
+    { id: 'legacy', company_id: null, status: 'pending' },
+  ] }
+  assert.deepEqual(pendingCompanyUpdates([request], 'company-a'), [{ id: 'a', name: '月次報告', due_date: '2026-12-18' }])
+  for (const company of ['company-b', 'company-c', 'other', null, undefined]) assert.deepEqual(pendingCompanyUpdates([request], company), [])
+  assert.deepEqual(pendingCompanyUpdates([{ ...request, recipients: [{ ...request.recipients[0], status: 'completed' }] }], 'company-a'), [])
+})

@@ -20,8 +20,8 @@ import { useRealtimeProject } from '@/hooks/useRealtimeProject'
 import GanttChart from '@/components/gantt/GanttChart'
 import { ReportView } from '@/components/snapshot/ReportView'
 import { TaskSheet } from '@/components/sheet/TaskSheet'
-import { Eye, EyeOff, GanttChartSquare, History, Settings, Table2 } from 'lucide-react'
-import { useProjectViewState } from '@/hooks/useProjectViewState'
+import { ChevronRight, Layers2, Settings } from 'lucide-react'
+import { VendorPreviousUpdate } from '@/components/vendor/VendorPreviousUpdate'
 import { VendorUpdateControl } from '@/components/update-request/VendorUpdateControl'
 import Link from 'next/link'
 import { BaselineToggle } from '@/components/gantt/BaselineToggle'
@@ -62,8 +62,6 @@ export function ProjectView({
   const setPermissions = useProjectStore((s) => s.setPermissions)
   const setSnapshots = useSnapshotStore((s) => s.setSnapshots)
   const viewMode = useUiStore((s) => s.viewMode)
-  const [hideCompleted, setHideCompleted] = useProjectViewState('hide-completed', false)
-  const setViewMode = useUiStore((s) => s.setViewMode)
   const permissions = useProjectStore((s) => s.permissions)
   const storeProjectId = useProjectStore((s) => s.currentProject?.id)
   const reportMode = !!initialBaselineId
@@ -141,20 +139,7 @@ export function ProjectView({
           </p>}
           <h2 className="truncate text-lg font-semibold text-slate-900">{project.name}</h2>
         </div>
-
-        <div className="project-action-bar flex w-full flex-wrap items-center gap-2">
-          {!reportMode && <button type="button" onClick={() => setViewMode(viewMode === 'gantt' ? 'sheet' : 'gantt')}
-            aria-label={viewMode === 'gantt' ? t('シートビューに切替', 'Switch to sheet view') : t('ガントチャートに切替', 'Switch to Gantt chart')}
-            className="inline-flex h-8 w-36 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500">
-            {viewMode === 'gantt' ? <><Table2 aria-hidden="true" className="h-4 w-4 shrink-0" />{t('シートビュー', 'Sheet View')}</> : <><GanttChartSquare aria-hidden="true" className="h-4 w-4 shrink-0" />{t('ガントチャート', 'Gantt Chart')}</>}
-          </button>}
-          {!reportMode && <button type="button" aria-pressed={hideCompleted} onClick={() => setHideCompleted(value => !value)}
-            className={`inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 ${hideCompleted ? 'border-indigo-300 bg-indigo-50 text-indigo-700' : 'border-border bg-background text-foreground hover:bg-muted'}`}>
-            {hideCompleted ? <Eye aria-hidden="true" className="h-4 w-4" /> : <EyeOff aria-hidden="true" className="h-4 w-4" />}
-            {hideCompleted ? t('完了タスクを表示', 'Show completed tasks') : t('完了タスクを非表示', 'Hide completed tasks')}
-          </button>}
           <div className="ml-auto flex flex-wrap items-center gap-2">
-          <div id="project-display-settings" className="empty:hidden" />
           <ProjectMenuActions>
           {permissions?.canAccessSettings && (
             <Link
@@ -173,7 +158,7 @@ export function ProjectView({
             <PdfExportDialog />
             {canSaveVersion && <BaselineToggle />}
           </ProjectMenuActions>
-          {latestBaseline && <div role="group" aria-label={t('最新の版', 'Latest version')} className="version-actions flex min-w-0 max-w-full items-center overflow-hidden border border-indigo-200 bg-indigo-50 text-indigo-900 dark:border-indigo-400/40 dark:bg-indigo-400/15 dark:text-indigo-100">
+          {members.find(member => member.user_id === currentUser.id)?.role === 'vendor' ? <VendorPreviousUpdate projectId={project.id} /> : latestBaseline && <div role="group" aria-label={t('最新の版', 'Latest version')} className="version-actions flex min-w-0 max-w-full items-center overflow-hidden rounded-full bg-indigo-50/80 text-indigo-700 dark:bg-indigo-400/10 dark:text-indigo-200">
             {latestBaseline && (
               <Tooltip>
                 <TooltipTrigger
@@ -181,19 +166,20 @@ export function ProjectView({
                     permissions?.canCreateSnapshot ? (
                       <Link
                         href={`/projects/${project.id}/snapshots`}
-                        className="inline-flex min-w-0 max-w-full items-center gap-2 px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500"
+                        className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-full px-3.5 py-2 transition-colors hover:bg-indigo-100/70 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500 dark:hover:bg-indigo-400/15"
                       />
                     ) : (
                       <span
                         tabIndex={0}
-                        className="inline-flex min-w-0 max-w-full items-center gap-2 px-3 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500"
+                        className="inline-flex min-w-0 max-w-full items-center gap-2 rounded-full px-3.5 py-2 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-indigo-500"
                       />
                     )
                   }
                 >
-                  <History aria-hidden="true" className="size-3.5 shrink-0" />
-                  <span className="shrink-0 text-[10px] font-medium opacity-75">{t('最新の版', 'Latest version')}</span>
-                  <span className="max-w-56 truncate text-sm font-bold">{latestBaseline.name}</span>
+                  <Layers2 aria-hidden="true" className="size-4 shrink-0" />
+                  <span className="shrink-0 text-xs opacity-80">{t('最新の版', 'Latest version')}</span>
+                  <span className="min-w-0 max-w-56 truncate text-sm font-medium tracking-wide">{latestBaseline.name}</span>
+                  {permissions?.canCreateSnapshot && <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 opacity-60" />}
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
                   <span>{t(`保存日時：${latestBaselineTime}`, `Saved: ${latestBaselineTime}`)}</span>
@@ -202,8 +188,8 @@ export function ProjectView({
             )}
           </div>}
           </div>
-        </div>
       </div>
+      <div id={`vendor-update-banner-${project.id}`} className="shrink-0 empty:hidden" />
       <EditSaveStatus projectId={project.id} />
       <div className="min-h-0 flex-1 overflow-hidden">
         {reportMode && canReport ? (

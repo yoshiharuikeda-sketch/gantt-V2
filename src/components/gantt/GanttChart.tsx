@@ -1,5 +1,7 @@
 'use client'
 
+import { ProjectDisplayControls } from '@/components/project/ProjectDisplayControls'
+
 import { updateCellTextStyles } from '@/lib/utils/cellTextStyle'
 import { toLayoutPixels } from '@/lib/utils/appZoom'
 import { TASK_PANEL_FONT_FAMILIES } from '@/lib/utils/ganttTextSettings'
@@ -8,7 +10,6 @@ import './gantt-text.css'
 import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from 'react'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
-import { ProjectMenuActions } from '@/components/layout/HeaderActionsMenu'
 import { ScheduleShiftDialog } from './ScheduleShiftDialog'
 import { GanttPeriodPicker, type GanttDateRange } from './GanttPeriodPicker'
 import { Undo2, Redo2, IndentIncrease, IndentDecrease, Minus, Plus, SlidersHorizontal } from 'lucide-react'
@@ -51,6 +52,7 @@ import { confirmParentDates } from '@/lib/confirmParentDates'
 import { saveHierarchy } from '@/lib/taskHierarchyClient'
 import { syncVerticalScroll } from '@/lib/utils/syncVerticalScroll'
 import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
+import { canEditAssignedTask, canMoveVendorHierarchy } from '@/lib/utils/taskResponsibility'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import type { ZoomLevel } from '@/types'
 
@@ -67,7 +69,6 @@ export function GanttChart() {
   const locale = useLocale()
   const t = useT()
   const filteredTasks = useVisibleTasks()
-  const [showSideTasks, setShowSideTasks] = useProjectViewState('show-side-tasks', false)
   const dayWidth = useUiStore((s) => s.dayWidth)
   const zoomLevel: ZoomLevel = dayWidth >= 28 ? 'day' : dayWidth >= 7 ? 'week' : 'month'
   const ganttColumns = useUiStore((s) => s.ganttColumns)
@@ -167,6 +168,7 @@ export function GanttChart() {
     }
   }, [initializeLeftWidth])
   const isDraggingPanel = useRef(false)
+  const [contentWidthLimit, setContentWidthLimit] = useState<number | null>(null)
 
   // `measuredLeftWidth` tracks the actual rendered width of the left panel so that
   // GanttLeftPanel receives the correct `containerWidth` from the very first render,
@@ -204,10 +206,13 @@ export function GanttChart() {
   const hierarchyPlans = useMemo(() => {
     const result: Partial<Record<HierarchyDirection, ReturnType<typeof planHierarchy>>> = {}
     for (const direction of ['indent', 'outdent'] as const) {
-      try { result[direction] = planHierarchy(storeTasks, selectedTaskIds, direction) } catch { /* unavailable operation */ }
+      try {
+        const positions = planHierarchy(storeTasks, selectedTaskIds, direction)
+        if (permissions?.role !== 'vendor' || canMoveVendorHierarchy(currentUserId, storeTasks, positions)) result[direction] = positions
+      } catch { /* unavailable operation */ }
     }
     return result
-  }, [storeTasks, selectedTaskIds])
+  }, [storeTasks, selectedTaskIds, permissions, currentUserId])
   const changeHierarchy = async (direction: HierarchyDirection) => {
     if (!currentProject || activeCellRef.current || hierarchyBusyRef.current) return
     const positions = hierarchyPlans[direction]
@@ -360,7 +365,7 @@ export function GanttChart() {
       onMouseMove(e)
       if (isDraggingPanel.current) {
         const delta = toLayoutPixels(e.clientX - dragStartX.current)
-        const next = Math.min(MAX_LEFT_PANEL_WIDTH, Math.max(MIN_LEFT_PANEL_WIDTH, dragStartWidth.current + delta))
+        const next = Math.min(contentWidthLimit ?? MAX_LEFT_PANEL_WIDTH, MAX_LEFT_PANEL_WIDTH, Math.max(MIN_LEFT_PANEL_WIDTH, dragStartWidth.current + delta))
         setLeftWidth(next, false)
       }
     }
@@ -375,7 +380,7 @@ export function GanttChart() {
       window.removeEventListener('mousemove', handleMouseMove)
       window.removeEventListener('mouseup', handleMouseUp)
     }
-  }, [onMouseMove, onMouseUp, leftWidth, recordLeftWidth, setLeftWidth])
+  }, [onMouseMove, onMouseUp, leftWidth, recordLeftWidth, setLeftWidth, contentWidthLimit])
 
   // Sync vertical scroll.
   // leftGridRef points to the inner scrollable div inside GanttLeftPanel (gridRef there).
@@ -508,18 +513,16 @@ export function GanttChart() {
       {/* Top bar */}
       <div className="workspace-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="xs" aria-pressed={showSideTasks}
-            title={t('先頭に !! または ！！ を付けて入力するとサイドタスクになります。', 'Start a task name with !! to create a side task.')}
-            onClick={() => setShowSideTasks(value => !value)}>
-            {t('サイドタスクを表示', 'Show side tasks')}{showSideTasks ? ' ✓' : ''}
-          </Button>
+          <ProjectDisplayControls />
+
+
           {activeBarIds.length > 0 && <>
             <span className="text-xs" role="status">{t(`${activeBarIds.length}件選択中`, `${activeBarIds.length} selected`)}</span>
             <Button variant="outline" size="xs" disabled={!canEditAppearance} onClick={() => setBulkAppearanceOpen(true)}>{t('見た目を変更', 'Edit appearance')}</Button>
             <Button variant="ghost" size="xs" onClick={() => setSelectedBarIds([])}>{t('選択解除', 'Clear selection')}</Button>
           </>}
           {activeBarIds.length > 0 && <span className="workspace-border mx-1 h-5 border-l" aria-hidden="true" />}
-          {(permissions?.role === 'owner' || permissions?.role === 'editor') && <>
+          {(permissions?.role === 'owner' || permissions?.role === 'editor' || permissions?.role === 'vendor') && <>
             <span className="inline-flex" title={t('階層を上げる', 'Outdent')}>
             <Button variant="outline" size="icon-sm" aria-label={t('階層を上げる', 'Outdent')} disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
               onMouseDown={e => e.preventDefault()} onClick={() => void changeHierarchy('outdent')} title={t('階層を上げる', 'Outdent')}>
@@ -551,6 +554,8 @@ export function GanttChart() {
           >
             <Redo2 className="h-3.5 w-3.5" />
           </Button>
+          {appearanceKey && <Button ref={appearanceButtonRef} variant="outline" size="sm" aria-expanded={appearanceOpen} aria-controls="bar-appearance-panel"
+            onClick={() => setAppearanceOpen(open => !open)}><SlidersHorizontal className="size-3.5" />{t('表示設定', 'Appearance')}</Button>}
 
         </div>
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
@@ -576,10 +581,7 @@ export function GanttChart() {
             disabled={dayWidth >= ZOOM_WIDTHS[ZOOM_WIDTHS.length - 1] || draggingTaskId !== null} onClick={() => changeZoom(1)}>
             <Plus className="h-3.5 w-3.5" />
           </Button>
-          <ProjectMenuActions targetId="project-display-settings">
-          {appearanceKey && <Button ref={appearanceButtonRef} variant="outline" size="sm" aria-expanded={appearanceOpen} aria-controls="bar-appearance-panel"
-            onClick={() => setAppearanceOpen(open => !open)}><SlidersHorizontal className="size-3.5" />{t('表示設定', 'Appearance')}</Button>}
-          </ProjectMenuActions>
+
         </div>
       </div>
 
@@ -598,7 +600,7 @@ export function GanttChart() {
             ;(leftPanelRef as React.MutableRefObject<HTMLDivElement | null>).current = node
           }}
           className="gantt-task-panel flex-shrink-0 bg-white z-10 overflow-y-auto overflow-x-auto"
-          style={{ width: leftWidth, maxWidth: '65%', scrollbarWidth: 'none' }}
+          style={{ width: contentWidthLimit === null ? leftWidth : Math.min(leftWidth, contentWidthLimit), maxWidth: '65%', scrollbarWidth: 'none' }}
         >
           <GanttLeftPanel
             cellTextStyles={preferences.cellTextStyles}
@@ -629,6 +631,7 @@ export function GanttChart() {
             onEditingChange={onEditingChange}
             onSelectedRowsChange={setSelectedTaskIds}
             containerWidth={measuredLeftWidth}
+            onContentWidthLimitChange={setContentWidthLimit}
             members={members}
             outerScrollRef={leftGridRef}
             onRowCountChange={setLeftRowCount}
@@ -755,11 +758,16 @@ export function GanttChart() {
                   style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}>
                   <CollapsedPhaseBar selectedIds={activeBarIds} preferences={preferences} onBarContextMenu={openBarMenu} tasks={leaves} axis={axis} rowHeight={ROW_HEIGHT} />
                 </div>
-                if (!task.start_date || !task.end_date) return null
 
                 const isDragging = draggingTaskId === task.id
                 const displayStart = isDragging && ghostDates ? ghostDates.start : task.start_date
                 const displayEnd = isDragging && ghostDates ? ghostDates.end : task.end_date
+                const canCreateBar = (!displayStart || !displayEnd) &&
+                  task.children.length === 0 &&
+                  (permissions !== null && currentUserId !== null
+                    ? canEditAssignedTask(permissions.role, currentUserId, task, storeTasks)
+                    : (permissions?.canEdit ?? false))
+                if ((!displayStart || !displayEnd) && !canCreateBar) return null
 
                 return (
                   <div
@@ -767,19 +775,33 @@ export function GanttChart() {
                     className="absolute left-0 right-0"
                     style={{ top: visualRow * ROW_HEIGHT, height: ROW_HEIGHT }}
                   >
-                    <GanttBar
-                      selected={activeBarIds.includes(task.id)}
-                      preferences={preferences}
-                      onBarContextMenu={openBarMenu}
-                      task={task}
-                      axis={axis}
-                      rowHeight={ROW_HEIGHT}
-                      displayStart={displayStart}
-                      displayEnd={displayEnd}
-                      isDragging={isDragging}
-                      permissions={permissions}
-                      onDragStart={onMouseDown}
-                    />
+                    {displayStart && displayEnd ? (
+                      <GanttBar
+                        selected={activeBarIds.includes(task.id)}
+                        preferences={preferences}
+                        onBarContextMenu={openBarMenu}
+                        task={task}
+                        axis={axis}
+                        rowHeight={ROW_HEIGHT}
+                        displayStart={displayStart}
+                        displayEnd={displayEnd}
+                        isDragging={isDragging}
+                        permissions={permissions}
+                        onDragStart={onMouseDown}
+                      />
+                    ) : (
+                      <div
+                        data-gantt-create-row={task.id}
+                        aria-label={t(
+                          task.name ? `${task.name}の期間をドラッグして入力` : 'ドラッグして期間を入力',
+                          task.name ? `Drag to set dates for ${task.name}` : 'Drag to set dates',
+                        )}
+                        className={`absolute inset-0 z-[2] cursor-crosshair ${
+                          draggingTaskId === null ? 'hover:bg-slate-900/[0.03] dark:hover:bg-white/[0.04]' : ''
+                        }`}
+                        onMouseDown={(e) => { if (e.button === 0) onMouseDown(e, task, 'create') }}
+                      />
+                    )}
                   </div>
                 )
               })}

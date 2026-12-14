@@ -1,5 +1,13 @@
 'use client'
 
+import { ProjectDisplayControls } from '@/components/project/ProjectDisplayControls'
+
+import { useWbsColumnWidth } from '@/hooks/useWbsColumnWidth'
+import { ProgressReviewValue } from '@/components/task/ProgressReviewValue'
+import { VendorRequestIcon } from '@/components/vendor/VendorRequestIcon'
+import { VendorTaskLock } from '@/components/vendor/VendorTaskLock'
+import { TaskResponsibleName } from '@/components/task/TaskResponsibleName'
+
 import { sideTaskInput, SIDE_TASK_TEXT_STYLE } from '@/lib/utils/sideTasks'
 
 
@@ -244,7 +252,9 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
   if (!isEditing) {
     return (
       <span className={`block w-full h-full px-2 py-1 text-sm leading-5 ${meta.wrapText ? 'whitespace-normal break-words' : 'truncate'}`}>
+        {column.id === 'name' && <VendorTaskLock task={row.original} />}
         {String(info.getValue() ?? '')}
+        {column.id === 'name' && <VendorRequestIcon task={row.original} />}
       </span>
     )
   }
@@ -317,7 +327,7 @@ function EditableProgressCell({ info }: { info: CellContext<Task, number | null 
   if (!isEditing) {
     return (
       <span className={`block w-full h-full px-2 py-1 text-sm leading-5 ${meta.wrapText ? 'whitespace-normal break-words' : ''}`}>
-        {column.id === 'delay_days' ? formatDelayDays(info.getValue()) : `${info.getValue()}%`}
+        <ProgressReviewValue task={row.original}>{column.id === 'delay_days' ? formatDelayDays(info.getValue()) : `${info.getValue()}%`}</ProgressReviewValue>
       </span>
     )
   }
@@ -429,7 +439,7 @@ function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClic
     return (
       <TableRow className={isEven ? 'bg-white' : 'bg-slate-50/60'}>
         {/* Row number cell — empty rows have no WBS number */}
-        <td className="p-0 border border-dashed border-slate-300 h-9 w-9 text-center text-xs text-gray-400 select-none" />
+        <td className="p-0 border border-dashed border-slate-300 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums" />
         <TableCell className="border border-dashed border-slate-300 p-0 h-9 ring-2 ring-inset ring-indigo-500 bg-white" colSpan={1}>
           <input
             ref={inputRef}
@@ -456,14 +466,14 @@ function EmptyRow({ colSpan, rowIndex, isEditing, selectedColumnId, onDoubleClic
   }
 
   // Render each column cell individually so clicks can identify which column was clicked
-  const columnIds = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'progress', 'delay_days', 'updated_at'] as const
+  const columnIds = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'progress', 'delay_days', 'vendor', 'updated_at'] as const
   return (
     <TableRow
       className={isEven ? 'bg-white' : 'bg-slate-50/60'}
       onDoubleClick={onDoubleClick}
     >
       {/* Row number cell — empty rows have no WBS number */}
-      <td className="p-0 border border-dashed border-slate-300 h-9 w-9 text-center text-xs text-gray-400 select-none" />
+      <td className="p-0 border border-dashed border-slate-300 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums" />
       {columnIds.slice(0, colSpan).map((colId) => {
         const isSelected = selectedColumnId === colId
         return (
@@ -500,7 +510,6 @@ export function TaskSheet() {
   const currentProject = useProjectStore((s) => s.currentProject)
   const filteredTasks = useVisibleTasks()
   const numberingTasks = useVisibleTasks(true)
-  const [showSideTasks, setShowSideTasks] = useProjectViewState('show-side-tasks', false)
   const tasks = useMemo(() => orderHierarchy(aggregateTaskDates(filteredTasks)), [filteredTasks])
   const [sorting, setSorting] = useProjectViewState<SortingState>('sheet-sorting', [])
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
@@ -763,7 +772,7 @@ export function TaskSheet() {
           break
         case 'delay_days': {
           const days = parseDelayDays(rawInput)
-          if (days === undefined || days === (task.delay_days ?? null)) return
+          if (days === undefined) return
           beforeValue = task.delay_days ?? null
           afterValue = days
           patch.delay_days = days
@@ -771,7 +780,7 @@ export function TaskSheet() {
         }
         case 'progress': {
           const n = Math.min(100, Math.max(0, parseInt(rawInput, 10)))
-          if (isNaN(n) || n === task.progress) return
+          if (isNaN(n)) return
           beforeValue = task.progress
           afterValue = n
           patch.progress = n
@@ -1442,6 +1451,11 @@ export function TaskSheet() {
       header: t('遅延日数（＋遅延／−前倒し）', 'Delay days (+ late / − early)'),
       cell: info => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground">—</span> : <EditableProgressCell info={info} />,
     }),
+    columnHelper.display({
+      id: 'vendor',
+      header: t('担当', 'Responsible'),
+      cell: info => <span className="block px-2 py-1"><TaskResponsibleName task={info.row.original} /></span>,
+    }),
     columnHelper.accessor('updated_at', {
       header: t('更新日', 'Updated'),
       cell: (info) => (
@@ -1484,6 +1498,8 @@ export function TaskSheet() {
     [numberingTasks, phases]
   )
 
+  const { width: wbsWidth, probe: wbsProbe, probeText: wbsProbeText } = useWbsColumnWidth(wbsNumberMap.values())
+
   // Number of empty rows to display so that task rows + empty rows = at least 20.
   // Extra rows are appended by the "+ 10行追加" button.
   const MIN_TOTAL_ROWS = 20
@@ -1495,9 +1511,11 @@ export function TaskSheet() {
   emptyRowCountRef.current = emptyRowCount
 
   return (
-    <div className="flex min-h-0 flex-col h-full">
+    <div className="flex min-h-0 flex-col h-full" style={{ '--wbs-width': `${wbsWidth}px` } as React.CSSProperties}>
+      <span ref={wbsProbe} aria-hidden="true" className="pointer-events-none invisible absolute whitespace-nowrap text-xs tabular-nums">{wbsProbeText}</span>
       {/* Toolbar */}
       <div className="flex items-center gap-2 px-3 py-2 border-b border-slate-200 bg-white flex-shrink-0">
+        <ProjectDisplayControls />
         <button
           type="button"
           disabled={!canUndo}
@@ -1518,10 +1536,6 @@ export function TaskSheet() {
         >
           <Redo2 className="h-3.5 w-3.5" />
         </button>
-        <button type="button" aria-pressed={showSideTasks} title={t('先頭に !! または ！！ を付けて入力するとサイドタスクになります。', 'Start a task name with !! to create a side task.')} onClick={() => setShowSideTasks(value => !value)}
-          className="inline-flex items-center gap-1 text-xs px-2 py-1 rounded border border-slate-300 text-slate-600 hover:bg-slate-100">
-          {t('サイドタスクを表示', 'Show side tasks')}{showSideTasks ? ' ✓' : ''}
-        </button>
       </div>
       {/* tabIndex makes the div focusable so it can receive keyboard events for selected-cell navigation */}
       <div
@@ -1535,7 +1549,7 @@ export function TaskSheet() {
           {table.getHeaderGroups().map((headerGroup) => (
             <TableRow key={headerGroup.id} className="bg-slate-50">
               {/* Row number column header */}
-              <TableHead className="border border-slate-300 px-1 py-2 text-xs font-semibold text-slate-400 bg-slate-50 select-none w-9 text-center">
+              <TableHead className="border border-slate-300 px-1 py-2 text-xs font-semibold text-slate-400 bg-slate-50 select-none whitespace-nowrap text-center" style={{ width: 'var(--wbs-width, 36px)', minWidth: 'var(--wbs-width, 36px)' }}>
                 #
               </TableHead>
               {headerGroup.headers.map((header) => {
@@ -1609,7 +1623,8 @@ export function TaskSheet() {
               >
                 {/* Row number cell — clicking selects the entire row; dragging extends the range */}
                 <td
-                  className="p-0 border border-slate-200 h-9 w-9 text-center text-xs text-gray-400 select-none px-1 cursor-pointer hover:bg-indigo-100"
+                  style={{ minWidth: 'var(--wbs-width, 36px)' }}
+                  className="p-0 border border-slate-200 h-9 text-center text-xs text-gray-400 select-none whitespace-nowrap tabular-nums px-1 cursor-pointer hover:bg-indigo-100"
                   onMouseDown={(e) => {
                     if (e.button !== 0) return
                     // Prevent text selection during drag

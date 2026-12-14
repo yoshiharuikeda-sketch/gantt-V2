@@ -36,6 +36,13 @@ export function initializeTaskEdits(projectId: string, tasks: Task[], userId?: s
 
 export function taskEditSession(projectId: string) { return sessions.get(projectId) }
 
+export function patchTasks(patches: (Partial<Task> & Pick<Task, 'id'>)[]) {
+  const projectId = useProjectStore.getState().currentProject?.id
+  if (!projectId) return Promise.reject(new Error('プロジェクトが選択されていません。'))
+  const session = sessions.get(projectId) ?? initializeTaskEdits(projectId, useTaskStore.getState().tasks)
+  return session.patchMany(patches)
+}
+
 export function taskRequest(input: string, init: RequestInit): Promise<Response> {
   const projectId = useProjectStore.getState().currentProject?.id
   if (!projectId) return Promise.reject(new Error('プロジェクトが選択されていません。'))

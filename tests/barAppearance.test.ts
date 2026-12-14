@@ -236,3 +236,15 @@ test('line patterns and end caps persist, inherit, reject invalid values, and co
   assert.ok(wave.includes(' Q '))
   assert.equal(wavyLinePath(10, 10, 5), '')
 })
+
+test('bar patterns persist and inherit without changing progress or line appearance', () => {
+  const preferences = readBarPreferences({ defaults: { color: '#123456', style: 'standard', barPattern: 'outline' }, tasks: { a: { barPattern: 'striped' }, invalid: { barPattern: '__proto__' } } })
+  assert.equal(resolveBarAppearance(preferences, { id: 'other', status: 'in_progress' }).barPattern, 'outline')
+  assert.equal(resolveBarAppearance(preferences, { id: 'a', status: 'in_progress' }).barPattern, 'striped')
+  assert.equal(preferences.tasks.invalid.barPattern, undefined)
+  assert.deepEqual(readBarPreferences(JSON.parse(JSON.stringify(preferences))), preferences)
+  assert.equal(barSurface('#123456', 'standard', 'outline').backgroundColor, 'transparent')
+  assert.ok(barSurface('#123456', 'standard', 'striped').backgroundImage?.includes('repeating-linear-gradient'))
+  assert.equal(barSurface('#123456', 'standard', 'light').backgroundColor, '#12345633')
+  assert.deepEqual(barSurface('#123456', 'line', 'outline'), barSurface('#123456', 'line'))
+})

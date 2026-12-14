@@ -65,6 +65,10 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    if (body.role === 'vendor') {
+      return NextResponse.json({ error: 'ベンダーは専用リンクで招待してください。' }, { status: 400 })
+    }
+
     // owner のみメンバー招待可
     const { data: isOwner } = await supabase.rpc('is_project_member', {
       p_project_id: body.project_id,
@@ -136,6 +140,10 @@ export async function PATCH(req: NextRequest) {
     })
     if (!isOwner) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
+
+    if (body.role === 'vendor' && currentMember.data.role !== 'vendor') {
+      return NextResponse.json({ error: 'ベンダーは専用リンクで招待してください。' }, { status: 400 })
     }
 
     if (currentMember.data.role === 'vendor' && body.role !== undefined && body.role !== 'vendor') {

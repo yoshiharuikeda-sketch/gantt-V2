@@ -30,6 +30,7 @@ export type Profile = {
 }
 
 export type Project = {
+  progress_review_days?: number | null
   id: string
   name: string
   title?: string | null
@@ -91,6 +92,7 @@ export type Task = {
   end_date: string | null
   progress: number
   delay_days?: number | null
+  progress_reported_at?: string | null
   status: TaskStatus
   display_order: number
   dependencies: string[]

@@ -54,7 +54,7 @@ export async function POST(req: NextRequest) {
         project_id: body.project_id, name: body.name ?? '',
         parent_task_id: body.parent_task_id ?? null, phase_id: body.phase_id ?? null,
         description: body.description, start_date: body.start_date, end_date: body.end_date,
-        status: body.status, progress: body.progress, delay_days: body.delay_days, display_order: body.display_order,
+        status: body.status, progress: body.progress, delay_days: body.delay_days, progress_reported_at: body.progress_reported_at, display_order: body.display_order,
         dependencies: body.dependencies ?? [], updated_by: user.id,
       }
       if (body.id) data.id = body.id
@@ -76,7 +76,7 @@ export async function PATCH(req: NextRequest) {
     const body = await req.json() as TaskUpdate & { id: string; version: number }
     if (!body.id || !Number.isInteger(body.version)) return NextResponse.json({ error: 'id and version are required' }, { status: 400 })
     if ('parent_task_id' in body) return NextResponse.json({ error: '階層は階層変更操作から更新してください。' }, { status: 400 })
-    const allowed = ['is_side_task', 'name', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'status', 'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order']
+    const allowed = ['is_side_task', 'name', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'progress_reported_at', 'status', 'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order']
     const updates = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key))) as TaskUpdate
     const data = await updateTask(supabase, body.id, { ...updates, updated_by: user.id }, body.version)
     const versions = await getTaskMutationVersions(supabase, [data])

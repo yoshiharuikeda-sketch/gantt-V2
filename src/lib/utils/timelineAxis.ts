@@ -79,3 +79,13 @@ export function fitAxisWindow(axis: TimelineAxis, from: number, to: number, view
 export function axisDragDelta(axis: TimelineAxis, fromX: number, toX: number) {
   return Math.round(axis.dayAtX(toX) - axis.dayAtX(fromX))
 }
+
+export function axisDateAtX(axis: TimelineAxis, x: number): string {
+  // Use floor + small epsilon so any pointer position inside a day column maps to that day.
+  const dayOffset = Math.floor(axis.dayAtX(x) + 1e-9)
+  return format(addDays(axis.start, dayOffset), 'yyyy-MM-dd')
+}
+
+export function createDragDateRange(anchorDate: string, targetDate: string): { start: string; end: string } {
+  return anchorDate <= targetDate ? { start: anchorDate, end: targetDate } : { start: targetDate, end: anchorDate }
+}

@@ -11,10 +11,10 @@ const COLUMNS: { key: GanttColKey; ja: string; en: string }[] = [
   { key: 'name', ja: 'タスク名（常に表示）', en: 'Task Name (always visible)' },
   { key: 'start_date', ja: '開始日', en: 'Start Date' },
   { key: 'end_date', ja: '終了日', en: 'End Date' },
-  { key: 'assignee', ja: '担当', en: 'Assignee' },
+  { key: 'assignee', ja: '担当者', en: 'Assignee' },
   { key: 'delay_days', ja: '遅延日数（＋遅延／−前倒し）', en: 'Delay days (+ late / − early)' },
   { key: 'progress', ja: '進捗率', en: 'Progress' },
-  { key: 'vendor', ja: 'ベンダー', en: 'Vendor' },
+  { key: 'vendor', ja: '担当', en: 'Responsible' },
   { key: 'updated_at', ja: '更新日', en: 'Updated' },
 ]
 const STORAGE_KEY = 'gantt-visible-columns'
@@ -27,7 +27,8 @@ export function GanttColumnMenu({ disabled, children }: { disabled: boolean; chi
     try {
       const value = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null')
       if (!value || !Array.isArray(value.columns)) return
-      useUiStore.getState().setGanttColumns(COLUMNS.filter(col => col.key === 'name' || value.columns.includes(col.key)).map(col => col.key), false)
+      const savedColumns = value.columns.filter((key: unknown): key is GanttColKey => COLUMNS.some(col => col.key === key))
+      useUiStore.getState().setGanttColumns(savedColumns, false)
       useUiStore.getState().setShowGanttWbs(value.showWbs !== false, false)
     } catch { /* Keep defaults when storage is unavailable or invalid. */ }
   }, [])
@@ -45,7 +46,7 @@ export function GanttColumnMenu({ disabled, children }: { disabled: boolean; chi
       <div className="px-2 py-1 text-xs font-semibold text-muted-foreground">{t('表示列', 'Visible columns')}</div>
       <DropdownMenuCheckboxItem checked={showWbs} disabled={disabled} closeOnClick={false} onCheckedChange={checked => update(columns, checked)}>{t('WBS（行番号）', 'WBS (Row #)')}</DropdownMenuCheckboxItem>
       {COLUMNS.map(col => <DropdownMenuCheckboxItem key={col.key} checked={columns.includes(col.key)} disabled={disabled || col.key === 'name'} closeOnClick={false}
-        onCheckedChange={checked => update(COLUMNS.filter(item => item.key === 'name' || (item.key === col.key ? checked : columns.includes(item.key))).map(item => item.key), showWbs)}>
+        onCheckedChange={checked => update(checked ? [...columns, col.key] : columns.filter(key => key !== col.key), showWbs)}>
         {t(col.ja, col.en)}
       </DropdownMenuCheckboxItem>)}
     </DropdownMenuContent>

@@ -109,7 +109,7 @@ export function CollapsedPhaseBar({ preferences, onBarContextMenu, tasks, axis, 
           height: barHeight,
           ...(isLine
             ? { borderRadius: 0, backgroundColor: 'transparent', border: 'none', color: barLineColor(appearance.color) }
-            : barSurface(appearance.color, appearance.style)),
+            : barSurface(appearance.color, appearance.style, appearance.barPattern)),
         }}>
         {!isLine && progressWidth > 0 && (
           <div

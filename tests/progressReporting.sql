@@ -1,0 +1,32 @@
+begin;
+create temp table review_users as select role,gen_random_uuid() id from unnest(array['owner','editor','viewer']) role;
+grant select on review_users to authenticated;
+insert into auth.users(id,email,raw_user_meta_data,email_confirmed_at) select id,'review-'||id||'@example.invalid','{}',now() from review_users;
+do $$ begin if to_regclass('public.app_members') is not null then execute 'insert into public.app_members(user_id,kind) select id,''internal'' from review_users'; end if; end $$;
+create temp table review_fixture as select gen_random_uuid() project,gen_random_uuid() leaf;
+grant select on review_fixture to authenticated;
+insert into public.projects(id,name,owner_id) select project,'Review fixture',id from review_fixture,review_users where role='owner';
+insert into public.project_members(project_id,user_id,role) select project,id,role from review_fixture,review_users;
+select set_config('request.jwt.claim.sub',id::text,true) from review_users where role='editor';
+set local role authenticated;
+do $$ begin
+  if (select progress_review_days from public.projects where id=(select project from review_fixture))<>7 then raise exception 'FAIL default review days'; end if;
+  update public.projects set progress_review_days=3 where id=(select project from review_fixture);
+  if not found then raise exception 'FAIL editor configure'; end if;
+  begin update public.projects set progress_review_days=0 where id=(select project from review_fixture); raise exception 'FAIL invalid threshold'; exception when check_violation then null; end;
+  update public.projects set progress_review_days=null where id=(select project from review_fixture);
+end $$;
+insert into public.tasks(id,project_id,name,progress,delay_days,progress_reported_at) select leaf,project,'Reported',50,1,'2026-12-06T03:00:00Z' from review_fixture;
+update public.tasks set name='Renamed' where id=(select leaf from review_fixture);
+do $$ begin if (select progress_reported_at from public.tasks where id=(select leaf from review_fixture))<>'2026-12-06T03:00:00Z'::timestamptz then raise exception 'FAIL unrelated edit refresh'; end if; end $$;
+reset role;
+select set_config('request.jwt.claim.sub',id::text,true) from review_users where role='viewer';
+set local role authenticated;
+do $$ begin
+  update public.projects set progress_review_days=5 where id=(select project from review_fixture);
+  if found then raise exception 'FAIL viewer configure'; end if;
+  update public.tasks set progress_reported_at=now() where id=(select leaf from review_fixture);
+  if found then raise exception 'FAIL viewer confirm'; end if;
+end $$;
+reset role;
+rollback;

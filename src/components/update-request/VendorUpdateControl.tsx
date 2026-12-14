@@ -1,14 +1,27 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { MemberWithProfile, ProjectVendorCompany, VendorUpdateRequestWithRecipients } from '@/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { formatLocalizedDate, formatLocalizedDateTime } from '@/lib/i18n/locale'
+import { useTaskStore } from '@/store/taskStore'
+import { buildTaskPanelWbs } from '@/lib/utils/taskRowWbs'
+import { orderHierarchy } from '@/lib/utils/taskHierarchy'
 import { useProjectStore } from '@/store/projectStore'
+import { pendingCompanyUpdates } from '@/lib/utils/vendorUpdateRequest'
+import { VendorUpdateBanner } from '@/components/vendor/VendorUpdateBanner'
+import { ProjectMenuActions } from '@/components/layout/HeaderActionsMenu'
+import { useVendorUpdateStore } from '@/store/vendorUpdateStore'
+import { taskEditSession } from '@/lib/taskMutationClient'
+import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { Send } from 'lucide-react'
 
+
+const idle = { pending: 0, error: null }
+const idleSnapshot = () => idle
+const subscribeIdle = () => () => {}
 
 interface Props {
   projectId: string
@@ -17,9 +30,16 @@ interface Props {
   members: MemberWithProfile[]
 }
 
-export function VendorUpdateControl({ projectId, role, members }: Props) {
+export function VendorUpdateControl({ projectId, userId, role, members }: Props) {
   const locale = useLocale()
   const t = useT()
+  const tasks = useTaskStore(state => state.tasks)
+  const companyTasks = useMemo(() => {
+    const rows = orderHierarchy(tasks.filter(task => task.project_id === projectId))
+    const numbers = buildTaskPanelWbs(rows)
+    const parents = new Set(rows.flatMap(task => task.parent_task_id ? [task.parent_task_id] : []))
+    return rows.filter(task => task.assigned_company_id).map(task => ({ id: task.id, companyId: task.assigned_company_id, name: task.name, wbs: numbers.get(task.id) ?? '', hasChildren: parents.has(task.id) }))
+  }, [tasks, projectId])
   const [open, setOpen] = useState(false)
   const [companies, setCompanies] = useState<ProjectVendorCompany[]>([])
   const [guestCompanyIds, setGuestCompanyIds] = useState<string[]>([])
@@ -33,6 +53,10 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
   const [dueDate, setDueDate] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const session = taskEditSession(projectId)
+  const saveStatus = useSyncExternalStore(session?.subscribe ?? subscribeIdle, session?.snapshot ?? idleSnapshot, idleSnapshot)
+  const appearance = useBarAppearanceStore(state => state.status[projectId])
+  const unsaved = saveStatus.pending > 0 || !!saveStatus.error || !!appearance?.saving || !!appearance?.error
   const signature = useRef('')
   const canManage = role === 'owner' || role === 'editor'
   const enabled = canManage || role === 'vendor'
@@ -44,6 +68,7 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
     if (signal?.aborted) return
     setGuestCompanyIds(json.guestCompanyIds ?? [])
     setRequests(json.data)
+    useVendorUpdateStore.getState().setRequests(projectId, userId, json.data)
     setCompanies(json.companies ?? [])
     setCompanyId(json.companyId ?? null)
     useProjectStore.getState().setVendorCompanies(json.companies ?? [])
@@ -54,7 +79,7 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
       signature.current = next
       window.dispatchEvent(new Event('vendor-update-change'))
     }
-  }, [projectId, t])
+  }, [projectId, userId, t])
 
   useEffect(() => {
     if (!enabled) return
@@ -98,6 +123,8 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
   }
 
   async function finish(id: string, action: 'complete' | 'cancel') {
+    const currentSave = taskEditSession(projectId)?.snapshot()
+    if (busy || (action === 'complete' && (unsaved || (currentSave?.pending ?? 0) > 0 || currentSave?.error))) return
     setBusy(true); setError(''); setNotice('')
     try {
       const res = await fetch('/api/vendor-update-requests', {
@@ -106,15 +133,19 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
       const json = await res.json() as { error?: string }
       if (!res.ok) throw new Error(json.error ?? t('処理に失敗しました。', 'Action failed.'))
       window.dispatchEvent(new Event('vendor-update-change'))
-      setNotice(action === 'complete' ? t('会社の更新完了を通知しました。引き続き編集できます。', 'Notified completion for your company. You can continue editing.') : t('依頼を取り消しました。', 'Request cancelled.'))
+      setNotice(action === 'complete' ? t('更新完了を通知しました。現在は閲覧のみです。', 'Completion notified. The schedule is now read-only.') : t('依頼を取り消しました。', 'Request cancelled.'))
       await refresh()
     } catch (err) { setError(err instanceof Error ? err.message : t('処理に失敗しました。', 'Action failed.')) }
     finally { setBusy(false) }
   }
 
   return <>
+    {role === 'vendor' && <ProjectMenuActions targetId={`vendor-update-banner-${projectId}`}><VendorUpdateBanner
+      requests={pendingCompanyUpdates(requests, companyId)}
+      disabled={busy || !loaded} unsaved={unsaved} notice={notice} error={error} onComplete={id => { void finish(id, 'complete') }}
+    /></ProjectMenuActions>}
     {role === 'vendor' && <span className="text-xs text-slate-500" role="status">
-      {!loaded ? t('編集権限を確認中', 'Checking edit permissions') : ownPending ? t('会社への更新依頼があります', 'Your company has a pending update request') : t('担当範囲はいつでも編集できます', 'You can edit your assigned scope anytime')}
+      {!loaded ? t('編集権限を確認中', 'Checking edit permissions') : ownPending ? t('会社への更新依頼があります', 'Your company has a pending update request') : t('現在は閲覧のみです。更新リクエストをお待ちください', 'Read-only. Please wait for an update request')}
     </span>}
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={<Button variant="outline" size="sm"><Send aria-hidden="true" className="size-4" />{t('更新リクエスト', 'Update Requests')}{pending.length > 0 ? t(` (${pending.length}件)`, ` (${pending.length})`) : ''}</Button>} />
@@ -134,15 +165,27 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
           </label>
           <fieldset disabled={busy || !loaded} className="space-y-2">
             <legend className="mb-2 text-sm font-medium">{t('送信先の会社', 'Recipient Companies')}</legend>
-            {companies.map(company => <label key={company.id} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={selected.includes(company.id)} disabled={pendingVendorIds.has(company.id) || !hasParticipants(company.id)}
-                onChange={e => setSelected(prev => e.target.checked ? [...prev, company.id] : prev.filter(id => id !== company.id))} />
-              {company.name}{pendingVendorIds.has(company.id) && <span className="text-xs text-slate-500">{t('依頼中', 'Pending')}</span>}
-              {!hasParticipants(company.id) && <span className="text-xs text-slate-500">{t('参加者なし', 'No members')}</span>}
-            </label>)}
+            {companies.map(company => {
+              const assignedTasks = companyTasks.filter(task => task.companyId === company.id)
+              return <label key={company.id} className="flex items-start gap-2 rounded-md border border-border p-3 text-sm">
+                <input type="checkbox" className="mt-1 shrink-0" checked={selected.includes(company.id)} disabled={pendingVendorIds.has(company.id) || !hasParticipants(company.id)}
+                  onChange={e => setSelected(prev => e.target.checked ? [...prev, company.id] : prev.filter(id => id !== company.id))} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-2">{company.name}
+                    {pendingVendorIds.has(company.id) && <span className="text-xs text-slate-500">{t('依頼中', 'Pending')}</span>}
+                    {!hasParticipants(company.id) && <span className="text-xs text-slate-500">{t('参加者なし', 'No members')}</span>}
+                  </span>
+                  <span className="mt-1 block space-y-1 text-xs text-muted-foreground">
+                    {assignedTasks.length ? assignedTasks.map(task => <span key={task.id} className="block break-words">
+                      {task.wbs && <span className="mr-2 whitespace-nowrap tabular-nums">{task.wbs}</span>}{task.name || t('名称未設定', 'Untitled')}{task.hasChildren && <span className="ml-1">{t('（配下を含む）', '(including subtasks)')}</span>}
+                    </span>) : <span>{t('担当タスク未設定', 'No tasks assigned')}</span>}
+                  </span>
+                </span>
+              </label>
+            })}
             {!companies.length && <p className="text-xs text-slate-500">{t('会社が未設定です。設定画面で会社と所属を設定してください。', 'No companies configured. Set up companies and memberships in Project Settings.')}</p>}
           </fieldset>
-          <p className="text-xs text-slate-500">{t('依頼は会社単位で管理します。一人が完了すると会社の依頼が完了します。完了後も担当範囲の編集は可能です。', 'Requests are tracked per company. When one member marks it complete, it completes for the company. Editing assigned tasks remains available afterward.')}</p>
+          <p className="text-xs text-slate-500">{t('依頼は会社単位で管理します。一人が完了すると会社の依頼が完了します。完了後は閲覧のみになります。', 'Requests are tracked per company. When one member marks it complete, it completes for the company. After completion, the schedule becomes read-only.')}</p>
           <Button type="submit" disabled={busy || !loaded || !name.trim() || selected.length === 0 || selected.some(id => pendingVendorIds.has(id))}>
             {busy ? t('処理中…', 'Sending…') : t('更新を依頼する', 'Send Update Request')}
           </Button>
@@ -164,7 +207,7 @@ export function VendorUpdateControl({ projectId, role, members }: Props) {
               {recipient.responded_at && <time className="text-xs text-slate-500">{formatLocalizedDateTime(recipient.responded_at, locale)}</time>}
               {recipient.status === 'pending' && (canManage
                 ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void finish(recipient.id, 'cancel')}>{t('依頼を取り消す', 'Cancel Request')}</Button>
-                : recipient.company_id !== null && recipient.company_id === companyId && <Button size="sm" disabled={busy} onClick={() => void finish(recipient.id, 'complete')}>{t('編集完了を通知', 'Mark Complete')}</Button>)}
+                : recipient.company_id !== null && recipient.company_id === companyId && <Button size="sm" disabled={busy || unsaved} onClick={() => { if (window.confirm(t('更新完了を通知します。', 'Notify completion.'))) void finish(recipient.id, 'complete') }}>{t('編集完了を通知', 'Mark Complete')}</Button>)}
             </div>)}
           </article>)}
         </div>

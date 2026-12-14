@@ -27,3 +27,21 @@ export function parseVendorUpdateRequest(value: unknown) {
     dueDate: typeof body.due_date === 'string' ? body.due_date : undefined,
   }
 }
+
+export function latestCompletedUpdate(recipients: { status: string; responded_at?: string | null }[]): string | null {
+  return recipients.reduce<string | null>((latest, recipient) => {
+    const date = recipient.responded_at
+    if (recipient.status !== 'completed' || !date || !Number.isFinite(Date.parse(date))) return latest
+    return !latest || Date.parse(date) > Date.parse(latest) ? date : latest
+  }, null)
+}
+
+export function pendingCompanyUpdates(requests: {
+  name: string; due_date: string | null
+  recipients: { id: string; company_id: string | null; status: string }[]
+}[], companyId: string | null | undefined): { id: string; name: string; due_date: string | null }[] {
+  if (!companyId) return []
+  return requests.flatMap(request => request.recipients
+    .filter(recipient => recipient.company_id === companyId && recipient.status === 'pending')
+    .map(recipient => ({ id: recipient.id, name: request.name, due_date: request.due_date })))
+}

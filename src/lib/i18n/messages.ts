@@ -48,10 +48,10 @@ export function roleLabel(role: string, locale: Locale): string {
 
 export function barStyleLabel(style: BarStyle, locale: Locale): string {
   const labels: Record<BarStyle, { ja: string; en: string }> = {
-    standard: { ja: '標準', en: 'Standard' },
+    standard: { ja: 'バー', en: 'Bar' },
     rounded: { ja: '角丸', en: 'Rounded' },
     striped: { ja: 'ストライプ', en: 'Striped' },
-    line: { ja: '直線', en: 'Line' },
+    line: { ja: '線', en: 'Line' },
   }
   return labels[style][locale]
 }

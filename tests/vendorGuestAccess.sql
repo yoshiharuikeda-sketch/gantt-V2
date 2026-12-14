@@ -1,5 +1,6 @@
 -- Run after 027 or 028 in a disposable DB. Test Auth users and all fixtures roll back.
 begin;
+select set_config('guest.test.window',case when position('更新リクエスト中のみ編集できます。' in pg_get_functiondef('public.vendor_guest_action(text,text,jsonb)'::regprocedure))>0 then 'on' else 'off' end,true);
 create temp table guest_fixture_users as select gen_random_uuid() id from generate_series(1,2);
 insert into auth.users(id,email,raw_user_meta_data,email_confirmed_at)
 select id,'guest-fixture-'||id::text||'@example.invalid','{}',now() from guest_fixture_users;
@@ -32,6 +33,7 @@ update public.project_vendor_companies set view_task_ids=array[(select outside f
 select set_config('request.jwt.claim.sub',owner::text,true) from guest_test;
 set local role authenticated;
 select public.manage_vendor_links(project,'issue',jsonb_build_object('contact_id',contact,'company_id',company,'expires_at',now()+interval '30 days','token_hash',repeat('a',64))) from guest_test;
+do $$ begin if current_setting('guest.test.window')='on' then perform public.create_vendor_update_request(project,'Initial window',array[company]) from guest_test; end if; end $$;
 do $$ declare f record; begin select * into f from guest_test;
   if (select count(*) from public.member_directory where id=f.contact)<>1 then raise exception 'Directory owner read failed'; end if;
   begin perform public.vendor_guest_action(repeat('b',64),'read','{}'); raise exception 'FAIL authenticated guest RPC'; exception when insufficient_privilege then null; end;
@@ -85,6 +87,14 @@ declare f record; result jsonb; id uuid; v integer; history uuid; versions jsonb
     perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'delay_days',null));
   end if;
   select version into v from public.tasks where tasks.id=id;
+  if exists(select 1 from information_schema.columns where table_name='tasks' and column_name='progress_reported_at') then
+    select version into v from public.tasks where tasks.id=id;
+    perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'progress',40,'delay_days',2,'progress_reported_at','2026-12-06T03:00:00Z'));
+    result:=pg_temp.guest_act('read');
+    if not exists(select 1 from jsonb_array_elements(result->'tasks') x where x->>'id'=id::text and (x->>'progress_reported_at')::timestamptz='2026-12-06T03:00:00Z'::timestamptz) then raise exception 'FAIL guest report timestamp'; end if;
+    if (result->'project'->>'progress_review_days')::integer<>7 then raise exception 'FAIL guest threshold'; end if;
+    select version into v from public.tasks where tasks.id=id;
+  end if;
   begin perform pg_temp.guest_act('update',jsonb_build_object('id',id,'version',v,'assigned_company_id',f.company2)); raise exception 'FAIL assignment escalation'; exception when insufficient_privilege then null; end;
   begin perform pg_temp.guest_act('move',jsonb_build_object('id',id,'version',v,'parent_task_id',f.sibling)); raise exception 'FAIL move outside'; exception when insufficient_privilege then null; end;
   begin perform pg_temp.guest_act('move',jsonb_build_object('id',id,'version',v,'parent_task_id',f.other_anchor)); raise exception 'FAIL move to other assigned root'; exception when insufficient_privilege then null; end;
@@ -116,20 +126,44 @@ do $$ begin
 end $$;
 select set_config('request.jwt.claim.sub',owner::text,true) from guest_test;
 set local role authenticated;
+do $$ begin if current_setting('guest.test.window')='on' then perform public.finish_vendor_update_request(id,'cancel') from public.vendor_update_recipients where project_id=(select project from guest_test) and status='pending'; end if; end $$;
 select public.create_vendor_update_request(project,'Please update',array[company]) from guest_test;
 reset role;
 select set_config('request.jwt.claim.sub','',true);
 set local role service_role;
 do $$ declare f record; r uuid; v integer; begin select * into f from guest_test;
-  select id into r from public.vendor_update_recipients where project_id=f.project and company_id=f.company;
+  select id into r from public.vendor_update_recipients where project_id=f.project and company_id=f.company and status='pending';
   perform pg_temp.guest_act('complete',jsonb_build_object('id',r));
-  if not exists(select 1 from public.vendor_update_recipients where id=r and responded_email='guest@example.com' and status='completed') then raise exception 'FAIL complete identity'; end if;
+  if not exists(select 1 from public.vendor_update_recipients where id=r and responded_email='guest@example.com' and status='completed' and responded_at is not null) then raise exception 'FAIL complete identity'; end if;
   select version into v from public.tasks where id=f.leaf;
-  perform pg_temp.guest_act('update',jsonb_build_object('id',f.leaf,'version',v,'name','Editable after completion'));
+  if current_setting('guest.test.window')='on' then
+    begin perform pg_temp.guest_act('update',jsonb_build_object('id',f.leaf,'version',v,'name','Denied')); raise exception 'FAIL closed guest update'; exception when insufficient_privilege then null; end;
+    begin perform pg_temp.guest_act('create',jsonb_build_object('parent_task_id',f.anchor,'name','Denied')); raise exception 'FAIL closed guest create'; exception when insufficient_privilege then null; end;
+    begin perform pg_temp.guest_act('delete',jsonb_build_object('id',f.leaf,'version',v)); raise exception 'FAIL closed guest delete'; exception when insufficient_privilege then null; end;
+    begin perform pg_temp.guest_act('move',jsonb_build_object('id',f.leaf,'version',v,'parent_task_id',f.anchor)); raise exception 'FAIL closed guest move'; exception when insufficient_privilege then null; end;
+    begin perform pg_temp.guest_act('restore',jsonb_build_object('id',gen_random_uuid())); raise exception 'FAIL closed guest restore'; exception when insufficient_privilege then null; end;
+    if exists(select 1 from jsonb_array_elements(pg_temp.guest_act('read')->'tasks') x where (x->>'editable')::boolean or (x->>'can_create')::boolean) then raise exception 'FAIL closed guest access'; end if;
+  else perform pg_temp.guest_act('update',jsonb_build_object('id',f.leaf,'version',v,'name','Editable after completion')); end if;
 end $$;
 reset role;
--- Account-based vendors use the same boundary and can work without a pending request.
+-- Account vendors use the same scope, with request gating on the current schema.
 insert into public.project_members(project_id,user_id,role,vendor_company_id) select project,outsider,'vendor',company from guest_test;
+select set_config('request.jwt.claim.sub',outsider::text,true) from guest_test;
+set local role authenticated;
+do $$ declare f record; begin select * into f from guest_test;
+  if current_setting('guest.test.window')='on' then
+    begin update public.tasks set name='Denied' where id=f.leaf; if found then raise exception 'FAIL closed account update'; end if; exception when insufficient_privilege then null; end;
+    begin insert into public.tasks(project_id,parent_task_id,name) values(f.project,f.anchor,'Denied'); raise exception 'FAIL closed account create'; exception when insufficient_privilege then null; end;
+    begin delete from public.tasks where id=f.leaf; if found then raise exception 'FAIL closed account delete'; end if; exception when insufficient_privilege then null; end;
+    begin perform public.apply_task_hierarchy(f.project,'[]','[]'); raise exception 'FAIL closed account hierarchy'; exception when insufficient_privilege then null; end;
+    if exists(select 1 from public.vendor_task_access(f.project) where edit or "create") then raise exception 'FAIL closed account access'; end if;
+  end if;
+end $$;
+reset role;
+select set_config('request.jwt.claim.sub',owner::text,true) from guest_test;
+set local role authenticated;
+do $$ begin if current_setting('guest.test.window')='on' then perform public.create_vendor_update_request(project,'Reopen window',array[company]) from guest_test; end if; end $$;
+reset role;
 select set_config('request.jwt.claim.sub',outsider::text,true) from guest_test;
 set local role authenticated;
 do $$ declare f record; positions jsonb; versions jsonb; begin select * into f from guest_test;
@@ -148,6 +182,28 @@ do $$ declare f record; positions jsonb; versions jsonb; begin select * into f f
   perform public.apply_task_hierarchy(f.project,positions,versions);
   if exists(select 1 from public.tasks where id=f.anchor and name<>'5.1') then raise exception 'FAIL anchor modified'; end if;
 end $$;
+reset role;
+select set_config('request.jwt.claim.sub',owner::text,true) from guest_test;
+set local role authenticated;
+do $$ begin if current_setting('guest.test.window')='on' then perform public.finish_vendor_update_request(id,'cancel') from public.vendor_update_recipients where project_id=(select project from guest_test) and status='pending'; end if; end $$;
+reset role;
+select set_config('request.jwt.claim.sub',outsider::text,true) from guest_test;
+set local role authenticated;
+do $$ begin if current_setting('guest.test.window')='on' then
+  begin update public.tasks set name='After cancellation' where id=(select leaf from guest_test); if found then raise exception 'FAIL cancelled account update'; end if; exception when insufficient_privilege then null; end;
+  if exists(select 1 from public.vendor_task_access((select project from guest_test)) where edit or "create") then raise exception 'FAIL cancelled account metadata'; end if;
+end if; end $$;
+reset role;
+select set_config('request.jwt.claim.sub','',true);
+set local role service_role;
+do $$ begin if current_setting('guest.test.window')='on' then
+  begin perform pg_temp.guest_act('create',jsonb_build_object('parent_task_id',(select anchor from guest_test),'name','After cancellation')); raise exception 'FAIL cancelled guest create'; exception when insufficient_privilege then null; end;
+  if exists(select 1 from jsonb_array_elements(pg_temp.guest_act('read')->'tasks') x where (x->>'editable')::boolean or (x->>'can_create')::boolean) then raise exception 'FAIL cancelled guest metadata'; end if;
+end if; end $$;
+reset role;
+select set_config('request.jwt.claim.sub',owner::text,true) from guest_test;
+set local role authenticated;
+do $$ begin if current_setting('guest.test.window')='on' then perform public.create_vendor_update_request(project,'Resume',array[company]) from guest_test; end if; end $$;
 reset role;
 select set_config('request.jwt.claim.sub','',true);
 set local role service_role;

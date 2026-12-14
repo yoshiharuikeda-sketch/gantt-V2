@@ -1,8 +1,9 @@
 import type { Task } from '../../types/database.ts'
+import { normalizeProgressReport } from './progressReporting.ts'
 import { sideTaskInput } from './sideTasks.ts'
 import { EditHistory } from './editHistory.ts'
 
-const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'status',
+const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'progress_reported_at', 'status',
   'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order'] as const
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 type Write = { url: string; init: RequestInit; before: Task[] }
@@ -40,6 +41,14 @@ export class TaskEditSession {
     for (const listener of this.listeners) listener()
   }
 
+  patchMany(patches: (Partial<Task> & Pick<Task, 'id'>)[]): Promise<Response[]> {
+    if (patches.some(patch => !this.tasks.some(task => task.id === patch.id))) return Promise.reject(new Error('編集対象のタスクがありません。'))
+    this.history.beginGesture()
+    try {
+      return Promise.all(patches.map(patch => this.request('/api/tasks', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) })))
+    } finally { this.history.endGesture() }
+  }
+
   // This acknowledges the local edit only. Server confirmation is exposed by
   // snapshot(); callers must not interpret this response as a completed DB write.
   request(url: string, init: RequestInit): Promise<Response> {
@@ -66,7 +75,7 @@ export class TaskEditSession {
       rows = rows.map(task => ({ ...task, ...positions.find(position => position.id === task.id) }))
       data = url.endsWith('/hierarchy') ? rows : null
     } else if (init.method === 'POST') {
-      const inputs = (Array.isArray(body.tasks) ? body.tasks : [body]) as (Partial<Task> & Pick<Task, 'project_id' | 'name'>)[]
+      const inputs = ((Array.isArray(body.tasks) ? body.tasks : [body]) as (Partial<Task> & Pick<Task, 'project_id' | 'name'>)[]).map(input => input.progress || input.delay_days != null ? normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, input) : input)
       const now = new Date().toISOString()
       const created: Task[] = inputs.map(input => ({
         phase_id: null, parent_task_id: null, description: null, assignee_id: null, vendor_id: null,
@@ -82,7 +91,9 @@ export class TaskEditSession {
     } else if (init.method === 'PATCH') {
       const task = rows.find(task => task.id === body.id)
       if (!task) return Promise.reject(new Error('編集対象のタスクがありません。'))
-      const updates = Object.fromEntries(fields.filter(field => field in body).map(field => [field, body[field]]))
+      const updates = normalizeProgressReport(task, Object.fromEntries(fields.filter(field => field in body).map(field => [field, body[field]])) as Partial<Task>)
+      Object.assign(body, updates)
+      init = { ...init, body: JSON.stringify(body) }
       data = { ...task, ...updates }
       rows = rows.map(row => row.id === task.id ? data as Task : row)
     } else return Promise.reject(new Error('未対応のタスク操作です。'))
@@ -109,7 +120,7 @@ export class TaskEditSession {
       const previous = fromMap.get(task.id), target = toMap.get(task.id)
       if (!previous || !target) return task
       return { ...task, ...Object.fromEntries([...fields, 'parent_task_id' as const]
-        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : target[field]])) }
+        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : field === 'progress_reported_at' ? target[field] ?? null : target[field]])) }
     })
     this.tasks = next
     this.revision++
@@ -127,7 +138,7 @@ export class TaskEditSession {
     for (const task of to) {
       const previous = fromMap.get(task.id)
       if (!previous) continue
-      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : task[field]]))
+      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : field === 'progress_reported_at' ? task[field] ?? null : task[field]]))
       if (Object.keys(changes).length) write('/api/tasks', 'PATCH', { id: task.id, version: task.version, ...changes })
     }
     if (to.some(task => fromMap.has(task.id) && fromMap.get(task.id)?.parent_task_id !== task.parent_task_id)) {

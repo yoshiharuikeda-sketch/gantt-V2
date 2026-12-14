@@ -9,7 +9,7 @@ import { pdfHeaderTexts, pdfTodayLineOffset, selectedPdfRows, clippedTaskRange, 
 import { taskDelayOffset, formatDelayDays } from '../utils/delayDays.ts'
 import { collapsedLineCapPlacement, intervalLanes } from '../utils/collapsedTasks.ts'
 import { interleaveGanttSeparators } from '../utils/ganttSeparators.ts'
-import { lineBarSpan, resolveBarAppearance, wavyLinePath, type BarPreferences, type LineCapPlacement, type LineEndCap, type LinePattern } from '../utils/barAppearance.ts'
+import { resolvedBarPattern, type BarAppearance, lineBarSpan, resolveBarAppearance, wavyLinePath, type BarPreferences, type LineCapPlacement, type LineEndCap, type LinePattern } from '../utils/barAppearance.ts'
 import { elapsedPdfSpans, isElapsedTimeActive } from '../utils/elapsedTime.ts'
 import { readTodayLineAppearance, resolvePdfTodayLine, todayLinePdfDash } from '../utils/todayLineAppearance.ts'
 import { DEFAULT_CALENDAR_STYLE, calendarShadingEnabled, dayShadeKind, shadeColorForKind, weekdayShortLabel, type CalendarShadePattern } from '../utils/calendarStyle.ts'
@@ -21,6 +21,20 @@ import { milestoneExtent, type MilestoneAppearance } from '../utils/milestoneApp
 type ProjectHeader = { name: string; client_name: string | null; project_number: string | null }
 let fontBytes: Promise<Buffer> | undefined
 const colors = { ink: rgb(.13, .17, .24), muted: rgb(.34, .39, .46), grid: rgb(.85, .88, .92), surface: rgb(.96, .97, .99), group: rgb(.93, .94, .98), white: rgb(1, 1, 1) }
+function drawPatternBar(page: PDFPage, x: number, y: number, width: number, height: number, color: Color, appearance: Partial<BarAppearance>, progress: number) {
+  if (width <= 0 || height <= 0) return
+  const pattern = resolvedBarPattern(appearance)
+  if (pattern !== 'outline') page.drawRectangle({ x, y, width, height, color, opacity: .2 })
+  if (pattern === 'striped') {
+    for (let offset = -height; offset < width; offset += 6) {
+      const from = Math.max(0, -offset), to = Math.min(height, width - offset)
+      if (to > from) page.drawLine({ start: { x: x + offset + from, y: y + from }, end: { x: x + offset + to, y: y + to }, thickness: .7, color, opacity: .35 })
+    }
+  }
+  if (progress > 0) page.drawRectangle({ x, y, width: width * Math.min(100, Math.max(0, progress)) / 100, height, color, opacity: .55 })
+  page.drawRectangle({ x, y, width, height, borderColor: color, borderWidth: .7 })
+}
+
 function hex(value: string) { return rgb(parseInt(value.slice(1, 3), 16) / 255, parseInt(value.slice(3, 5), 16) / 255, parseInt(value.slice(5, 7), 16) / 255) }
 function drawMilestone(page: PDFPage, centerX: number, centerY: number, appearance: MilestoneAppearance, color: Color, maximum = Infinity) {
   const extent = Math.min(milestoneExtent(appearance) / 3.3, maximum), half = extent / 2
@@ -349,8 +363,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
               })), index)
               drawStyledLine(page, left, barWidth, singleLane ? y + 8 : barY, color, style.linePattern, style.lineEndCap, singleLane ? 1.1 : 1, !singleLane, leftCap, rightCap)
             } else {
-              page.drawRectangle({ x: left, y: barY, width: barWidth, height: barHeight, color, opacity: .2, borderColor: color, borderWidth: .7 })
-              if (leaf.progress > 0) page.drawRectangle({ x: left, y: barY, width: barWidth * Math.min(100, Math.max(0, leaf.progress)) / 100, height: barHeight, color, opacity: .3 })
+              drawPatternBar(page, left, barY, barWidth, barHeight, color, style, leaf.progress)
             }
             if (laneHeight >= 12) {
               const label = shortened(font, leaf.name, 7, Math.max(0, barWidth - 4))
@@ -388,12 +401,11 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
           const labelX = alignment === 'left' ? center - 7 - labelWidth : alignment === 'right' ? center + 7 : Math.max(chartX, Math.min(center - labelWidth / 2, chartX + chartWidth - labelWidth))
           page.drawText(label, { x: labelX, y: alignment === 'center' ? y + 17 : midY - 2.5, size: chartFontSize, font, color: labelColor })
         } else {
-          const line = style.style === 'line' || task.isGroup && style.style === 'standard'
+          const line = style.style === 'line' || task.isGroup && style.style === 'standard' && !style.barPattern
           if (style.style === 'line') drawStyledLine(page, left, barWidth, y + 8, color, style.linePattern, style.lineEndCap, task.isGroup ? 1.8 : 1.1)
           else if (line) page.drawLine({ start: { x: left, y: y + 8 }, end: { x: left + barWidth, y: y + 8 }, thickness: 2.5, color })
           else {
-            page.drawRectangle({ x: left, y: y + 5, width: barWidth, height: 16, color, opacity: .2, borderColor: color, borderWidth: .7 })
-            if (!task.isGroup && task.progress > 0) page.drawRectangle({ x: left, y: y + 5, width: barWidth * Math.min(100, Math.max(0, task.progress)) / 100, height: 16, color, opacity: .3 })
+            drawPatternBar(page, left, y + 5, barWidth, 16, color, style, task.isGroup ? 0 : task.progress)
           }
           const label = shortened(font, task.name, chartFontSize, Math.max(0, barWidth - 4)), textWidth = font.widthOfTextAtSize(label, chartFontSize)
           const labelX = alignment === 'center' ? left + (barWidth - textWidth) / 2 : alignment === 'right' ? left + barWidth - textWidth - 2 : left + 2

@@ -39,6 +39,7 @@ try {
   await db.exec(await fs.readFile(path.join(root, 'tests/projectAppearance.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/taskDelayDays.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/sideTasks.sql'), 'utf8'))
+  await db.exec(await fs.readFile(path.join(root, 'tests/progressReporting.sql'), 'utf8'))
   console.log('PASS: migrations, legacy directory/guest regression and app membership/project appearance SQL in disposable PGlite')
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, code: error.code, where: error.where }))

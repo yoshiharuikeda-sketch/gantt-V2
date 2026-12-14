@@ -1,3 +1,4 @@
+import { resolvedBarPattern } from './barAppearance.ts'
 import type { BarAppearance, BarPreferences } from './barAppearance.ts'
 
 export function selectBar(ids: string[], id: string, additive: boolean) {
@@ -34,12 +35,13 @@ export function sharedBarAppearance(preferences: BarPreferences, ids: string[], 
   const groups = new Set(groupIds)
   const milestones = new Set(milestoneIds)
   const appearances = ids.map(id => ({
-    color: null, style: 'standard' as const, linePattern: 'solid' as const, lineEndCap: 'none' as const, labelColor: null, labelAlign: 'center' as const, hidden: false, showDates: false, milestoneShape: 'diamond' as const, milestoneSize: 'normal' as const,
+    barPattern: undefined as BarAppearance['barPattern'], color: null, style: 'standard' as const, linePattern: 'solid' as const, lineEndCap: 'none' as const, labelColor: null, labelAlign: 'center' as const, hidden: false, showDates: false, milestoneShape: 'diamond' as const, milestoneSize: 'normal' as const,
     ...(groups.has(id) ? preferences.groupDefaults : preferences.defaults), ...(milestones.has(id) ? preferences.milestoneDefaults : {}), ...preferences.tasks[id],
   }))
-  const value = appearances[0] ?? { color: null, style: 'standard' as const, linePattern: 'solid' as const, lineEndCap: 'none' as const, labelColor: null, labelAlign: 'center' as const, hidden: false, showDates: false, milestoneShape: 'diamond' as const, milestoneSize: 'normal' as const }
-  const mixed = (['color', 'style', 'linePattern', 'lineEndCap', 'labelColor', 'labelAlign', 'hidden', 'showDates', 'milestoneShape', 'milestoneSize'] as const)
-    .filter(key => appearances.some(appearance => appearance[key] !== value[key]))
+  const value = appearances[0] ?? { barPattern: undefined as BarAppearance['barPattern'], color: null, style: 'standard' as const, linePattern: 'solid' as const, lineEndCap: 'none' as const, labelColor: null, labelAlign: 'center' as const, hidden: false, showDates: false, milestoneShape: 'diamond' as const, milestoneSize: 'normal' as const }
+  const mixed = (['color', 'style', 'linePattern', 'lineEndCap', 'labelColor', 'labelAlign', 'hidden', 'showDates', 'milestoneShape', 'milestoneSize', 'barPattern'] as const)
+    .filter(key => key !== 'barPattern' && appearances.some(appearance => appearance[key] !== value[key]))
+  if (appearances.some(appearance => resolvedBarPattern(appearance) !== resolvedBarPattern(value))) mixed.push('barPattern')
   return { value, mixed }
 }
 

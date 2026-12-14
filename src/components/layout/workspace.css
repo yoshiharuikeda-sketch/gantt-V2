@@ -31,8 +31,19 @@
 .workspace-shell .hover\:bg-slate-100:hover, .workspace-shell .hover\:bg-slate-50:hover,
 .workspace-shell .hover\:bg-indigo-50:hover, .workspace-shell .hover\:bg-indigo-100:hover,
 .workspace-shell .hover\:bg-blue-50:hover { background-color: var(--workspace-hover); }
-.workspace-project-card:has(> button:hover) { border-color: var(--workspace-brand); }
-.workspace-project-card[data-selected="true"] { border-color: var(--workspace-brand); background: var(--workspace-soft); }
+.workspace-project-card:has(> button:hover),
+.workspace-project-card:has(.card-primary-link:hover) {
+  border-color: color-mix(in srgb, var(--workspace-brand) 50%, var(--workspace-edge));
+}
+.workspace-project-card:has(.card-primary-link:focus-visible) {
+  outline: 2px solid var(--workspace-brand);
+  outline-offset: 2px;
+}
+.workspace-project-card[data-selected="true"] {
+  border-color: var(--workspace-brand);
+  background-color: var(--workspace-soft);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--workspace-brand) 22%, transparent);
+}
 .workspace-shell .workspace-weekend-sat {
   background-color: var(--workspace-weekend-sat, rgba(147, 197, 253, 0.34));
   background-image: repeating-linear-gradient(-45deg, transparent 0 4px, var(--workspace-weekend-sat-hatch, rgba(59, 130, 246, 0.14)) 4px 5px);

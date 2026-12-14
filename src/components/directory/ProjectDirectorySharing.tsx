@@ -23,8 +23,8 @@ function auditDescription(value: unknown, locale: Locale): string {
   return lines.length ? lines.join('\n') : (locale === 'en' ? 'Recorded parent task after deletion.' : '削除後の親工程を記録しています。')
 }
 
-export function ProjectDirectorySharing({ projectId, companies, endDate, onMembersChanged }: {
-  projectId: string; companies: ProjectVendorCompany[]; endDate: string | null; onMembersChanged: () => Promise<void>
+export function ProjectDirectorySharing({ projectId, companies, endDate, onMembersChanged, vendorOnly = false }: {
+  vendorOnly?: boolean; projectId: string; companies: ProjectVendorCompany[]; endDate: string | null; onMembersChanged: () => Promise<void>
 }) {
   const locale = useLocale()
   const t = useT()
@@ -55,7 +55,8 @@ export function ProjectDirectorySharing({ projectId, companies, endDate, onMembe
     setNow(Date.now()); setContacts([...rows, ...missing]); setPeople(selectable); setLinks(sharing.data); if (responses[2].ok) setHistory(audit.data)
   }, [projectId])
   useEffect(() => { if (!open) return; const timer = window.setTimeout(() => { void load().catch(err => setError(err.message)) }, 0); return () => window.clearTimeout(timer) }, [load, open])
-  const chosen = contacts.filter(c => selected.includes(c.id))
+  const availableContacts = vendorOnly ? contacts.filter(c => c.kind === 'external') : contacts
+  const chosen = availableContacts.filter(c => selected.includes(c.id))
   const hasExternal = chosen.some(c => c.kind === 'external')
   const hasInternal = chosen.some(c => c.kind === 'internal')
   async function issue(contact: DirectoryContact) {
@@ -68,17 +69,17 @@ export function ProjectDirectorySharing({ projectId, companies, endDate, onMembe
     ? { create: 'Created', update: 'Updated', move: 'Moved', delete: 'Deleted', restore: 'Restored' }
     : { create: '追加', update: '編集', move: '階層変更', delete: '削除', restore: '復元' }
   return <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next) }}>
-    <DialogTrigger render={<Button size="sm" />}>{t('台帳からメンバーを追加・共有', 'Add / Share from Directory')}</DialogTrigger>
+    <DialogTrigger render={<Button size="sm" />}>{vendorOnly ? t('ベンダーを招待', 'Invite Vendor') : t('台帳からメンバーを追加・共有', 'Add / Share from Directory')}</DialogTrigger>
     <DialogContent className="max-h-[calc(var(--app-vh)*85)] overflow-y-auto sm:max-w-3xl">
       <DialogHeader className="pr-8">
-        <DialogTitle>{t('台帳からメンバーを追加・共有', 'Add / Share from Directory')}</DialogTitle>
-        <DialogDescription>{t('社内はアカウントで参加、社外は専用リンクで参加します。会社名で自動的に権限を引き継ぐことはありません。', 'Internal members join with their account; external members join via a dedicated link. Permissions are never automatically inherited by company name.')}</DialogDescription>
+        <DialogTitle>{vendorOnly ? t('ベンダーを招待', 'Invite Vendor') : t('台帳からメンバーを追加・共有', 'Add / Share from Directory')}</DialogTitle>
+        <DialogDescription>{t('社内はアカウントで参加、ベンダーは登録・サインイン不要の専用リンクで参加します。会社名で自動的に権限を引き継ぐことはありません。', 'Internal members join with their account; vendors join via a dedicated link without registering or signing in. Permissions are never automatically inherited by company name.')}</DialogDescription>
       </DialogHeader>
       <section className="space-y-4">
     <div className="flex justify-end"><Link href="/directory" className="text-sm text-indigo-600 underline">{t('メンバー管理・CSV取り込み', 'Member Directory & CSV Import')}</Link></div>
     {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
     <Input aria-label={t('台帳のメンバーを検索', 'Search directory members')} placeholder={t('氏名・メール・会社で検索', 'Search by name, email, or company')} value={query} onChange={e => setQuery(e.target.value)} />
-    <div className="max-h-56 overflow-auto rounded border">{contacts.filter(c => c.active && `${c.name} ${c.email} ${c.company_name}`.toLowerCase().includes(query.toLowerCase())).map(c => <label key={c.id} className="flex items-center gap-3 border-b p-2 text-sm"><input type="checkbox" disabled={busy || (c.kind === 'internal' && !people.some(p => p.email === c.email && p.status === 'active'))} checked={selected.includes(c.id)} onChange={e => setSelected(prev => e.target.checked ? [...prev, c.id] : prev.filter(id => id !== c.id))} /><span>{c.name} {t('／', '/')} {c.company_name || t('会社未入力', 'No company')} {t('／', '/')} {c.email} {t('／', '/')} {c.kind === 'internal' ? people.some(p => p.email === c.email && p.status === 'active') ? t('社内・アプリ参加中', 'Internal · Active') : t('社内・アプリ未参加または停止中', 'Internal · Not joined or suspended') : t('社外', 'External')}{links.some(l => l.contact_id === c.id) && t('（発行すると既存リンクを更新）', ' (issuing will replace existing link)')}</span></label>)}{!contacts.some(c => c.active) && <p className="p-3 text-sm">{t('メンバー管理で連絡先を登録してください。', 'Add contacts in the Member Directory first.')}</p>}</div>
+    <div className="max-h-56 overflow-auto rounded border">{availableContacts.filter(c => c.active && `${c.name} ${c.email} ${c.company_name}`.toLowerCase().includes(query.toLowerCase())).map(c => <label key={c.id} className="flex items-center gap-3 border-b p-2 text-sm"><input type="checkbox" disabled={busy || (c.kind === 'internal' && !people.some(p => p.email === c.email && p.status === 'active'))} checked={selected.includes(c.id)} onChange={e => setSelected(prev => e.target.checked ? [...prev, c.id] : prev.filter(id => id !== c.id))} /><span>{c.name} {t('／', '/')} {c.company_name || t('会社未入力', 'No company')} {t('／', '/')} {c.email} {t('／', '/')} {c.kind === 'internal' ? people.some(p => p.email === c.email && p.status === 'active') ? t('社内・アプリ参加中', 'Internal · Active') : t('社内・アプリ未参加または停止中', 'Internal · Not joined or suspended') : t('社外', 'External')}{links.some(l => l.contact_id === c.id) && t('（発行すると既存リンクを更新）', ' (issuing will replace existing link)')}</span></label>)}{!availableContacts.some(c => c.active) && <p className="p-3 text-sm">{t('メンバー管理で連絡先を登録してください。', 'Add contacts in the Member Directory first.')}</p>}</div>
     {hasExternal && <div className="flex flex-wrap items-end gap-4">
       <label className="text-sm">{t('社外メンバーの担当会社', 'Assigned Company for External Members')}<select className="mt-1 block rounded border p-2" value={companyId} onChange={e => setCompanyId(e.target.value)}><option value="">{t('会社を選択', 'Select company')}</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <label className="text-sm">{t('リンクの利用終了日時', 'Link Expiration')}<input required type="datetime-local" className="mt-1 block rounded border p-2" value={expires} onChange={e => setExpires(e.target.value)} /></label>

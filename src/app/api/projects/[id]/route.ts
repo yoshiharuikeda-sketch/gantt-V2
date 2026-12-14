@@ -1,3 +1,4 @@
+import { validProgressReviewDays } from '@/lib/utils/progressReporting'
 import { appAccess } from '@/lib/app-members/access'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
@@ -50,6 +51,7 @@ export async function PATCH(
 
   try {
     const body = await req.json() as {
+      progress_review_days?: number | null
       name?: string
       description?: string
       color?: string
@@ -59,11 +61,13 @@ export async function PATCH(
       end_date?: string | null
     }
 
+    if (body.progress_review_days !== undefined && !validProgressReviewDays(body.progress_review_days)) return NextResponse.json({ error: '再確認日数は1〜3650日、または無効を指定してください。' }, { status: 400 })
+
     if (body.name !== undefined && !body.name.trim()) {
       return NextResponse.json({ error: 'name is required' }, { status: 400 })
     }
 
-    const allowed = ['name', 'description', 'color', 'client_name', 'project_number', 'start_date', 'end_date']
+    const allowed = ['progress_review_days', 'name', 'description', 'color', 'client_name', 'project_number', 'start_date', 'end_date']
     const updates = Object.fromEntries(Object.entries(body).filter(([key]) => allowed.includes(key))) as typeof body
     const { data, error } = await supabase
       .from('projects')

@@ -1,3 +1,4 @@
+import { normalizeProgressReport } from '../utils/progressReporting.ts'
 import { sideTaskInput } from '../utils/sideTasks.ts'
 import { isDelayDays } from '../utils/delayDays.ts'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -80,6 +81,7 @@ export async function createTask(
   data: Database['public']['Tables']['tasks']['Insert']
 ): Promise<Task> {
   data = sideTaskInput(data)
+  if (data.progress || data.delay_days != null) data = normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, data)
   if (data.delay_days !== undefined && !isDelayDays(data.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   const { data: task, error } = await supabase
     .from('tasks')
@@ -97,7 +99,7 @@ export async function createTasks(
   rows: Database['public']['Tables']['tasks']['Insert'][]
 ): Promise<Task[]> {
   if (rows.some(row => row.delay_days !== undefined && !isDelayDays(row.delay_days))) throw new Error('遅延日数は整数で入力してください。')
-  const values = rows.map(row => ({ ...sideTaskInput(row), dependencies: row.dependencies ?? [] }))
+  const values = rows.map(row => ({ ...(row.progress || row.delay_days != null ? normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, sideTaskInput(row)) : sideTaskInput(row)), dependencies: row.dependencies ?? [] }))
   const { data, error } = await supabase.from('tasks').insert(values, { defaultToNull: false }).select()
   if (error) throw new Error(error.message)
   return withVendorAccess(supabase, rows[0].project_id, (data ?? []) as Task[])
@@ -115,6 +117,11 @@ export async function updateTask(
     const { data: children, error } = await supabase.from('tasks').select('id').eq('parent_task_id', id).limit(1)
     if (error) throw new Error(error.message)
     if (children?.length) throw new Error('フェーズタスクの進捗%・遅延日数は変更できません。')
+  }
+  if (updates.progress !== undefined || updates.delay_days !== undefined) {
+    const current = await supabase.from('tasks').select('*').eq('id', id).single()
+    if (current.error) throw new Error(current.error.message)
+    updates = normalizeProgressReport(current.data, updates)
   }
   const { data, error } = await supabase
     .from('tasks')

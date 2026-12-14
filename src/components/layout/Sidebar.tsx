@@ -53,17 +53,17 @@ export function Sidebar({ initialProjects, canAccessDirectory, isAppAdmin }: { i
     </div>
     <nav aria-label={t('メインナビゲーション', 'Main navigation')} className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 pt-4">
       <Link href="/" aria-current={pathname === '/' ? 'page' : undefined} className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', pathname === '/' ? 'workspace-selected' : 'workspace-muted')}>
-        <LayoutGrid className="size-4 shrink-0" /><span>{isOpen ? t('プロジェクト一覧', 'Projects') : t('一覧', 'List')}</span>
+        <LayoutGrid className="size-4 shrink-0" /><span className="whitespace-nowrap">{isOpen ? t('プロジェクト一覧', 'Projects') : t('一覧', 'List')}</span>
       </Link>
       {canAccessDirectory && <Link href="/directory" aria-current={pathname === '/directory' ? 'page' : undefined} className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', pathname === '/directory' ? 'workspace-selected' : 'workspace-muted')}>
-        <Users className="size-4 shrink-0" /><span>{isOpen ? t('メンバー管理', 'Directory') : t('メンバー', 'People')}</span>
+        <Users className="size-4 shrink-0" /><span className="whitespace-nowrap">{isOpen ? t('メンバー管理', 'Directory') : t('メンバー', 'People')}</span>
       </Link>}
       {isAppAdmin && <Link href="/app-members" className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', pathname === '/app-members' ? 'workspace-selected' : 'workspace-muted')}>
-        <Users className="size-4 shrink-0" /><span>{isOpen ? t('アプリ参加者', 'App Members') : t('参加者', 'Users')}</span>
+        <Users className="size-4 shrink-0" /><span className="whitespace-nowrap">{isOpen ? t('アプリ参加者', 'App Members') : t('参加者', 'Users')}</span>
       </Link>}
       {currentProject && <button type="button" onClick={() => handleProjectClick(currentProject)} aria-current={projectPath ? 'page' : undefined}
         className={cn('flex items-center gap-3 rounded-lg px-2 py-2.5 text-xs hover:bg-accent', !isOpen && 'flex-col gap-1', projectPath ? 'workspace-selected' : 'workspace-muted')}>
-        <ChartNoAxesGantt className="size-4 shrink-0" /><span className="truncate">{isOpen ? currentProject.name : t('工程表', 'Gantt')}</span>
+        <ChartNoAxesGantt className="size-4 shrink-0" /><span className={cn('whitespace-nowrap', isOpen && 'truncate')}>{isOpen ? currentProject.name : t('工程表', 'Gantt')}</span>
       </button>}
       {isOpen && <>
         <p className="workspace-muted mb-1 mt-5 px-2 text-xs font-medium">{t('プロジェクト', 'Projects')}</p>

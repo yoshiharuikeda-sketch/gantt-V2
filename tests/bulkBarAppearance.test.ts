@@ -111,3 +111,12 @@ test('resetting the shared form removes all selected overrides and preserves unr
   assert.deepEqual(reset.defaults, preferences.defaults)
   assert.equal(preferences.tasks.a.color, '#ffffff')
 })
+
+test('bar pattern differences are detected and bulk updates and undo preserve inheritance', () => {
+  const preferences = readBarPreferences({ defaults: { color: null, style: 'standard' }, tasks: { a: { barPattern: 'outline' }, b: { barPattern: 'striped' } } })
+  assert.deepEqual(sharedBarAppearance(preferences, ['a', 'b']).mixed, ['barPattern'])
+  const before = appearanceSnapshot(preferences)
+  const next = applyBarAppearance(preferences, ['a', 'b'], { barPattern: 'light' })
+  assert.deepEqual(sharedBarAppearance(next, ['a', 'b']).mixed, [])
+  assert.deepEqual(restoreAppearance(next, before), preferences)
+})
