@@ -32,7 +32,7 @@ export function MembershipMonitor() {
     const timer = window.setInterval(run, 15000)
     window.addEventListener('focus', run)
     const db = createClient()
-    const channel = db.channel('app-membership').on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'app_members' }, run).subscribe()
+    const channel = db.channel('app-membership').on('postgres_changes', { event: '*', schema: 'public', table: 'app_members' }, run).subscribe()
     run()
     return () => { stopped = true; window.clearInterval(timer); window.removeEventListener('focus', run); void db.removeChannel(channel) }
   }, [])

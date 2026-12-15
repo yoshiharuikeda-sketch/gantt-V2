@@ -17,8 +17,9 @@ export async function POST(req: NextRequest) {
   if (failure) return failure
   try {
     const body = await req.json() as { action: string; email?: string; role?: string; status?: string; user_id?: string; id?: string; project_id?: string }
-    if (!['invite', 'revoke', 'update', 'transfer'].includes(body.action)) throw new Error('操作が不正です。')
+    if (!['invite', 'revoke', 'update', 'transfer', 'delete'].includes(body.action)) throw new Error('操作が不正です。')
     if (body.action === 'invite' && (!normalizeInviteEmail(body.email) || !['admin', 'member'].includes(body.role || ''))) throw new Error('メールアドレスとロールを確認してください。')
+    if (body.action === 'delete' && typeof body.user_id !== 'string') throw new Error('削除対象を指定してください。')
     const token = secret()
     const payload: Json = body.action === 'invite' ? { email: body.email, role: body.role, token_hash: hashSecret(token) }
       : { id: body.id, user_id: body.user_id, role: body.role, status: body.status, project_id: body.project_id }

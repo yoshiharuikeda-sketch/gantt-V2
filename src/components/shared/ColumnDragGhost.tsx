@@ -2,15 +2,19 @@
 
 import { createPortal } from 'react-dom'
 import { useLocale } from '@/components/i18n/LocaleController'
-import { getColumnLabel } from '@/lib/utils/customColumns'
+import { getColumnLabel, type CustomColumnDefinition } from '@/lib/utils/customColumns'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { useProjectStore } from '@/store/projectStore'
 import type { ColumnDragGhostState } from '@/hooks/useColumnReorder'
 
+const EMPTY_CUSTOM_COLUMNS: readonly CustomColumnDefinition[] = []
+
 export function ColumnDragGhost({ ghost }: { ghost: ColumnDragGhostState | null }) {
   const locale = useLocale()
   const projectId = useProjectStore(s => s.currentProject?.id ?? null)
-  const customColumns = useBarAppearanceStore(s => (projectId ? s.preferences[projectId]?.customColumns : undefined) ?? [])
+  const customColumns = useBarAppearanceStore(
+    s => (projectId ? s.preferences[projectId]?.customColumns : undefined) ?? EMPTY_CUSTOM_COLUMNS,
+  )
   if (!ghost) return null
   return createPortal(
     <div className="pointer-events-none fixed inset-0 z-[100]" aria-hidden="true" data-column-drag-ghost>
