@@ -3,7 +3,9 @@ export type GanttShortcutAction =
   | 'insert-above'
   | 'indent'
   | 'outdent'
+  | 'toggle-completed-tasks'
   | 'toggle-side-tasks'
+  | 'toggle-assigned-tasks'
 
 export interface GanttShortcutKeyEvent {
   key: string
@@ -15,6 +17,23 @@ export interface GanttShortcutKeyEvent {
   isComposing?: boolean
 }
 
+export function isMacPlatform(info?: { userAgentDataPlatform?: string; platform?: string; userAgent?: string }): boolean {
+  const value = info
+    ? (info.userAgentDataPlatform || info.platform || info.userAgent || '')
+    : (typeof navigator === 'undefined'
+        ? ''
+        : ((navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform
+          || navigator.platform
+          || navigator.userAgent
+          || ''))
+  return /mac|iphone|ipad|ipod/i.test(value)
+}
+
+export function formatAltShiftShortcut(letter: string, mac: boolean): string {
+  const upper = letter.toUpperCase()
+  return mac ? `⌥⇧${upper}` : `Alt+Shift+${upper}`
+}
+
 export function resolveGanttShortcutAction(event: GanttShortcutKeyEvent): GanttShortcutAction | null {
   if (event.isComposing || event.key === 'Process') return null
   const isMod = event.ctrlKey || event.metaKey
@@ -24,7 +43,9 @@ export function resolveGanttShortcutAction(event: GanttShortcutKeyEvent): GanttS
   if (!isMod && event.altKey && event.shiftKey) {
     if (event.key === 'ArrowRight') return 'indent'
     if (event.key === 'ArrowLeft') return 'outdent'
+    if (event.code === 'KeyC' || event.key.toLowerCase() === 'c') return 'toggle-completed-tasks'
     if (event.code === 'KeyS' || event.key.toLowerCase() === 's') return 'toggle-side-tasks'
+    if (event.code === 'KeyA' || event.key.toLowerCase() === 'a') return 'toggle-assigned-tasks'
   }
   return null
 }

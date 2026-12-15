@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolveGanttShortcutAction } from '../src/lib/utils/ganttKeyboardShortcuts.ts'
+import { formatAltShiftShortcut, isMacPlatform, resolveGanttShortcutAction } from '../src/lib/utils/ganttKeyboardShortcuts.ts'
 
 const baseEvent = {
   key: '',
@@ -29,14 +29,31 @@ test('Option/Alt+Shift+ArrowLeft outdents and Option/Alt+Shift+ArrowRight indent
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'ArrowRight', altKey: true, shiftKey: true, ctrlKey: true }), null)
 })
 
-test('Option/Alt+Shift+S toggles side tasks including macOS dead-key layouts via code', () => {
+test('Option/Alt+Shift+C/S/A toggles display filter actions including macOS dead-key layouts via code', () => {
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'C', altKey: true, shiftKey: true }), 'toggle-completed-tasks')
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'Ç', code: 'KeyC', altKey: true, shiftKey: true }), 'toggle-completed-tasks')
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', altKey: true, shiftKey: true }), 'toggle-side-tasks')
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 's', altKey: true, shiftKey: true }), 'toggle-side-tasks')
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'Í', code: 'KeyS', altKey: true, shiftKey: true }), 'toggle-side-tasks')
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'A', altKey: true, shiftKey: true }), 'toggle-assigned-tasks')
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'Å', code: 'KeyA', altKey: true, shiftKey: true }), 'toggle-assigned-tasks')
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 's', altKey: true }), null)
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', shiftKey: true }), null)
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', metaKey: true, shiftKey: true }), null)
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', altKey: true, shiftKey: true, ctrlKey: true }), null)
+})
+
+test('platform detection formats Mac and Windows shortcut labels distinctly', () => {
+  assert.equal(isMacPlatform({ userAgentDataPlatform: 'macOS' }), true)
+  assert.equal(isMacPlatform({ platform: 'MacIntel' }), true)
+  assert.equal(isMacPlatform({ userAgentDataPlatform: 'Windows' }), false)
+  assert.equal(isMacPlatform({ platform: 'Win32' }), false)
+  assert.equal(formatAltShiftShortcut('C', true), '⌥⇧C')
+  assert.equal(formatAltShiftShortcut('S', true), '⌥⇧S')
+  assert.equal(formatAltShiftShortcut('A', true), '⌥⇧A')
+  assert.equal(formatAltShiftShortcut('C', false), 'Alt+Shift+C')
+  assert.equal(formatAltShiftShortcut('S', false), 'Alt+Shift+S')
+  assert.equal(formatAltShiftShortcut('A', false), 'Alt+Shift+A')
 })
 
 test('IME composition suppresses gantt shortcuts', () => {
