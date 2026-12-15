@@ -16,6 +16,7 @@ import {
   dayShadeKind,
   isoDateRange,
   toggleShadedWeekday,
+  updateCustomDateOverride,
   weekdayShortLabel,
   type CalendarShadePattern,
   type CalendarStyleSettings,
@@ -27,16 +28,20 @@ const SHADE_PATTERNS = Object.keys(CALENDAR_SHADE_PATTERNS) as CalendarShadePatt
 
 function CustomDateCalendar({
   value,
+  field = 'customHolidays',
   onChange,
 }: {
   value: CalendarStyleSettings
-  onChange: (customHolidays: string[]) => void
+  field?: 'customHolidays' | 'customWorkdays'
+  onChange: (dates: string[]) => void
 }) {
   const locale = useLocale()
   const t = useT()
+  const isWorkdayMode = field === 'customWorkdays'
+  const selectedDates = value[field]
   const todayIso = useMemo(() => new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Tokyo' }), [])
   const [month, setMonth] = useState(() => {
-    const initial = value.customHolidays[0]
+    const initial = selectedDates[0]
     if (initial) {
       const [y, m] = initial.split('-').map(Number)
       return new Date(y, m - 1, 1)
@@ -47,8 +52,8 @@ function CustomDateCalendar({
   const dragRef = useRef(drag)
   useEffect(() => { dragRef.current = drag }, [drag])
   const anchorRef = useRef<string | null>(null)
-  const customRef = useRef(value.customHolidays)
-  useEffect(() => { customRef.current = value.customHolidays }, [value.customHolidays])
+  const customRef = useRef(selectedDates)
+  useEffect(() => { customRef.current = selectedDates }, [selectedDates])
   const onChangeRef = useRef(onChange)
   useEffect(() => { onChangeRef.current = onChange }, [onChange])
 
@@ -76,11 +81,11 @@ function CustomDateCalendar({
 
   const previewSet = useMemo(() => {
     if (!drag) return null
-    return new Set(applyCustomHolidayRange(value.customHolidays, drag.start, drag.end, drag.mode))
-  }, [drag, value.customHolidays])
+    return new Set(applyCustomHolidayRange(selectedDates, drag.start, drag.end, drag.mode))
+  }, [drag, selectedDates])
 
   const dragRangeSet = useMemo(() => (drag ? new Set(isoDateRange(drag.start, drag.end)) : null), [drag])
-  const selectedSet = useMemo(() => new Set(value.customHolidays), [value.customHolidays])
+  const selectedSet = useMemo(() => new Set(selectedDates), [selectedDates])
   const activeMonth = month.getMonth()
   const monthHeading = locale === 'en' ? format(month, 'MMM yyyy') : `${month.getFullYear()}年${month.getMonth() + 1}月`
 
@@ -115,7 +120,7 @@ function CustomDateCalendar({
           const inDrag = dragRangeSet?.has(iso) ?? false
           const isToday = iso === todayIso
           const holiday = value.shadeHolidays ? japaneseHolidayName(iso, locale) : null
-          const baseShade = dayShadeKind(iso, dow, { ...value, customHolidays: [] })
+          const baseShade = dayShadeKind(iso, dow, { ...value, [field]: [] })
           const title = holiday ? `${iso.replaceAll('-', '/')} ${holiday}` : iso.replaceAll('-', '/')
 
           return (
@@ -130,7 +135,7 @@ function CustomDateCalendar({
                 event.preventDefault()
                 const mode: 'add' | 'remove' = selectedSet.has(iso) ? 'remove' : 'add'
                 if (event.shiftKey && anchorRef.current) {
-                  onChange(applyCustomHolidayRange(value.customHolidays, anchorRef.current, iso, mode))
+                  onChange(applyCustomHolidayRange(selectedDates, anchorRef.current, iso, mode))
                   anchorRef.current = iso
                   return
                 }
@@ -149,12 +154,14 @@ function CustomDateCalendar({
                 if (event.key !== 'Enter' && event.key !== ' ') return
                 event.preventDefault()
                 const mode: 'add' | 'remove' = selectedSet.has(iso) ? 'remove' : 'add'
-                onChange(applyCustomHolidayRange(value.customHolidays, iso, iso, mode))
+                onChange(applyCustomHolidayRange(selectedDates, iso, iso, mode))
                 anchorRef.current = iso
               }}
               className={`relative flex h-7 cursor-pointer items-center justify-center rounded text-[11px] tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-indigo-600 ${
                 isSelected
-                  ? 'bg-primary font-semibold text-primary-foreground'
+                  ? isWorkdayMode
+                    ? 'bg-emerald-600 font-semibold text-white'
+                    : 'bg-primary font-semibold text-primary-foreground'
                   : inDrag
                     ? 'bg-accent text-foreground'
                     : baseShade
@@ -170,9 +177,9 @@ function CustomDateCalendar({
         })}
       </div>
 
-      {value.customHolidays.length > 0 && (
+      {selectedDates.length > 0 && (
         <div className="flex items-center justify-between border-t pt-2 text-[11px] text-muted-foreground">
-          <span>{t(`${value.customHolidays.length}日選択中`, `${value.customHolidays.length} selected`)}</span>
+          <span>{t(`${selectedDates.length}日選択中`, `${selectedDates.length} selected`)}</span>
           <Button type="button" variant="ghost" size="xs" className="h-5 px-1.5 text-[11px]" onClick={() => onChange([])}>
             {t('クリア', 'Clear')}
           </Button>
@@ -358,13 +365,17 @@ export function CalendarStyleControls({
         </label>
       </div>
 
-      <div className="space-y-1.5">
+      {([
+        { field: 'customHolidays', title: t('追加の網掛け日', 'Custom dates'), dates: value.customHolidays },
+        { field: 'customWorkdays', title: t('稼働日にする日（網掛け解除）', 'Working days (no shading)'), dates: value.customWorkdays },
+      ] as const).map(section => (
+      <div key={section.field} className="space-y-1.5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium">{t('追加の網掛け日', 'Custom dates')}</span>
-          {value.customHolidays.length > 0 && (
+          <span className="text-xs font-medium">{section.title}</span>
+          {section.dates.length > 0 && (
             <button
               type="button"
-              onClick={() => onChange({ customHolidays: [] })}
+              onClick={() => onChange({ [section.field]: [] })}
               className="text-[11px] text-muted-foreground hover:text-foreground"
             >
               {t('すべて解除', 'Clear all')}
@@ -379,19 +390,25 @@ export function CalendarStyleControls({
               <CalendarDays className="size-3.5" aria-hidden="true" />
               {t('カレンダーから選択', 'Pick from calendar')}
             </span>
-            {value.customHolidays.length > 0 && (
-              <span className="rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
-                {value.customHolidays.length}
+            {section.dates.length > 0 && (
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                section.field === 'customWorkdays' ? 'bg-emerald-500/15 text-emerald-700' : 'bg-primary/15 text-primary'
+              }`}>
+                {section.dates.length}
               </span>
             )}
           </PopoverTrigger>
           <PopoverContent align="start" side="bottom" className="w-64 p-2.5">
-            <CustomDateCalendar value={value} onChange={customHolidays => onChange({ customHolidays })} />
+            <CustomDateCalendar
+              value={value}
+              field={section.field}
+              onChange={dates => onChange(updateCustomDateOverride(value, section.field, dates))}
+            />
           </PopoverContent>
         </Popover>
-        {value.customHolidays.length > 0 && (
+        {section.dates.length > 0 && (
           <div className="flex max-h-24 flex-wrap gap-1 overflow-y-auto pt-0.5">
-            {value.customHolidays.map(isoDate => (
+            {section.dates.map(isoDate => (
               <span
                 key={isoDate}
                 className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-[11px] tabular-nums"
@@ -400,7 +417,7 @@ export function CalendarStyleControls({
                 <button
                   type="button"
                   aria-label={t(`${isoDate}を削除`, `Remove ${isoDate}`)}
-                  onClick={() => onChange({ customHolidays: value.customHolidays.filter(d => d !== isoDate) })}
+                  onClick={() => onChange({ [section.field]: section.dates.filter(d => d !== isoDate) })}
                   className="rounded hover:bg-accent"
                 >
                   <X className="size-3" aria-hidden="true" />
@@ -410,6 +427,7 @@ export function CalendarStyleControls({
           </div>
         )}
       </div>
+      ))}
 
       </div>
       {onReset && (

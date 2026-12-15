@@ -3,9 +3,11 @@ export type GanttShortcutAction =
   | 'insert-above'
   | 'indent'
   | 'outdent'
+  | 'toggle-side-tasks'
 
 export interface GanttShortcutKeyEvent {
   key: string
+  code?: string
   ctrlKey: boolean
   metaKey: boolean
   shiftKey: boolean
@@ -22,6 +24,7 @@ export function resolveGanttShortcutAction(event: GanttShortcutKeyEvent): GanttS
   if (!isMod && event.altKey && event.shiftKey) {
     if (event.key === 'ArrowRight') return 'indent'
     if (event.key === 'ArrowLeft') return 'outdent'
+    if (event.code === 'KeyS' || event.key.toLowerCase() === 's') return 'toggle-side-tasks'
   }
   return null
 }

@@ -3,6 +3,8 @@ import { formatTaskPanelDate, type TaskPanelDateStyle } from '@/lib/utils/ganttT
 import { format, parseISO } from '@/lib/utils/dateUtils'
 import { TASK_STATUS_LABELS } from '@/lib/utils/taskStatus'
 import { isCustomColKey } from '@/lib/utils/customColumns'
+import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
+import { computeCalendarDuration, computeWorkingDuration } from '@/lib/utils/taskDuration'
 import type { TaskWithBaseline, GanttColKey } from '@/types'
 
 export function fmtDate(val: string | null | undefined): string {
@@ -23,26 +25,51 @@ export function normalizeDateInput(raw: string): string {
 }
 
 // Returns the raw editable value for a task cell
-export function getRawValue(task: TaskWithBaseline, col: GanttColKey): string {
+export function getRawValue(
+  task: TaskWithBaseline,
+  col: GanttColKey,
+  calendarStyle: CalendarStyleSettings = DEFAULT_CALENDAR_STYLE,
+): string {
   if (isCustomColKey(col)) return task.custom_fields?.[col] ?? ''
   switch (col) {
     case 'name':       return task.name
     case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
+    case 'duration_w': {
+      const days = computeWorkingDuration(task.start_date, task.end_date, calendarStyle)
+      return days === null ? '' : String(days)
+    }
+    case 'duration_c': {
+      const days = computeCalendarDuration(task.start_date, task.end_date)
+      return days === null ? '' : String(days)
+    }
     case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
     default:           return ''
   }
 }
 
-export function getDisplayValue(task: TaskWithBaseline, col: GanttColKey, dateStyle: TaskPanelDateStyle = 'yy/MM/dd'): string {
+export function getDisplayValue(
+  task: TaskWithBaseline,
+  col: GanttColKey,
+  dateStyle: TaskPanelDateStyle = 'yy/MM/dd',
+  calendarStyle: CalendarStyleSettings = DEFAULT_CALENDAR_STYLE,
+): string {
   if (isCustomColKey(col)) return task.custom_fields?.[col] ?? ''
   switch (col) {
     case 'name':       return task.name
     case 'status':     return TASK_STATUS_LABELS[task.status].ja
     case 'start_date': return formatTaskPanelDate(task.start_date, dateStyle)
     case 'end_date':   return formatTaskPanelDate(task.end_date, dateStyle)
+    case 'duration_w': {
+      const days = computeWorkingDuration(task.start_date, task.end_date, calendarStyle)
+      return days === null ? '-' : String(days)
+    }
+    case 'duration_c': {
+      const days = computeCalendarDuration(task.start_date, task.end_date)
+      return days === null ? '-' : String(days)
+    }
     case 'delay_days': return formatDelayDays(task.delay_days)
     case 'progress':   return `${task.progress}%`
     case 'vendor':     return task.vendor?.display_name ?? ''

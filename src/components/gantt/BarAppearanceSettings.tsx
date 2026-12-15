@@ -134,7 +134,7 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
             const label = barStyleLabel(style, locale)
             const selected = !mixed.includes('style') && (style === 'line' ? value.style === 'line' : value.style !== 'line')
             const color = (!mixed.includes('color') && value.color) || (isGroup ? DEFAULT_BAR_COLORS.phase : DEFAULT_BAR_COLORS.task)
-            return <button key={style} type="button" aria-label={label} title={label} aria-pressed={selected} onClick={() => update(style === 'line' ? { style } : { style, barPattern: resolvedBarPattern(value) })}
+            return <button key={style} type="button" aria-label={label} title={label} aria-pressed={selected} onClick={() => update(style === 'line' || isGroup ? { style } : { style, barPattern: resolvedBarPattern(value) })}
               className={`flex h-16 min-w-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-md border px-3 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-600 ${selected ? 'border-primary bg-accent ring-1 ring-primary' : 'border-border bg-background hover:bg-accent/50'}`}>
               <span aria-hidden="true" className="flex h-6 items-center justify-center">
                 {style === 'line' ? <LineBarGraphic inline width={64} color={color} pattern={value.linePattern ?? 'solid'} endCap={value.lineEndCap ?? 'none'} /> : <span className="block w-16" style={{ height: isGroup ? 10 : 14, ...(isGroup ? groupBarSurface(color, style, value.barPattern) : barSurface(color, style, value.barPattern)) }} />}
@@ -144,7 +144,7 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
           })}
         </div>
       </fieldset>
-      {(value.style !== 'line' || mixed.includes('style')) && <fieldset className="space-y-2">
+      {!isGroup && (value.style !== 'line' || mixed.includes('style')) && <fieldset className="space-y-2">
         <legend className="text-xs">{t('バーの模様', 'Bar pattern')}{mixed.includes('barPattern') && <span className="ml-1 text-muted-foreground">{t('（混在）', ' (Mixed)')}</span>}</legend>
         <div className="grid grid-cols-3 gap-2">
           {(Object.keys(BAR_PATTERNS) as BarPattern[]).map(pattern => {

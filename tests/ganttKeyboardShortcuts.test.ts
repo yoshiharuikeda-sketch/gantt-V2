@@ -29,7 +29,18 @@ test('Option/Alt+Shift+ArrowLeft outdents and Option/Alt+Shift+ArrowRight indent
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'ArrowRight', altKey: true, shiftKey: true, ctrlKey: true }), null)
 })
 
+test('Option/Alt+Shift+S toggles side tasks including macOS dead-key layouts via code', () => {
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', altKey: true, shiftKey: true }), 'toggle-side-tasks')
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 's', altKey: true, shiftKey: true }), 'toggle-side-tasks')
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'Í', code: 'KeyS', altKey: true, shiftKey: true }), 'toggle-side-tasks')
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 's', altKey: true }), null)
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', shiftKey: true }), null)
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', metaKey: true, shiftKey: true }), null)
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', altKey: true, shiftKey: true, ctrlKey: true }), null)
+})
+
 test('IME composition suppresses gantt shortcuts', () => {
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'Enter', metaKey: true, isComposing: true }), null)
   assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'Process', metaKey: true }), null)
+  assert.equal(resolveGanttShortcutAction({ ...baseEvent, key: 'S', code: 'KeyS', altKey: true, shiftKey: true, isComposing: true }), null)
 })

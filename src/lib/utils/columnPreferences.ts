@@ -13,6 +13,8 @@ export const COLUMN_MENU_DEFINITIONS: readonly ColumnDefinitionMeta[] = [
   { key: 'status', ja: 'ステータス', en: 'Status' },
   { key: 'start_date', ja: '開始日', en: 'Start Date' },
   { key: 'end_date', ja: '終了日', en: 'End Date' },
+  { key: 'duration_w', ja: '期間(W)', en: 'Duration (W)' },
+  { key: 'duration_c', ja: '期間(C)', en: 'Duration (C)' },
   { key: 'assignee', ja: '担当者', en: 'Assignee' },
   { key: 'progress', ja: '進捗率', en: 'Progress' },
   { key: 'delay_days', ja: '遅延日数（＋遅延／−前倒し）', en: 'Delay days (+ late / − early)' },
@@ -26,6 +28,8 @@ export const COLUMN_LABELS: Record<BuiltinGanttColKey, { ja: string; en: string 
   status: { ja: 'ステータス', en: 'Status' },
   start_date: { ja: '開始日', en: 'Start Date' },
   end_date: { ja: '終了日', en: 'End Date' },
+  duration_w: { ja: '期間(W)', en: 'Duration (W)' },
+  duration_c: { ja: '期間(C)', en: 'Duration (C)' },
   assignee: { ja: '担当者', en: 'Assignee' },
   progress: { ja: '進捗率', en: 'Progress' },
   delay_days: { ja: '遅延日数', en: 'Delay' },
@@ -109,22 +113,39 @@ export interface StoredColumnPreferences {
   needsMigration: boolean
 }
 
+function insertMissingDurationColumns(columns: GanttColKey[]): GanttColKey[] {
+  const missing = (['duration_w', 'duration_c'] as const).filter(key => !columns.includes(key))
+  if (missing.length === 0) return columns
+  const next = [...columns]
+  const endIdx = next.indexOf('end_date')
+  const startIdx = next.indexOf('start_date')
+  const insertAt = endIdx >= 0 ? endIdx + 1 : startIdx >= 0 ? startIdx + 1 : 1
+  next.splice(insertAt, 0, ...missing)
+  return next
+}
+
 export function parseStoredColumnPreferences(raw: string | null, alignLegacy = false): StoredColumnPreferences | null {
   if (!raw) return null
   try {
-    const value = JSON.parse(raw) as { columns?: unknown; showWbs?: unknown; aligned?: unknown; knownCustomKeys?: unknown } | null
+    const value = JSON.parse(raw) as { columns?: unknown; showWbs?: unknown; aligned?: unknown; durationAligned?: unknown; knownCustomKeys?: unknown } | null
     if (!value || !Array.isArray(value.columns)) return null
     const savedColumns = value.columns.filter((key): key is GanttColKey => isValidColKey(key))
     const showWbs = value.showWbs !== false
-    const needsMigration = alignLegacy && value.aligned !== true
+    const needsLegacyAlign = alignLegacy && value.aligned !== true
+    const needsDurationAlign = value.durationAligned !== true
+    const needsMigration = needsLegacyAlign || needsDurationAlign
     const knownCustomKeys = Array.isArray(value.knownCustomKeys)
       ? [...new Set(value.knownCustomKeys.filter(isCustomColKey))]
       : savedColumns.filter(isCustomColKey)
-    const columns = needsMigration
+    let columns = needsLegacyAlign
       ? DEFAULT_VISIBLE_COLUMNS.filter(key => savedColumns.includes(key) || ['phase_id', 'status', 'vendor', 'updated_at'].includes(key))
       : savedColumns
+    columns = normalizeVisibleColumns(columns)
+    if (needsDurationAlign) {
+      columns = insertMissingDurationColumns(columns)
+    }
     return {
-      columns: normalizeVisibleColumns(columns),
+      columns,
       showWbs,
       knownCustomKeys,
       needsMigration,

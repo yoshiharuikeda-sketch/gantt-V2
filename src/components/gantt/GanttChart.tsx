@@ -19,7 +19,9 @@ import { useProjectStore } from '@/store/projectStore'
 import { useTaskStore } from '@/store/taskStore'
 import { getTimelineRange } from '@/lib/ganttUtils'
 import { ganttPeriodViewport, ganttRangeViewport } from '@/lib/utils/ganttPeriodViewport'
+import { addDays, format } from 'date-fns'
 import { differenceInDays, parseISO } from '@/lib/utils/dateUtils'
+import { tokyoTodayIso } from '@/lib/utils/taskDuration'
 import { createTimelineAxis, fitAxisWindow, FOLD_WIDTH, readFoldedRanges, type FoldedDateRange } from '@/lib/utils/timelineAxis'
 import { timelineBoundaryLines, timelineColumns, timelineShadeBands } from '@/lib/utils/timelineColumns'
 import { DEFAULT_CALENDAR_STYLE, calendarShadeCss, shadeColorForKind, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
@@ -620,6 +622,19 @@ export function GanttChart() {
               commitAppearance({ ...latest, cellTextStyles: updateCellTextStyles(latest.cellTextStyles, cells, patch) })
             }}
             dateStyle={textSettings.panelDateStyle}
+            calendarStyle={calendarStyle}
+            getDefaultInsertStartDate={() => {
+              const today = tokyoTodayIso()
+              const viewport = scrollRef.current
+              if (!viewport || viewport.clientWidth <= 0) return today
+              const visStart = format(axis.dateAtX(viewport.scrollLeft), 'yyyy-MM-dd')
+              const visEnd = format(axis.dateAtX(viewport.scrollLeft + viewport.clientWidth), 'yyyy-MM-dd')
+              if (today >= visStart && today <= visEnd) return today
+              const startDay = Math.ceil(axis.dayAtX(viewport.scrollLeft))
+              const endDay = Math.floor(axis.dayAtX(viewport.scrollLeft + viewport.clientWidth))
+              const margin = endDay - startDay >= 4 ? 1 : 0
+              return format(addDays(axis.start, startDay + margin), 'yyyy-MM-dd')
+            }}
             collapsedPhaseIds={collapsedPhaseIds}
             onTogglePhaseCollapse={id => {
               if (!appearanceKey || !canEditAppearance) return
@@ -632,7 +647,6 @@ export function GanttChart() {
             onDeleteSeparator={id => saveSeparators(separators.filter(separator => separator.id !== id))}
             appearanceReadOnly={!canEditAppearance}
             columnMenuDisabled={cellEditing || hierarchyBusy}
-            key={ganttColumns.join(',')}
             customColumns={preferences.customColumns ?? []}
             tasks={displayRows.tasks}
             rowHeight={ROW_HEIGHT}

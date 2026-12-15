@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, barLineColor, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout, lineBarSpan, wavyLinePath } from '../src/lib/utils/barAppearance.ts'
+import { DEFAULT_BAR_PREFERENCES, readBarPreferences, resolveBarAppearance, barSurface, groupBarSurface, barLineColor, setGroupVisibility, barLabelLayout, barLabelColor, milestoneLabelLayout, lineBarSpan, wavyLinePath, groupBarVerticalLayout } from '../src/lib/utils/barAppearance.ts'
 
 const task = { id: 'task', status: 'completed' }
 test('individual color and style independently inherit project defaults and reset', () => {
@@ -247,4 +247,37 @@ test('bar patterns persist and inherit without changing progress or line appeara
   assert.ok(barSurface('#123456', 'standard', 'striped').backgroundImage?.includes('repeating-linear-gradient'))
   assert.equal(barSurface('#123456', 'standard', 'light').backgroundColor, '#12345633')
   assert.deepEqual(barSurface('#123456', 'line', 'outline'), barSurface('#123456', 'line'))
+})
+
+test('groupBarVerticalLayout centers group bar, above label, and optional dates within the row', () => {
+  // Standard group bar without dates: label 14px + bar 10px = 24px -> centered at [4..28] in 32px row
+  const standard = groupBarVerticalLayout(32, 'standard', false)
+  assert.equal(standard.labelAbove, true)
+  assert.equal(standard.barTop + (standard.labelTop ?? 0), 4)
+  assert.equal(standard.barTop + standard.barHeight, 28)
+
+  // Standard group bar with dates: fits completely inside 0..32px row centered around 16px
+  const standardWithDates = groupBarVerticalLayout(32, 'standard', true)
+  assert.equal(standardWithDates.barTop + (standardWithDates.labelTop ?? 0), 0)
+  assert.equal(standardWithDates.barTop + standardWithDates.datesTop + 10, 32)
+
+  // Line group bar places label above line without overlap and centers vertically
+  const line = groupBarVerticalLayout(32, 'line', false)
+  assert.equal(line.labelAbove, true)
+  assert.equal(line.barTop + (line.labelTop ?? 0), 5)
+  assert.equal(line.barTop, 19)
+
+  // Boxed group bar (rounded) centers inside bar with and without dates
+  const roundedWithDates = groupBarVerticalLayout(32, 'rounded', true)
+  assert.equal(roundedWithDates.labelAbove, false)
+  assert.equal(roundedWithDates.barTop, 2.5)
+  assert.equal(roundedWithDates.barTop + roundedWithDates.datesTop + 10, 29.5)
+})
+
+test('groupBarSurface always keeps the downward bracket shape for standard group bars', () => {
+  for (const pattern of [undefined, 'light', 'outline', 'striped'] as const) {
+    const surface = groupBarSurface('#4338ca', 'standard', pattern)
+    assert.equal(surface.backgroundColor, '#4338ca')
+    assert.ok('clipPath' in surface && surface.clipPath?.includes('polygon('))
+  }
 })

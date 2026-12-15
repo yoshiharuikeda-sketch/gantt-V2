@@ -51,6 +51,7 @@ test('calendar style settings persist cleanly and reject invalid entries', () =>
     shadedWeekdays: [0, 3],
     shadeHolidays: false,
     customHolidays: ['2026-08-13', '2026-12-29'],
+    customWorkdays: [],
     shadeInWeekView: false,
     shadeInMonthView: false,
     emphasizeBoundaries: false,
@@ -87,6 +88,9 @@ test('dayShadeKind respects selected weekdays, holidays, and custom dates', () =
   // Saturday & Sunday
   assert.equal(dayShadeKind('2026-12-05', 6, DEFAULT_CALENDAR_STYLE), 'sat')
   assert.equal(dayShadeKind('2026-12-06', 0, DEFAULT_CALENDAR_STYLE), 'sun')
+  // Explicit workday override un-shades weekends, JP holidays, and custom holidays
+  assert.equal(dayShadeKind('2026-12-05', 6, { ...DEFAULT_CALENDAR_STYLE, customWorkdays: ['2026-12-05'] }), null)
+  assert.equal(dayShadeKind('2026-05-06', 3, { ...DEFAULT_CALENDAR_STYLE, customWorkdays: ['2026-05-06'] }), null)
 })
 
 test('timelineShadeBands respects zoom level, shadeInWeekView, and folded ranges', () => {

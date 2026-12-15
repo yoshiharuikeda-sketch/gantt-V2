@@ -95,6 +95,11 @@ export function parsePdfSettings(value: unknown, errorLocale?: Locale): PdfExpor
       !Array.isArray(c.customHolidays) ||
       c.customHolidays.length > MAX_CUSTOM_HOLIDAYS ||
       !c.customHolidays.every(d => validIsoDate(d)) ||
+      (c.customWorkdays !== undefined && (
+        !Array.isArray(c.customWorkdays) ||
+        c.customWorkdays.length > MAX_CUSTOM_HOLIDAYS ||
+        !c.customWorkdays.every(d => validIsoDate(d))
+      )) ||
       (c.shadePattern !== undefined && !validCalendarShadePattern(c.shadePattern)) ||
       (c.satColor !== undefined && !validCalendarHexColor(c.satColor)) ||
       (c.sunColor !== undefined && !validCalendarHexColor(c.sunColor)) ||
@@ -109,6 +114,7 @@ export function parsePdfSettings(value: unknown, errorLocale?: Locale): PdfExpor
         shadedWeekdays: [...new Set(c.shadedWeekdays as number[])].sort((a, b) => a - b),
         shadeHolidays: c.shadeHolidays,
         customHolidays: [...new Set(c.customHolidays as string[])].sort(),
+        customWorkdays: Array.isArray(c.customWorkdays) ? [...new Set(c.customWorkdays as string[])].sort() : DEFAULT_CALENDAR_STYLE.customWorkdays,
         shadeInWeekView: c.shadeInWeekView,
         shadeInMonthView: c.shadeInMonthView ?? DEFAULT_CALENDAR_STYLE.shadeInMonthView,
         emphasizeBoundaries: c.emphasizeBoundaries,

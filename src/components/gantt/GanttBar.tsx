@@ -16,7 +16,7 @@ import { TaskBarLabel } from './TaskBarLabel'
 import { MilestoneLabel } from './MilestoneLabel'
 import { LineBarGraphic } from './LineBarGraphic'
 
-import { barSurface, groupBarSurface, resolveBarAppearance, type BarPreferences } from '@/lib/utils/barAppearance'
+import { barSurface, groupBarSurface, groupBarVerticalLayout, resolveBarAppearance, type BarPreferences } from '@/lib/utils/barAppearance'
 import { useT } from '@/components/i18n/LocaleController'
 
 interface GanttBarProps {
@@ -75,17 +75,17 @@ export function GanttBar({
 
   if (isPhase) {
     if (appearance.hidden) return null
-    const standard = appearance.style === 'standard'
     const isLine = appearance.style === 'line'
+    const layout = groupBarVerticalLayout(rowHeight, appearance.style, Boolean(appearance.showDates))
     return <div data-gantt-bar={task.id} role="button" aria-pressed={selected} tabIndex={0} aria-label={t(`${task.name}のバー`, `${task.name} bar`)} onContextMenu={e => onBarContextMenu(e, task.id)} className="absolute"
       title={t(`${task.name}（グループ） ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`, `${task.name} (Group) ${fmtDate(displayStart)} → ${fmtDate(displayEnd)}`)}
-      style={{ outline: selected ? '2px solid #2563eb' : undefined, outlineOffset: 3, left: x, top: standard ? rowHeight * 0.35 : top, width, height: standard ? rowHeight * 0.3 : height }}>
+      style={{ outline: selected ? '2px solid #2563eb' : undefined, outlineOffset: 3, left: x, top: layout.barTop, width, height: layout.barHeight }}>
       {isLine ? <LineBarGraphic width={width} color={barColor} pattern={appearance.linePattern} endCap={appearance.lineEndCap} />
         : <div className="absolute inset-0" style={groupBarSurface(barColor, appearance.style, appearance.barPattern)} />}
       <FoldedBarMarks axis={axis} x={x} width={width} />
       <TaskBarLabel sideTask={task.is_side_task} name={task.name} appearance={appearance} width={width} originX={x}
-        above={standard || isLine} top={standard ? -14 : undefined} />
-      {appearance.showDates && <BarDates start={displayStart} end={displayEnd} width={width} top={standard ? rowHeight * 0.3 + 1 : height + 1} />}
+        above={layout.labelAbove} top={layout.labelTop} />
+      {appearance.showDates && <BarDates start={displayStart} end={displayEnd} width={width} top={layout.datesTop} />}
     </div>
   }
 

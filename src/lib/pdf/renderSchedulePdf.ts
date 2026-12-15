@@ -402,7 +402,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
           const labelX = alignment === 'left' ? center - 7 - labelWidth : alignment === 'right' ? center + 7 : Math.max(chartX, Math.min(center - labelWidth / 2, chartX + chartWidth - labelWidth))
           page.drawText(label, { x: labelX, y: alignment === 'center' ? y + 17 : midY - 2.5, size: chartFontSize, font, color: labelColor })
         } else {
-          const line = style.style === 'line' || task.isGroup && style.style === 'standard' && !style.barPattern
+          const line = style.style === 'line' || (task.isGroup && style.style === 'standard')
           if (style.style === 'line') drawStyledLine(page, left, barWidth, y + 8, color, style.linePattern, style.lineEndCap, task.isGroup ? 1.8 : 1.1)
           else if (line) page.drawLine({ start: { x: left, y: y + 8 }, end: { x: left + barWidth, y: y + 8 }, thickness: 2.5, color })
           else {

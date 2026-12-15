@@ -110,7 +110,7 @@ export function barSurface(color: string, style: BarStyle, barPattern?: BarPatte
 }
 
 export function groupBarSurface(color: string, style: BarStyle, barPattern?: BarPattern) {
-  return style === 'standard' && barPattern === undefined ? {
+  return style === 'standard' ? {
     backgroundColor: color,
     clipPath: 'polygon(0 0,100% 0,100% 100%,calc(100% - 6px) 50%,6px 50%,0 100%)',
   } : barSurface(color, style, barPattern)
@@ -215,4 +215,57 @@ export function wavyLinePath(x1: number, x2: number, cy: number, amplitude = 2.2
     sign = -sign
   }
   return path
+}
+
+/**
+ * Vertically centers a group (phase) bar together with its label (and optional dates) within a Gantt row.
+ * Line-style graphics extend slightly below their container via `bottom: -3`, so `line` reserves 8px tail height.
+ */
+export function groupBarVerticalLayout(rowHeight: number, style: BarStyle, showDates: boolean): {
+  barTop: number
+  barHeight: number
+  labelAbove: boolean
+  labelTop: number | undefined
+  datesTop: number
+} {
+  const datesHeight = 10
+  if (style === 'standard' || style === 'line') {
+    const labelHeight = 14
+    const isLine = style === 'line'
+    const barHeight = isLine
+      ? 6
+      : showDates
+        ? Math.max(6, Math.min(Math.round(rowHeight * 0.3), rowHeight - labelHeight - datesHeight))
+        : Math.round(rowHeight * 0.3)
+    const tailHeight = isLine ? 8 : barHeight
+    const totalHeight = labelHeight + tailHeight + (showDates ? datesHeight : 0)
+    const blockTop = Math.max(0, (rowHeight - totalHeight) / 2)
+    return {
+      barTop: blockTop + labelHeight,
+      barHeight,
+      labelAbove: true,
+      labelTop: -labelHeight,
+      datesTop: tailHeight,
+    }
+  }
+  if (showDates) {
+    const datesGap = 1
+    const barHeight = rowHeight * 0.5
+    const barTop = Math.max(0, (rowHeight - (barHeight + datesGap + datesHeight)) / 2)
+    return {
+      barTop,
+      barHeight,
+      labelAbove: false,
+      labelTop: undefined,
+      datesTop: barHeight + datesGap,
+    }
+  }
+  const barHeight = rowHeight * 0.6
+  return {
+    barTop: (rowHeight - barHeight) / 2,
+    barHeight,
+    labelAbove: false,
+    labelTop: undefined,
+    datesTop: barHeight + 1,
+  }
 }

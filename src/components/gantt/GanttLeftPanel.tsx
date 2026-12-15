@@ -57,6 +57,8 @@ import { ContextMenu, EmptyRowContextMenu } from './left-panel/ContextMenu'
 import { formatDelayDays, parseDelayDays } from '@/lib/utils/delayDays'
 import { isGanttShortcutTarget, resolveGanttShortcutAction } from '@/lib/utils/ganttKeyboardShortcuts'
 import { TASK_STATUS_BADGE_CLASSES, TASK_STATUS_LABELS, TASK_STATUS_ORDER, parseTaskStatus } from '@/lib/utils/taskStatus'
+import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
+import { parseDurationInput, resolveDurationEditDates, tokyoTodayIso } from '@/lib/utils/taskDuration'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import type { TaskStatus } from '@/types/database'
 
@@ -66,6 +68,8 @@ const DEFAULT_COL_WIDTHS: Record<BuiltinGanttColKey, number> = {
   status:     96,
   start_date: 90,
   end_date:   90,
+  duration_w: 72,
+  duration_c: 72,
   assignee:   140,
   delay_days: 90,
   progress:   70,
@@ -125,6 +129,8 @@ interface GanttLeftPanelProps {
   rowHeight: number
   columns: GanttColKey[]
   customColumns?: readonly CustomColumnDefinition[]
+  calendarStyle?: CalendarStyleSettings
+  getDefaultInsertStartDate?: () => string
   onTaskClick?: (taskId: string) => void
   permissions: UserPermissions | null
   pushCommand: (cmd: UndoCommand) => void
@@ -153,6 +159,7 @@ interface TaskRowProps {
   phaseProgress: number | null
   cellTextStyles?: CellTextStyles
   dateStyle: TaskPanelDateStyle
+  calendarStyle: CalendarStyleSettings
   collapsed: boolean
   collapseDisabled: boolean
   onToggleCollapse: (id: string) => void
@@ -209,6 +216,7 @@ function TaskRow({
   phaseProgress,
   cellTextStyles,
   dateStyle,
+  calendarStyle,
   collapsed,
   collapseDisabled,
   onToggleCollapse,
@@ -301,7 +309,7 @@ function TaskRow({
         const cellKey = `${task.id}:${col}`
         const isInSelectionRange = selectionRange !== null && selectionRange.has(cellKey)
         const isSelected_ = !isEditing && !isInSelectionRange && selectedCell?.taskId === task.id && selectedCell?.col === col
-        const isEditable = !NON_EDITABLE_COLS.has(col) && !(col === 'status' && isPhase)
+        const isEditable = !NON_EDITABLE_COLS.has(col) && !(col === 'status' && isPhase) && !((col === 'duration_w' || col === 'duration_c') && isPhase)
         const indentPx = col === 'name' ? task.depth * 16 : 0
         // Vendor column is locked for tasks in vendor-assigned phases
         const isVendorLocked = col === 'vendor' && task.phase_id != null && vendorLockedPhaseIds.has(task.phase_id)
@@ -391,7 +399,7 @@ function TaskRow({
               <input
                 autoFocus
                 type={col === 'progress' ? 'number' : 'text'}
-                inputMode={col === 'delay_days' ? 'text' : undefined}
+                inputMode={col === 'delay_days' ? 'text' : (col === 'duration_w' || col === 'duration_c') ? 'numeric' : undefined}
                 title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}
                 min={col === 'progress' ? 0 : undefined}
                 max={col === 'progress' ? 100 : undefined}
@@ -452,13 +460,13 @@ function TaskRow({
                       {!wbsNumber && !task.is_side_task ? '' : phaseName}
                     </span>
                   ) : <span
-                  title={col === 'progress' && isPhase && phaseProgress !== null ? t('配下の通常タスクへ期間に応じて上から順に進捗を配分します。', 'Distribute progress to regular subtasks in order, weighted by duration.') : col === 'start_date' || col === 'end_date' ? getDisplayValue(task, col, dateStyle) : undefined}
+                  title={col === 'progress' && isPhase && phaseProgress !== null ? t('配下の通常タスクへ期間に応じて上から順に進捗を配分します。', 'Distribute progress to regular subtasks in order, weighted by duration.') : col === 'start_date' || col === 'end_date' ? getDisplayValue(task, col, dateStyle, calendarStyle) : undefined}
                   className={`text-xs w-full ${wrapText ? 'whitespace-normal break-words' : 'truncate'}`}
                   style={{ color: cellCutCols?.has(col) ? '#94a3b8' : undefined }}
                 >
                   {col === 'name' && isSelected_ && (confirmedText !== undefined || compositionText !== undefined)
-                    ? <>{confirmedText ?? getDisplayValue(task, col, dateStyle)}<u>{compositionText}</u></>
-                    : !wbsNumber && !task.is_side_task ? '' : col === 'delay_days' && isPhase && phaseProgress !== null ? formatDelayDays(phaseDelay) : col === 'progress' && isPhase && phaseProgress !== null ? `${phaseProgress}%` : (col === 'progress' || col === 'delay_days') && isPhase ? '—' : (col === 'progress' || col === 'delay_days') ? <ProgressReviewValue task={task}>{getDisplayValue(task, col, dateStyle)}</ProgressReviewValue> : getDisplayValue(task, col, dateStyle)
+                    ? <>{confirmedText ?? getDisplayValue(task, col, dateStyle, calendarStyle)}<u>{compositionText}</u></>
+                    : !wbsNumber && !task.is_side_task ? '' : col === 'delay_days' && isPhase && phaseProgress !== null ? formatDelayDays(phaseDelay) : col === 'progress' && isPhase && phaseProgress !== null ? `${phaseProgress}%` : (col === 'progress' || col === 'delay_days') && isPhase ? '—' : (col === 'progress' || col === 'delay_days') ? <ProgressReviewValue task={task}>{getDisplayValue(task, col, dateStyle, calendarStyle)}</ProgressReviewValue> : getDisplayValue(task, col, dateStyle, calendarStyle)
                   }
                 </span>}
                 {col === 'name' && <VendorRequestIcon task={task} />}
@@ -711,7 +719,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', calendarStyle = DEFAULT_CALENDAR_STYLE, getDefaultInsertStartDate, collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
   const locale = useLocale()
   const t = useT()
   const currentUserId = useProjectStore((s) => s.currentUserId)
@@ -1031,7 +1039,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string, options?: { cursorAtEnd?: boolean }) => {
     if (!canEditTask(task) || NON_EDITABLE_COLS.has(col)) return
     const phaseValue = (col === 'progress' || col === 'delay_days') && task.children.length && collapsedPhaseIds.has(task.id) ? phaseProgressValue(storeTasks, task.id) : null
-    if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'progress' || col === 'delay_days') && task.children.length) {
+    if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) {
       if ((col !== 'progress' && col !== 'delay_days') || phaseValue === null || !permissions || !phaseProgressTasks(storeTasks, task.id).every(row => canEditAssignedTask(permissions.role, currentUserId, row.task, storeTasks))) return
     }
     const fromKey = initialValue !== undefined || options?.cursorAtEnd === true
@@ -1039,8 +1047,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     setSelectionAnchor(null)
     setSelectionHead(null)
     setActiveCell({ taskId: task.id, col, fromKey })
-    setEditValue(initialValue !== undefined ? initialValue : phaseValue !== null ? col === 'delay_days' ? String(phaseDelayValue(storeTasks, task.id) ?? '') : String(phaseValue) : getRawValue(task, col))
-  }, [canEditTask, collapsedPhaseIds, storeTasks, permissions, currentUserId])
+    setEditValue(initialValue !== undefined ? initialValue : phaseValue !== null ? col === 'delay_days' ? String(phaseDelayValue(storeTasks, task.id) ?? '') : String(phaseValue) : getRawValue(task, col, calendarStyle))
+  }, [canEditTask, collapsedPhaseIds, storeTasks, permissions, currentUserId, calendarStyle])
 
   // ─── 隠しinput ハンドラ（名前列IME対応）────────────────────────────────────
 
@@ -1183,7 +1191,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       finally { committingRef.current = false }
       return
     }
-    if ((cell.col === 'status' || cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
+    if ((cell.col === 'status' || cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'duration_w' || cell.col === 'duration_c' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
     const latestTask = useTaskStore.getState().tasks.find(t => t.id === task.id)
     const projectState = useProjectStore.getState()
     if (!latestTask || !projectState.permissions || !canEditAssignedTask(
@@ -1251,6 +1259,24 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       beforeValue = task.end_date
       afterValue = normalized || null
       payload.end_date = normalized || null
+    } else if (field === 'duration_w' || field === 'duration_c') {
+      const days = parseDurationInput(currentValue)
+      if (days !== null) {
+        const resolved = resolveDurationEditDates({
+          kind: field === 'duration_w' ? 'w' : 'c',
+          days,
+          currentStart: task.start_date,
+          currentEnd: task.end_date,
+          defaultAnchorDate: getDefaultInsertStartDate?.() ?? tokyoTodayIso(),
+          calendarStyle,
+        })
+        if (resolved.start_date !== task.start_date || resolved.end_date !== task.end_date) {
+          beforeValue = getRawValue(task, field, calendarStyle)
+          afterValue = String(days)
+          payload.start_date = resolved.start_date
+          payload.end_date = resolved.end_date
+        }
+      }
     } else if (field === 'delay_days') {
       const value = parseDelayDays(currentValue)
       if (value !== undefined) {
@@ -1304,7 +1330,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     } finally {
       committingRef.current = false
     }
-  }, [upsertTask, pushCommand, onEditingChange, collapsedPhaseIds])
+  }, [upsertTask, pushCommand, onEditingChange, collapsedPhaseIds, calendarStyle, getDefaultInsertStartDate])
 
   const commitEdit = useCallback((task: TaskWithBaseline): Promise<void> => {
     if (!activeCell) return Promise.resolve()
@@ -2239,7 +2265,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     const lines = rect.rowIds.map((rowId) => {
       const task = latestTasks.find((t) => t.id === rowId)
       if (!task) return rect.cols.map(() => '').join('\t')
-      return rect.cols.map((col) => col === 'name' && task.is_side_task ? `!!${task.name}` : getRawValue(task, col)).join('\t')
+      return rect.cols.map((col) => col === 'name' && task.is_side_task ? `!!${task.name}` : getRawValue(task, col, calendarStyle)).join('\t')
     })
     const text = lines.join('\n')
     localCellClipboard.current = text
@@ -2260,7 +2286,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       document.execCommand('copy')
       document.body.removeChild(ta)
     }
-  }, [])
+  }, [calendarStyle])
 
   const handleCellCopy = useCallback(async (clipboardData?: DataTransfer) => {
     const rect = resolveSelectionRect()
@@ -2348,7 +2374,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         const targetColIdx = originColIdx + c
         if (targetColIdx >= editableCols.length) break
         const col = editableCols[targetColIdx]
-        if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
+        if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (NON_EDITABLE_COLS.has(col)) continue
         const rawVal = cellPasteRows[r][c] ?? ''
         if (col === 'name') {
@@ -2374,6 +2400,20 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         } else if (col === 'start_date' || col === 'end_date') {
           beforeValues[col] = task[col]
           payload[col] = rawVal || null
+        } else if (col === 'duration_w' || col === 'duration_c') {
+          const parsedDays = parseDurationInput(rawVal)
+          if (parsedDays === null) continue
+          const resolved = resolveDurationEditDates({
+            kind: col === 'duration_w' ? 'w' : 'c',
+            days: parsedDays,
+            currentStart: (payload.start_date as string | null | undefined) ?? task.start_date,
+            currentEnd: (payload.end_date as string | null | undefined) ?? task.end_date,
+            defaultAnchorDate: getDefaultInsertStartDate?.() ?? tokyoTodayIso(),
+            calendarStyle,
+          })
+          beforeValues[col] = getRawValue(task, col, calendarStyle)
+          payload.start_date = resolved.start_date
+          payload.end_date = resolved.end_date
         } else if (isCustomColKey(col)) {
           const normalized = rawVal.slice(0, MAX_CUSTOM_FIELD_VALUE_LENGTH)
           const baseFields = (payload.custom_fields && typeof payload.custom_fields === 'object'
@@ -2415,7 +2455,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         const destPatch = patches.find(patch => patch.task.id === rowId)
         const payload: Record<string, string | number | Record<string, string> | null> = {}
         for (const col of liveCutRect.cols) {
-          if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
+          if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) continue
           // Preserve destination cells when source and destination overlap.
           if (patches.some(patch => patch.task.id === rowId && (col in patch.payload || col in patch.beforeValues))) continue
           const defaultVal = getDefaultRawValue(col)
@@ -2437,6 +2477,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           } else if (col === 'end_date') {
             pushCommand({ taskId: task.id, field: 'end_date', before: task.end_date, after: null })
             payload[col] = null
+          } else if (col === 'duration_w' || col === 'duration_c') {
+            if (!destPatch || (!('start_date' in destPatch.payload) && !('end_date' in destPatch.payload))) {
+              pushCommand({ taskId: task.id, field: col, before: getRawValue(task, col, calendarStyle), after: '' })
+              payload.start_date = null
+              payload.end_date = null
+            }
           } else if (isCustomColKey(col)) {
             const baseFields = (payload.custom_fields && typeof payload.custom_fields === 'object'
               ? payload.custom_fields
@@ -2515,6 +2561,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     upsertTask,
     upsertTasks,
     pushCommand,
+    calendarStyle,
+    getDefaultInsertStartDate,
     t,
   ])
 
@@ -2542,7 +2590,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       if (!task || !canEditTask(task)) continue
       const payload: ClearPayload = { id: task.id, version: task.version }
       for (const col of rect.cols) {
-        if ((col === 'status' || col === 'progress' || col === 'delay_days') && task.children.length) continue
+        if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (col === 'name') {
           pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
           payload.name = ''
@@ -2556,6 +2604,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         } else if (col === 'end_date') {
           pushCommand({ taskId: task.id, field: 'end_date', before: task.end_date, after: null })
           payload.end_date = null
+        } else if (col === 'duration_w' || col === 'duration_c') {
+          if (task.start_date !== null || task.end_date !== null) {
+            pushCommand({ taskId: task.id, field: col, before: getRawValue(task, col, calendarStyle), after: '' })
+            payload.start_date = null
+            payload.end_date = null
+          }
         } else if (col === 'delay_days') {
           pushCommand({ taskId: task.id, field: col, before: task.delay_days ?? null, after: null })
           payload.delay_days = null
@@ -3316,7 +3370,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                   gridRef.current?.focus()
                 }}
               >
-                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
+                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : col === 'duration_w' ? t('実働日数（表示設定の休日を除く）。数字入力でバーを挿入・期間変更', 'Working days (excluding holidays). Enter days to insert/resize bar.') : col === 'duration_c' ? t('暦日数（開始日〜終了日）。数字入力でバーを挿入・期間変更', 'Calendar days (inclusive). Enter days to insert/resize bar.') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
                 {/* Drag handle for column resize */}
                 <div
                   role="separator" aria-orientation="vertical" aria-label={t(`${getColumnLabel(col, 'ja', customColumns)}の列幅を調整`, `Resize ${getColumnLabel(col, 'en', customColumns)} column`)}
@@ -3402,6 +3456,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                 phaseProgress={collapsedPhaseIds.has(task.id) && task.children.length ? phaseProgressValue(storeTasks, task.id) : null}
                 cellTextStyles={cellTextStyles}
                 dateStyle={dateStyle}
+                calendarStyle={calendarStyle}
                 key={task.id}
                 collapsed={collapsedPhaseIds.has(task.id)}
                 collapseDisabled={appearanceReadOnly}

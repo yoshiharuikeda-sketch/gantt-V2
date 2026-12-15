@@ -47,13 +47,22 @@ test('reorderVisibleColumns moves columns cleanly while keeping name fixed at in
 
 test('parseStoredColumnPreferences restores saved order and WBS setting safely', () => {
   const parsed = parseStoredColumnPreferences(
-    JSON.stringify({ columns: ['name', 'end_date', 'status'], showWbs: false, aligned: true }),
+    JSON.stringify({ columns: ['name', 'end_date', 'status'], showWbs: false, aligned: true, durationAligned: true }),
   )
   assert.deepEqual(parsed, {
     columns: ['name', 'end_date', 'status'],
     showWbs: false,
     knownCustomKeys: [],
     needsMigration: false,
+  })
+  const migratedDuration = parseStoredColumnPreferences(
+    JSON.stringify({ columns: ['name', 'end_date', 'status'], showWbs: true, aligned: true }),
+  )
+  assert.deepEqual(migratedDuration, {
+    columns: ['name', 'end_date', 'duration_w', 'duration_c', 'status'],
+    showWbs: true,
+    knownCustomKeys: [],
+    needsMigration: true,
   })
   assert.equal(parseStoredColumnPreferences('{broken'), null)
   assert.equal(parseStoredColumnPreferences(null), null)

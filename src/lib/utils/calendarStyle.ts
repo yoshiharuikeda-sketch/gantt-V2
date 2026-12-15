@@ -17,6 +17,7 @@ export type CalendarStyleSettings = {
   shadedWeekdays: number[]
   shadeHolidays: boolean
   customHolidays: string[]
+  customWorkdays: string[]
   shadeInWeekView: boolean
   shadeInMonthView: boolean
   emphasizeBoundaries: boolean
@@ -36,6 +37,7 @@ export const DEFAULT_CALENDAR_STYLE: CalendarStyleSettings = {
   shadedWeekdays: [0, 6],
   shadeHolidays: true,
   customHolidays: [],
+  customWorkdays: [],
   shadeInWeekView: true,
   shadeInMonthView: false,
   emphasizeBoundaries: true,
@@ -72,23 +74,35 @@ export function weekdayShortLabel(dayOfWeek: number, locale: Locale = 'ja'): str
   return locale === 'en' ? WEEKDAYS_EN[index] : WEEKDAYS_JA[index]
 }
 
+function readDateList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? [...new Set(value.filter((d): d is string => validIsoDate(d)))].sort().slice(0, MAX_CUSTOM_HOLIDAYS)
+    : []
+}
+
 export function readCalendarStyleSettings(value: unknown): CalendarStyleSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { ...DEFAULT_CALENDAR_STYLE, shadedWeekdays: [...DEFAULT_CALENDAR_STYLE.shadedWeekdays], customHolidays: [] }
+    return {
+      ...DEFAULT_CALENDAR_STYLE,
+      shadedWeekdays: [...DEFAULT_CALENDAR_STYLE.shadedWeekdays],
+      customHolidays: [],
+      customWorkdays: [],
+    }
   }
   const v = value as Record<string, unknown>
   const shadedWeekdays = Array.isArray(v.shadedWeekdays)
     ? [...new Set(v.shadedWeekdays.filter((d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b)
     : [...DEFAULT_CALENDAR_STYLE.shadedWeekdays]
-  const customHolidays = Array.isArray(v.customHolidays)
-    ? [...new Set(v.customHolidays.filter((d): d is string => validIsoDate(d)))].sort().slice(0, MAX_CUSTOM_HOLIDAYS)
-    : []
+  const customWorkdays = readDateList(v.customWorkdays)
+  const workdaySet = new Set(customWorkdays)
+  const customHolidays = readDateList(v.customHolidays).filter(d => !workdaySet.has(d))
   return {
     weekStartsOn: v.weekStartsOn === 0 ? 0 : 1,
     showWeekdays: typeof v.showWeekdays === 'boolean' ? v.showWeekdays : DEFAULT_CALENDAR_STYLE.showWeekdays,
     shadedWeekdays,
     shadeHolidays: typeof v.shadeHolidays === 'boolean' ? v.shadeHolidays : DEFAULT_CALENDAR_STYLE.shadeHolidays,
     customHolidays,
+    customWorkdays,
     shadeInWeekView: typeof v.shadeInWeekView === 'boolean' ? v.shadeInWeekView : DEFAULT_CALENDAR_STYLE.shadeInWeekView,
     shadeInMonthView: typeof v.shadeInMonthView === 'boolean' ? v.shadeInMonthView : DEFAULT_CALENDAR_STYLE.shadeInMonthView,
     emphasizeBoundaries: typeof v.emphasizeBoundaries === 'boolean' ? v.emphasizeBoundaries : DEFAULT_CALENDAR_STYLE.emphasizeBoundaries,
@@ -104,6 +118,8 @@ export function calendarShadingEnabled(zoom: 'day' | 'week' | 'month', settings:
 }
 
 export function dayShadeKind(isoDate: string, dayOfWeek: number, settings: CalendarStyleSettings): DayShadeKind {
+  // Explicit working-day overrides take precedence over shaded weekdays, JP holidays, and custom holidays.
+  if (settings.customWorkdays?.includes(isoDate)) return null
   if (settings.shadeHolidays && isJapaneseHoliday(isoDate)) return 'sun'
   if (settings.customHolidays.includes(isoDate)) return 'sun'
   if (settings.shadedWeekdays.includes(dayOfWeek)) {
@@ -187,4 +203,23 @@ export function applyCustomHolidayRange(
     }
   }
   return [...set].sort()
+}
+
+export function updateCustomDateOverride(
+  settings: Pick<CalendarStyleSettings, 'customHolidays' | 'customWorkdays'>,
+  field: 'customHolidays' | 'customWorkdays',
+  nextDates: string[],
+): Pick<CalendarStyleSettings, 'customHolidays' | 'customWorkdays'> {
+  const cleaned = readDateList(nextDates)
+  const cleanedSet = new Set(cleaned)
+  if (field === 'customWorkdays') {
+    return {
+      customWorkdays: cleaned,
+      customHolidays: settings.customHolidays.filter(d => !cleanedSet.has(d)),
+    }
+  }
+  return {
+    customHolidays: cleaned,
+    customWorkdays: settings.customWorkdays.filter(d => !cleanedSet.has(d)),
+  }
 }

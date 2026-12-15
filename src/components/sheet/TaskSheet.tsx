@@ -21,7 +21,9 @@ import { GanttColumnMenu } from '@/components/gantt/GanttColumnMenu'
 import { ColumnDragGhost } from '@/components/shared/ColumnDragGhost'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
+import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
 import { isCustomColKey, MAX_CUSTOM_FIELD_VALUE_LENGTH, updateTaskCustomField } from '@/lib/utils/customColumns'
+import { computeCalendarDuration, computeWorkingDuration, parseDurationInput, resolveDurationEditDates, tokyoTodayIso } from '@/lib/utils/taskDuration'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
@@ -147,6 +149,7 @@ declare module '@tanstack/react-table' {
     initialChar: string | null
     /** wrapText: when true, cell display text wraps instead of truncating */
     wrapText: boolean
+    calendarStyle: CalendarStyleSettings
     canEditTask: (task: Task) => boolean
     isPhaseTask: (rowId: string) => boolean
     selectCell: (rowId: string, columnId: string) => void
@@ -163,7 +166,8 @@ declare module '@tanstack/react-table' {
 const STATUS_LABELS = TASK_STATUS_LABELS
 const STATUS_BADGE_CLASSES = TASK_STATUS_BADGE_CLASSES
 
-const EDITABLE_COLUMNS = new Set<string>(['name', 'status', 'start_date', 'end_date', 'progress', 'delay_days'])
+const EDITABLE_COLUMNS = new Set<string>(['name', 'status', 'start_date', 'end_date', 'duration_w', 'duration_c', 'progress', 'delay_days'])
+const PHASE_READ_ONLY_COLUMNS = new Set<string>(['status', 'start_date', 'end_date', 'duration_w', 'duration_c', 'progress', 'delay_days'])
 
 function isEditableColumn(columnId: string): boolean {
   return EDITABLE_COLUMNS.has(columnId) || isCustomColKey(columnId)
@@ -174,12 +178,20 @@ function formatDate(iso: string | null): string {
   return iso.slice(2, 10).replace(/-/g, '/')
 }
 
-function rawValue(task: Task, columnId: string): string {
+function rawValue(task: Task, columnId: string, calendarStyle: CalendarStyleSettings = DEFAULT_CALENDAR_STYLE): string {
   switch (columnId) {
     case 'name':       return task.is_side_task ? `!!${task.name}` : task.name
     case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
+    case 'duration_w': {
+      const days = computeWorkingDuration(task.start_date, task.end_date, calendarStyle)
+      return days === null ? '' : String(days)
+    }
+    case 'duration_c': {
+      const days = computeCalendarDuration(task.start_date, task.end_date)
+      return days === null ? '' : String(days)
+    }
     case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
     default:           return isCustomColKey(columnId) ? (task.custom_fields?.[columnId] ?? '') : ''
@@ -233,17 +245,20 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
   const meta = table.options.meta!
   const isEditing =
     meta.editingCell?.rowId === row.id && meta.editingCell.columnId === column.id
+  const isDuration = column.id === 'duration_w' || column.id === 'duration_c'
   const inputRef = useRef<HTMLInputElement>(null)
+  const skipBlurCommit = useRef(false)
 
   // When entering edit mode via printable key, replace content with that character.
   const startValue =
     isEditing && meta.initialChar !== null
       ? meta.initialChar
-      : rawValue(row.original, column.id)
+      : rawValue(row.original, column.id, meta.calendarStyle)
 
   // Position cursor at end after entering edit mode. Must run unconditionally (hooks rule).
   useEffect(() => {
     if (!isEditing || !inputRef.current) return
+    skipBlurCommit.current = false
     const el = inputRef.current
     el.focus()
     const len = el.value.length
@@ -251,10 +266,13 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
   }, [isEditing])
 
   if (!isEditing) {
+    const displayValue = isDuration
+      ? (info.getValue() == null ? '—' : String(info.getValue()))
+      : String(info.getValue() ?? '')
     return (
-      <span className={`block w-full h-full px-2 py-1 text-sm leading-5 ${meta.wrapText ? 'whitespace-normal break-words' : 'truncate'}`}>
+      <span className={`block w-full h-full px-2 py-1 text-sm leading-5 ${isDuration ? 'tabular-nums text-right' : ''} ${meta.wrapText ? 'whitespace-normal break-words' : 'truncate'}`}>
         {column.id === 'name' && <VendorTaskLock task={row.original} />}
-        {String(info.getValue() ?? '')}
+        {displayValue}
         {column.id === 'name' && <VendorRequestIcon task={row.original} />}
       </span>
     )
@@ -264,13 +282,15 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
     <input
       ref={inputRef}
       autoFocus
+      inputMode={isDuration ? 'numeric' : undefined}
       defaultValue={startValue}
       maxLength={isCustomColKey(column.id) ? MAX_CUSTOM_FIELD_VALUE_LENGTH : undefined}
       className="w-full h-full px-2 py-1 text-sm bg-white outline-none"
-      onBlur={(e) => meta.commitCell(row.id, column.id, e.currentTarget.value)}
-      onKeyDown={(e) =>
+      onBlur={(e) => { if (!skipBlurCommit.current) meta.commitCell(row.id, column.id, e.currentTarget.value) }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') skipBlurCommit.current = true
         makeEditKeyHandler(e, row.id, column.id, () => inputRef.current?.value ?? '', meta)
-      }
+      }}
     />
   )
 }
@@ -529,6 +549,10 @@ export function TaskSheet() {
     () => projectBarPreferences?.customColumns ?? DEFAULT_BAR_PREFERENCES.customColumns ?? [],
     [projectBarPreferences?.customColumns],
   )
+  const calendarStyle = useMemo(
+    () => projectBarPreferences?.calendarStyle ?? DEFAULT_BAR_PREFERENCES.calendarStyle ?? DEFAULT_CALENDAR_STYLE,
+    [projectBarPreferences?.calendarStyle],
+  )
   const loadBarAppearance = useBarAppearanceStore((s) => s.load)
   useEffect(() => {
     if (!currentProject?.id) return
@@ -680,7 +704,7 @@ export function TaskSheet() {
     (rowId: string, columnId: string, char?: string) => {
       const task = tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task) || !isEditableColumn(columnId)) return
-      if ((columnId === 'status' || columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(t => t.parent_task_id === rowId)) return
+      if (PHASE_READ_ONLY_COLUMNS.has(columnId) && storeTasks.some(t => t.parent_task_id === rowId)) return
       setSelectedCell({ rowId, columnId })
       setEditingCell({ rowId, columnId })
       setInitialChar(char ?? null)
@@ -798,7 +822,7 @@ export function TaskSheet() {
         custom_fields?: Record<string, string>
       }
 
-      if ((columnId === 'status' || columnId === 'start_date' || columnId === 'end_date' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(t => t.parent_task_id === rowId)) return
+      if (PHASE_READ_ONLY_COLUMNS.has(columnId) && storeTasks.some(t => t.parent_task_id === rowId)) return
       const patch: EditablePayload = { id: task.id, version: task.version }
       // Capture before value for undo
       let beforeValue: string | number | null = null
@@ -832,6 +856,25 @@ export function TaskSheet() {
           beforeValue = task.end_date
           afterValue = patch.end_date
           break
+        case 'duration_w':
+        case 'duration_c': {
+          const days = parseDurationInput(rawInput)
+          if (days === null) return
+          const resolved = resolveDurationEditDates({
+            kind: columnId === 'duration_w' ? 'w' : 'c',
+            days,
+            currentStart: task.start_date,
+            currentEnd: task.end_date,
+            defaultAnchorDate: tokyoTodayIso(),
+            calendarStyle,
+          })
+          if (resolved.start_date === task.start_date && resolved.end_date === task.end_date) return
+          beforeValue = rawValue(task, columnId, calendarStyle)
+          afterValue = String(days)
+          patch.start_date = resolved.start_date
+          patch.end_date = resolved.end_date
+          break
+        }
         case 'delay_days': {
           const days = parseDelayDays(rawInput)
           if (days === undefined) return
@@ -851,7 +894,7 @@ export function TaskSheet() {
         default:
           if (isCustomColKey(columnId)) {
             const normalized = rawInput.slice(0, MAX_CUSTOM_FIELD_VALUE_LENGTH)
-            const current = rawValue(task, columnId)
+            const current = rawValue(task, columnId, calendarStyle)
             if (normalized === current) return
             beforeValue = current
             afterValue = normalized
@@ -885,7 +928,7 @@ export function TaskSheet() {
         upsertTask(task)
       }
     },
-    [tasks, storeTasks, upsertTask, pushCommand],
+    [tasks, storeTasks, upsertTask, pushCommand, calendarStyle],
   )
 
   // Clear a single cell value and persist via API (Delete/Backspace key)
@@ -894,7 +937,7 @@ export function TaskSheet() {
       if (columnId === 'name') return // name is required; cannot be cleared
       const task = useTaskStore.getState().tasks.find((t) => t.id === rowId) ?? tasks.find((t) => t.id === rowId)
       if (!task || !canEditTask(task)) return
-      if ((columnId === 'status' || columnId === 'progress' || columnId === 'delay_days') && storeTasks.some(child => child.parent_task_id === rowId)) return
+      if (PHASE_READ_ONLY_COLUMNS.has(columnId) && storeTasks.some(child => child.parent_task_id === rowId)) return
 
       type ClearPayload = {
         id: string
@@ -927,6 +970,14 @@ export function TaskSheet() {
           afterValue = null
           patch.end_date = null
           break
+        case 'duration_w':
+        case 'duration_c':
+          if (task.start_date === null && task.end_date === null) return
+          beforeValue = rawValue(task, columnId, calendarStyle)
+          afterValue = ''
+          patch.start_date = null
+          patch.end_date = null
+          break
         case 'delay_days':
           beforeValue = task.delay_days ?? null
           afterValue = null
@@ -939,7 +990,7 @@ export function TaskSheet() {
           break
         default:
           if (isCustomColKey(columnId)) {
-            const current = rawValue(task, columnId)
+            const current = rawValue(task, columnId, calendarStyle)
             if (current === '') return
             beforeValue = current
             afterValue = ''
@@ -968,7 +1019,7 @@ export function TaskSheet() {
         upsertTask(task)
       }
     },
-    [tasks, storeTasks, canEditTask, upsertTask, pushCommand],
+    [tasks, storeTasks, canEditTask, upsertTask, pushCommand, calendarStyle],
   )
 
   // Delete a task by ID without confirmation
@@ -1073,6 +1124,21 @@ export function TaskSheet() {
         if (col === 'status' && valid.includes(val as TaskStatus)) row.status = val as TaskStatus
         else if (col === 'start_date') row.start_date = val || null
         else if (col === 'end_date') row.end_date = val || null
+        else if (col === 'duration_w' || col === 'duration_c') {
+          const days = parseDurationInput(val)
+          if (days !== null) {
+            const resolved = resolveDurationEditDates({
+              kind: col === 'duration_w' ? 'w' : 'c',
+              days,
+              currentStart: row.start_date,
+              currentEnd: row.end_date,
+              defaultAnchorDate: tokyoTodayIso(),
+              calendarStyle,
+            })
+            row.start_date = resolved.start_date
+            row.end_date = resolved.end_date
+          }
+        }
         else if (col === 'delay_days') row.delay_days = parseDelayDays(val) ?? null
         else if (col === 'progress' && !isNaN(parseInt(val, 10))) {
           row.progress = Math.min(100, Math.max(0, parseInt(val, 10)))
@@ -1085,7 +1151,7 @@ export function TaskSheet() {
     if (!rows.length) return
     try { await createRows(rows) }
     catch (error) { window.alert(error instanceof Error ? error.message : t('貼り付けに失敗しました。', 'Failed to paste.')) }
-  }, [currentProject, permissions.canEdit, phases, createRows, visibleEditableColumns, t])
+  }, [currentProject, permissions.canEdit, phases, createRows, visibleEditableColumns, calendarStyle, t])
 
   // Write text to clipboard with execCommand fallback for non-secure contexts
   const writeClipboard = useCallback(async (text: string) => {
@@ -1260,7 +1326,7 @@ export function TaskSheet() {
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
               const col = visibleEditableColumns[c]
-              if (col) cells.push(rawValue(task, col))
+              if (col) cells.push(rawValue(task, col, calendarStyle))
             }
             lines.push(cells.join('\t'))
           }
@@ -1285,7 +1351,7 @@ export function TaskSheet() {
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
               const col = visibleEditableColumns[c]
-              if (col) cells.push(rawValue(task, col))
+              if (col) cells.push(rawValue(task, col, calendarStyle))
             }
             lines.push(cells.join('\t'))
           }
@@ -1357,14 +1423,14 @@ export function TaskSheet() {
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
               const col = visibleEditableColumns[c]
-              if (col) cells.push(rawValue(task, col))
+              if (col) cells.push(rawValue(task, col, calendarStyle))
             }
             lines.push(cells.join('\t'))
           }
           void writeClipboard(lines.join('\n'))
         } else {
           const task = tasks.find((t) => t.id === rowId)
-          if (task) void writeClipboard(rawValue(task, columnId))
+          if (task) void writeClipboard(rawValue(task, columnId, calendarStyle))
         }
         return
       }
@@ -1389,7 +1455,7 @@ export function TaskSheet() {
             const cells: string[] = []
             for (let c = minCol; c <= maxCol; c++) {
               const col = visibleEditableColumns[c]
-              if (col) cells.push(rawValue(task, col))
+              if (col) cells.push(rawValue(task, col, calendarStyle))
             }
             lines.push(cells.join('\t'))
           }
@@ -1405,7 +1471,7 @@ export function TaskSheet() {
         } else {
           const task = tasks.find((t) => t.id === rowId)
           if (task && canEditTask(task)) {
-            void writeClipboard(rawValue(task, columnId))
+            void writeClipboard(rawValue(task, columnId, calendarStyle))
             void clearCell(rowId, columnId)
           }
         }
@@ -1500,7 +1566,7 @@ export function TaskSheet() {
         }
       }
     },
-    [selectedCell, selectedEmptyRow, editingCell, selectionRange, selectionAnchor, selectionHead, navigateCell, editCell, tasks, visibleEditableColumns, canEditTask, commitCell, writeClipboard, handlePasteIntoEmpty, clearCell, deleteTaskById, permissions.canEdit],
+    [selectedCell, selectedEmptyRow, editingCell, selectionRange, selectionAnchor, selectionHead, navigateCell, editCell, tasks, visibleEditableColumns, canEditTask, commitCell, writeClipboard, handlePasteIntoEmpty, clearCell, deleteTaskById, permissions.canEdit, calendarStyle],
   )
 
   const columns = useMemo(() => {
@@ -1542,6 +1608,16 @@ export function TaskSheet() {
         id: 'end_date',
         header: t('終了日', 'End Date'),
         cell: (info) => <EditableDateCell info={info} />,
+      }),
+      columnHelper.accessor((row) => computeWorkingDuration(row.start_date, row.end_date, calendarStyle), {
+        id: 'duration_w',
+        header: t('期間(W)', 'Duration (W)'),
+        cell: (info) => <EditableTextCell info={info} />,
+      }),
+      columnHelper.accessor((row) => computeCalendarDuration(row.start_date, row.end_date), {
+        id: 'duration_c',
+        header: t('期間(C)', 'Duration (C)'),
+        cell: (info) => <EditableTextCell info={info} />,
       }),
       columnHelper.display({
         id: 'assignee',
@@ -1586,7 +1662,7 @@ export function TaskSheet() {
       return def ? [def] : []
     })
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phaseMap, sheetColumns, customColumns, tasks, t])
+  }, [phaseMap, sheetColumns, customColumns, calendarStyle, tasks, t])
 
   const table = useReactTable({
     data: tasks,
@@ -1600,6 +1676,7 @@ export function TaskSheet() {
       editingCell,
       initialChar,
       wrapText,
+      calendarStyle,
       canEditTask,
       isPhaseTask: (rowId) => storeTasks.some(t => t.parent_task_id === rowId),
       selectCell,
@@ -1802,7 +1879,7 @@ export function TaskSheet() {
                   const colId = cell.column.id
                   const isEditable =
                     isEditableColumn(colId) &&
-                    !((colId === 'status' || colId === 'progress' || colId === 'delay_days') && storeTasks.some(task => task.parent_task_id === row.id)) &&
+                    !(PHASE_READ_ONLY_COLUMNS.has(colId) && storeTasks.some(task => task.parent_task_id === row.id)) &&
                     canEditTask(row.original)
                   const isSelected =
                     selectedCell?.rowId === row.id && selectedCell.columnId === colId
@@ -1916,7 +1993,7 @@ export function TaskSheet() {
             setContextMenu(null)
             if (!task) return
             // Build TSV for all visible editable columns of this row
-            const tsv = visibleEditableColumns.map((col) => rawValue(task, col)).join('\t')
+            const tsv = visibleEditableColumns.map((col) => rawValue(task, col, calendarStyle)).join('\t')
             void writeClipboard(tsv)
             // Also set the selection range to the whole row so Cmd+V can paste correctly
             setSelectionAnchor({ rowId: task.id, columnId: visibleEditableColumns[0] })
@@ -1927,7 +2004,7 @@ export function TaskSheet() {
             const task = tasks.find((t) => t.id === contextMenu.rowId)
             setContextMenu(null)
             if (!task || !permissions.canEdit) return
-            const tsv = visibleEditableColumns.map((col) => rawValue(task, col)).join('\t')
+            const tsv = visibleEditableColumns.map((col) => rawValue(task, col, calendarStyle)).join('\t')
             void writeClipboard(tsv)
             // Clear visible editable non-name columns
             for (const col of visibleEditableColumns) {
