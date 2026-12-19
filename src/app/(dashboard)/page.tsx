@@ -1,3 +1,4 @@
+import { ShortcutOpen } from '@/components/dashboard/ShortcutOpen'
 import { createClient } from '@/lib/supabase/server'
 import { ProjectList } from '@/components/dashboard/ProjectList'
 import { CreateProjectDialog } from '@/components/dashboard/CreateProjectDialog'
@@ -42,7 +43,7 @@ export default async function DashboardPage() {
         <div>
           <h1 className="text-[22px] leading-7 font-semibold tracking-[-0.02em] text-[var(--workspace-ink)]"><LocalizedText ja="プロジェクト" en="Projects" /></h1>
         </div>
-        <CreateProjectDialog />
+        <div className="flex flex-wrap items-center gap-2"><ShortcutOpen /><CreateProjectDialog /></div>
       </div>
 
       <ProjectList currentUserId={user?.id ?? null} key={user?.id} projects={projects} initialOrganization={readOrganization(user?.user_metadata[ORGANIZATION_KEY])} />

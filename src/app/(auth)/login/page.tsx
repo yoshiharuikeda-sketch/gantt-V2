@@ -44,7 +44,7 @@ function LoginForm() {
     }
 
     const next = searchParams.get('next') ?? '/'
-    window.location.href = next.startsWith('/') && !next.startsWith('//') ? next : '/'
+    window.location.href = next.startsWith('/') && !/^\/[\/\\\s]/.test(next) && !/[\r\n\t]/.test(next) ? next : '/'
   }
 
   async function handleResetPassword(e: React.FormEvent) {

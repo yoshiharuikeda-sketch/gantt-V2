@@ -1,3 +1,4 @@
+import { registrationReturn } from '@/lib/utils/projectShortcut'
 import { appMembershipState } from '@/lib/app-members/state'
 import { NextResponse, type NextRequest } from 'next/server'
 import { classifyInviteResult } from '@/lib/utils/memberInvite'
@@ -81,5 +82,5 @@ export async function GET(request: NextRequest) {
   }
 
   const next = searchParams.get('next')
-  return NextResponse.redirect(new URL(next?.startsWith('/join/') && !next.startsWith('//') ? next : '/', origin))
+  return NextResponse.redirect(new URL(registrationReturn(next), origin))
 }

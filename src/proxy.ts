@@ -45,7 +45,12 @@ export async function proxy(request: NextRequest) {
     }
     const loginUrl = request.nextUrl.clone()
     loginUrl.pathname = '/login'
-    loginUrl.searchParams.set('next', request.nextUrl.pathname)
+    const state = request.nextUrl.searchParams.get('state')
+    const next = pathname === '/drive/open' && state
+      ? pathname + '?' + new URLSearchParams({ state })
+      : pathname
+    loginUrl.searchParams.delete('state')
+    loginUrl.searchParams.set('next', next)
     return NextResponse.redirect(loginUrl)
   }
 

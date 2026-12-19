@@ -1,5 +1,6 @@
 'use client'
 
+import { registrationReturn } from '@/lib/utils/projectShortcut'
 import { Suspense, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
@@ -13,7 +14,7 @@ function RegisterForm() {
   const t = useT()
   const searchParams = useSearchParams()
   const requested = searchParams.get('next') || '/'
-  const next = requested.startsWith('/join/') && !requested.startsWith('//') ? requested : '/'
+  const next = registrationReturn(requested)
   const [displayName, setDisplayName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

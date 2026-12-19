@@ -1,5 +1,9 @@
 'use client'
 
+import Script from 'next/script'
+import { Link2, Download, CloudUpload } from 'lucide-react'
+import { driveEnabled, installDriveApp, saveToDrive } from '@/lib/drive'
+import { shortcutContent, shortcutMime } from '@/lib/utils/projectShortcut'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import {
@@ -75,12 +79,16 @@ interface ProjectListProps {
   initialOrganization: Organization
 }
 
+type ShortcutAction = 'copy' | 'download' | 'drive'
+
 function ProjectQuickMenu({
   project,
   isArchived,
   canDelete,
   busy,
   organization,
+  onShortcut,
+  driveReady,
   onOpen,
   onToggleArchive,
   onToggleLabel,
@@ -92,6 +100,8 @@ function ProjectQuickMenu({
   canDelete: boolean
   busy: boolean
   organization: Organization
+  onShortcut: (action: ShortcutAction) => void
+  driveReady: boolean
   onOpen: () => void
   onToggleArchive: () => void
   onToggleLabel: (labelId: string, checked: boolean) => void
@@ -118,11 +128,20 @@ function ProjectQuickMenu({
       >
         <MoreHorizontal className="size-3.5" aria-hidden="true" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-48">
+      <DropdownMenuContent align="end" className="w-60">
         <DropdownMenuItem onClick={onOpen}>
           <ExternalLink className="size-3.5" aria-hidden="true" />
           {t('工程表を開く', 'Open schedule')}
         </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onShortcut('copy')}>
+          <Link2 />{t('リンクをコピー', 'Copy link')}
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => onShortcut('download')}>
+          <Download />{t('.gantt ファイルを保存', 'Save .gantt file')}
+        </DropdownMenuItem>
+        {driveEnabled && <DropdownMenuItem disabled={!driveReady} onClick={() => onShortcut('drive')}>
+          <CloudUpload />{t('Google Driveに追加', 'Add to Google Drive')}
+        </DropdownMenuItem>}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>
             <Tag className="size-3.5" aria-hidden="true" />
@@ -200,6 +219,65 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
   const saving = useRef(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [identityReady, setIdentityReady] = useState(false)
+  const [pickerReady, setPickerReady] = useState(false)
+  const [driveSave, setDriveSave] = useState<{ projectId: string; name: string } | null>(null)
+  const [driveBusy, setDriveBusy] = useState(false)
+  const [savedDriveId, setSavedDriveId] = useState<string | null>(null)
+  const driveLoadError = () => setError(t('Google Driveを読み込めません。', 'Could not load Google Drive.'))
+
+  async function handleShortcut(project: Project, action: ShortcutAction) {
+    setError('')
+    setNotice('')
+    const name = project.name.replace(/[\\/:*?"<>|]/g, '_') + '.gantt'
+    try {
+      if (action === 'copy') {
+        await navigator.clipboard.writeText(window.location.origin + '/projects/' + project.id)
+        setNotice(t('リンクをコピーしました。', 'Link copied.'))
+      } else if (action === 'download') {
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(new Blob([shortcutContent(project.id)], { type: shortcutMime }))
+        link.download = name
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+      } else {
+        setDriveSave({ projectId: project.id, name })
+      }
+    } catch {
+      setError(t('操作できませんでした。ブラウザの許可設定とアクセス権を確認してください。', 'Check browser permissions and access rights.'))
+    }
+  }
+
+  async function confirmDriveSave() {
+    if (!driveSave || driveBusy) return
+    const filename = driveSave.name.trim()
+    if (!filename) return
+    setDriveBusy(true)
+    setSavedDriveId(null)
+    setDriveSave(null)
+    try {
+      setSavedDriveId(await saveToDrive(driveSave.projectId, /\.gantt$/i.test(filename) ? filename : filename + '.gantt'))
+    } catch (cause) {
+      setError(t('Google Driveに追加できませんでした。', 'Could not add to Google Drive.') + (cause instanceof Error ? ` (${cause.message})` : ''))
+    } finally {
+      setDriveBusy(false)
+    }
+  }
+
+  async function connectDrive() {
+    if (driveBusy) return
+    setDriveBusy(true)
+    setError('')
+    try {
+      await installDriveApp()
+      setNotice(t('Google Driveにアプリを接続しました。', 'App connected to Google Drive.'))
+    } catch (cause) {
+      setError(t('Google Driveに接続できませんでした。', 'Could not connect to Google Drive.') + (cause instanceof Error ? ` (${cause.message})` : ''))
+    } finally {
+      setDriveBusy(false)
+    }
+  }
+
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(''), 3000)
@@ -339,8 +417,14 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
 
   return (
     <div className={isCompact ? 'space-y-3' : 'space-y-4'} data-density={density}>
+      {driveEnabled && <>
+        <Script src="https://accounts.google.com/gsi/client" onReady={() => setIdentityReady(true)} onError={driveLoadError} />
+        <Script src="https://apis.google.com/js/api.js" onError={driveLoadError}
+          onReady={() => gapi.load('picker', { callback: () => setPickerReady(true), onerror: driveLoadError })} />
+      </>}
       {/* Inject dashboard density & view mode switchers into the top-right Header Menu */}
       <ProjectMenuActions>
+        {driveEnabled && <Button type="button" variant="outline" size="sm" disabled={!identityReady || driveBusy} onClick={() => void connectDrive()}>{t('Driveの「アプリで開く」に接続', 'Connect to Drive Open with')}</Button>}
         <div className="space-y-2.5 px-2 py-1">
           <div className="space-y-1.5">
             <span className="block text-xs font-medium text-[var(--workspace-ink)]">{t('一覧の表示密度', 'List density')}</span>
@@ -697,7 +781,24 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
         )}
       </Dialog>
 
+      <Dialog open={driveSave !== null} onOpenChange={open => { if (!open) setDriveSave(null) }}>
+        {driveSave && <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{t('Google Driveに追加', 'Add to Google Drive')}</DialogTitle></DialogHeader>
+          <form className="space-y-4" onSubmit={event => { event.preventDefault(); void confirmDriveSave() }}>
+            <Input aria-label={t('保存するファイル名', 'File name')} value={driveSave.name} onChange={event => setDriveSave({ ...driveSave, name: event.target.value })} required />
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setDriveSave(null)}>{t('取消', 'Cancel')}</Button>
+              <Button type="submit" disabled={!driveSave.name.trim()}>{t('保存先を選ぶ', 'Choose folder')}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>}
+      </Dialog>
+
       {!manager && error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+      {savedDriveId && <p role="status" className="text-sm">
+        {t('Google Driveに追加しました。', 'Added to Google Drive.')} {' '}
+        <a className="underline" href={`https://drive.google.com/open?id=${encodeURIComponent(savedDriveId)}`} target="_blank" rel="noreferrer">{t('Driveでファイルを表示', 'Show file in Drive')}</a>
+      </p>}
 
       {/* Result & Feedback Bar */}
       <div className="flex min-h-5 items-center justify-between gap-2 px-0.5 text-xs tabular-nums text-[var(--workspace-muted)]">
@@ -812,6 +913,8 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
                     <td className={`${cellPad} text-right`}>
                       <ProjectQuickMenu
                         project={project}
+                        driveReady={identityReady && pickerReady && !driveBusy}
+                        onShortcut={action => handleShortcut(project, action)}
                         isArchived={isProjectArchived}
                         canDelete={project.owner_id === currentUserId}
                         busy={busy}
@@ -881,6 +984,8 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
                     <div className="card-control relative z-10 flex shrink-0 items-center gap-1">
                       <ProjectQuickMenu
                         project={project}
+                        driveReady={identityReady && pickerReady && !driveBusy}
+                        onShortcut={action => handleShortcut(project, action)}
                         isArchived={isProjectArchived}
                         canDelete={project.owner_id === currentUserId}
                         busy={busy}

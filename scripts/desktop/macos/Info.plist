@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>com.ganttv2.shortcut</string>
+  <key>CFBundleName</key><string>Gantt V2</string>
+  <key>CFBundleDisplayName</key><string>Gantt V2</string>
+  <key>CFBundleExecutable</key><string>GanttShortcut</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSUIElement</key><true/>
+  <key>GanttOrigin</key><string></string>
+  <key>CFBundleDocumentTypes</key>
+  <array><dict>
+    <key>CFBundleTypeName</key><string>Gantt V2 Shortcut</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Owner</string>
+    <key>LSItemContentTypes</key><array><string>com.ganttv2.shortcut.gantt</string></array>
+  </dict></array>
+  <key>UTExportedTypeDeclarations</key>
+  <array><dict>
+    <key>UTTypeIdentifier</key><string>com.ganttv2.shortcut.gantt</string>
+    <key>UTTypeDescription</key><string>Gantt V2 Shortcut</string>
+    <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+    <key>UTTypeTagSpecification</key><dict>
+      <key>public.filename-extension</key><array><string>gantt</string></array>
+      <key>public.mime-type</key><string>application/vnd.gantt-v2.shortcut+json</string>
+    </dict>
+  </dict></array>
+</dict>
+</plist>
