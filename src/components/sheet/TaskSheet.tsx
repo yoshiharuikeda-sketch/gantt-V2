@@ -22,8 +22,9 @@ import { ColumnDragGhost } from '@/components/shared/ColumnDragGhost'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 import { DEFAULT_BAR_PREFERENCES } from '@/lib/utils/barAppearance'
 import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
-import { isCustomColKey, MAX_CUSTOM_FIELD_VALUE_LENGTH, updateTaskCustomField } from '@/lib/utils/customColumns'
-import { computeCalendarDuration, computeWorkingDuration, parseDurationInput, resolveDurationEditDates, tokyoTodayIso } from '@/lib/utils/taskDuration'
+import { getColumnLabel, isCustomColKey, MAX_CUSTOM_FIELD_VALUE_LENGTH, updateTaskCustomField } from '@/lib/utils/customColumns'
+import { computeCalendarDuration, computeWorkingDuration, endDateForWorkingDuration, formatTaskDuration, nextWorkingDayOnOrAfter, parseDurationExpression, parseDurationInput, resolveDurationEditDates, resolvedDurationMode, tokyoTodayIso } from '@/lib/utils/taskDuration'
+import { DurationModeConfirmDialog, type PendingDurationModeConfirm } from '@/components/gantt/DurationModeConfirmDialog'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { taskRequest } from '@/lib/taskMutationClient'
 import { pasteTasksOptimistically } from '@/lib/utils/optimisticTaskPaste'
@@ -39,7 +40,18 @@ import {
   type SortingState,
   type CellContext,
 } from '@tanstack/react-table'
-import { ChevronUp, ChevronDown, ChevronsUpDown } from 'lucide-react'
+import { ChevronUp, ChevronDown, ChevronsUpDown, Search, X } from 'lucide-react'
+import { SheetColumnFilterPopover } from './SheetColumnFilterPopover'
+import {
+  EMPTY_SHEET_FILTER_STATE,
+  applySheetFilters,
+  createSheetFilterContext,
+  getSheetColumnFilterOptions,
+  hasActiveSheetFilters,
+  loadSheetFilters,
+  saveSheetFilters,
+  type SheetFilterState,
+} from '@/lib/utils/sheetFilter'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
@@ -58,7 +70,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { Task, TaskStatus, GanttColKey } from '@/types'
+import type { DurationMode, Task, TaskStatus, GanttColKey } from '@/types'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 
 // ─── Context menu (right-click on task row) ───────────────────────────────────
@@ -166,8 +178,8 @@ declare module '@tanstack/react-table' {
 const STATUS_LABELS = TASK_STATUS_LABELS
 const STATUS_BADGE_CLASSES = TASK_STATUS_BADGE_CLASSES
 
-const EDITABLE_COLUMNS = new Set<string>(['name', 'status', 'start_date', 'end_date', 'duration_w', 'duration_c', 'progress', 'delay_days'])
-const PHASE_READ_ONLY_COLUMNS = new Set<string>(['status', 'start_date', 'end_date', 'duration_w', 'duration_c', 'progress', 'delay_days'])
+const EDITABLE_COLUMNS = new Set<string>(['name', 'status', 'start_date', 'end_date', 'duration', 'progress', 'delay_days'])
+const PHASE_READ_ONLY_COLUMNS = new Set<string>(['status', 'start_date', 'end_date', 'duration', 'progress', 'delay_days'])
 
 function isEditableColumn(columnId: string): boolean {
   return EDITABLE_COLUMNS.has(columnId) || isCustomColKey(columnId)
@@ -184,14 +196,7 @@ function rawValue(task: Task, columnId: string, calendarStyle: CalendarStyleSett
     case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
-    case 'duration_w': {
-      const days = computeWorkingDuration(task.start_date, task.end_date, calendarStyle)
-      return days === null ? '' : String(days)
-    }
-    case 'duration_c': {
-      const days = computeCalendarDuration(task.start_date, task.end_date)
-      return days === null ? '' : String(days)
-    }
+    case 'duration':   return formatTaskDuration(task, calendarStyle) ?? ''
     case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
     default:           return isCustomColKey(columnId) ? (task.custom_fields?.[columnId] ?? '') : ''
@@ -245,7 +250,7 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
   const meta = table.options.meta!
   const isEditing =
     meta.editingCell?.rowId === row.id && meta.editingCell.columnId === column.id
-  const isDuration = column.id === 'duration_w' || column.id === 'duration_c'
+  const isDuration = column.id === 'duration'
   const inputRef = useRef<HTMLInputElement>(null)
   const skipBlurCommit = useRef(false)
 
@@ -282,7 +287,7 @@ function EditableTextCell({ info }: { info: CellContext<Task, unknown> }) {
     <input
       ref={inputRef}
       autoFocus
-      inputMode={isDuration ? 'numeric' : undefined}
+      inputMode={isDuration ? 'text' : undefined}
       defaultValue={startValue}
       maxLength={isCustomColKey(column.id) ? MAX_CUSTOM_FIELD_VALUE_LENGTH : undefined}
       className="w-full h-full px-2 py-1 text-sm bg-white outline-none"
@@ -530,6 +535,7 @@ const columnHelper = createColumnHelper<Task>()
 
 export function TaskSheet() {
   const t = useT()
+  const locale = useLocale()
   const phases = useTaskStore((s) => s.phases)
   const storeTasks = useTaskStore((s) => s.tasks)
   const upsertTask = useTaskStore((s) => s.upsertTask)
@@ -537,9 +543,10 @@ export function TaskSheet() {
   const permissions = usePermissions()
   const currentUserId = useProjectStore((s) => s.currentUserId)
   const currentProject = useProjectStore((s) => s.currentProject)
+  const vendorCompanies = useProjectStore((s) => s.vendorCompanies)
+  const members = useProjectStore((s) => s.members)
   const filteredTasks = useVisibleTasks()
   const numberingTasks = useVisibleTasks(true)
-  const tasks = useMemo(() => orderHierarchy(aggregateTaskStatuses(aggregateTaskDates(filteredTasks))), [filteredTasks])
   const sheetColumns = useUiStore((s) => s.sheetColumns)
   const showSheetWbs = useUiStore((s) => s.showSheetWbs)
   const projectBarPreferences = useBarAppearanceStore((s) =>
@@ -558,6 +565,49 @@ export function TaskSheet() {
     if (!currentProject?.id) return
     void loadBarAppearance(currentProject.id)
   }, [currentProject?.id, loadBarAppearance])
+  // Browser-local filter state per project (intentionally not saved to shared DB)
+  const [sheetFilter, setSheetFilter] = useState<SheetFilterState>(EMPTY_SHEET_FILTER_STATE)
+  const loadedFilterProjectRef = useRef<string | null>(null)
+  useEffect(() => {
+    const pid = currentProject?.id ?? ''
+    loadedFilterProjectRef.current = pid
+    setSheetFilter(pid ? loadSheetFilters(pid) : EMPTY_SHEET_FILTER_STATE)
+  }, [currentProject?.id])
+  useEffect(() => {
+    const pid = currentProject?.id ?? ''
+    if (!pid || loadedFilterProjectRef.current !== pid) return
+    saveSheetFilters(pid, sheetFilter)
+  }, [currentProject?.id, sheetFilter])
+  const baseTasks = useMemo(
+    () => orderHierarchy(aggregateTaskStatuses(aggregateTaskDates(filteredTasks))),
+    [filteredTasks],
+  )
+  const filterContext = useMemo(
+    () =>
+      createSheetFilterContext({
+        allTasks: storeTasks,
+        vendorCompanies,
+        members,
+        calendarStyle,
+        locale,
+      }),
+    [storeTasks, vendorCompanies, members, calendarStyle, locale],
+  )
+  const tasks = useMemo(
+    () => applySheetFilters(baseTasks, sheetFilter, filterContext, sheetColumns),
+    [baseTasks, sheetFilter, filterContext, sheetColumns],
+  )
+  const filtersActive = useMemo(
+    () => hasActiveSheetFilters(sheetFilter, sheetColumns),
+    [sheetFilter, sheetColumns],
+  )
+  const columnFilterOptionsMap = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof getSheetColumnFilterOptions>>()
+    for (const colId of sheetColumns) {
+      map.set(colId, getSheetColumnFilterOptions(baseTasks, colId, sheetFilter, filterContext, sheetColumns))
+    }
+    return map
+  }, [baseTasks, sheetColumns, sheetFilter, filterContext])
   const visibleEditableColumns = useMemo(
     () => sheetColumns.filter((col) => isEditableColumn(col)),
     [sheetColumns],
@@ -569,6 +619,7 @@ export function TaskSheet() {
   )
   const [selectedCell, setSelectedCell] = useState<{ rowId: string; columnId: string } | null>(null)
   const [editingCell, setEditingCell] = useState<{ rowId: string; columnId: string } | null>(null)
+  const [pendingDurationConfirm, setPendingDurationConfirm] = useState<PendingDurationModeConfirm | null>(null)
   // Range selection: anchor is the fixed corner, head tracks the moving corner (Shift+Click / Shift+Arrow)
   const [selectionAnchor, setSelectionAnchor] = useState<{ rowId: string; columnId: string } | null>(null)
   const [selectionHead, setSelectionHead] = useState<{ rowId: string; columnId: string } | null>(null)
@@ -601,6 +652,24 @@ export function TaskSheet() {
     headerDatasetKey: 'sheetHeaderCol',
     onReorder: handleColumnReorder,
   })
+
+  useEffect(() => {
+    const visibleRowIds = new Set(tasks.map((t) => t.id))
+    if (selectedCell && !visibleRowIds.has(selectedCell.rowId)) {
+      setSelectedCell(null)
+    }
+    if (editingCell && !visibleRowIds.has(editingCell.rowId)) {
+      setEditingCell(null)
+      setInitialChar(null)
+    }
+    if (
+      (selectionAnchor && !visibleRowIds.has(selectionAnchor.rowId)) ||
+      (selectionHead && !visibleRowIds.has(selectionHead.rowId))
+    ) {
+      setSelectionAnchor(null)
+      setSelectionHead(null)
+    }
+  }, [tasks, selectedCell, editingCell, selectionAnchor, selectionHead])
 
   useEffect(() => {
     if (selectedCell && !sheetColumns.includes(selectedCell.columnId as GanttColKey)) {
@@ -817,12 +886,38 @@ export function TaskSheet() {
         status?: TaskStatus
         start_date?: string | null
         end_date?: string | null
+        duration_mode?: DurationMode
         delay_days?: number | null
         progress?: number
         custom_fields?: Record<string, string>
       }
 
       if (PHASE_READ_ONLY_COLUMNS.has(columnId) && storeTasks.some(t => t.parent_task_id === rowId)) return
+      const persistPatch = async (
+        patchToApply: EditablePayload,
+        undoField: string,
+        undoBefore: string | number | null,
+        undoAfter: string | number | null,
+      ) => {
+        pushCommand({ taskId: rowId, field: undoField, before: undoBefore, after: undoAfter })
+        upsertTask({ ...task, ...patchToApply })
+        try {
+          const res = await taskRequest('/api/tasks', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(patchToApply),
+          })
+          if (!res.ok) {
+            upsertTask(task)
+            return
+          }
+          const json = await res.json() as { data: Task }
+          upsertTask(json.data)
+        } catch {
+          upsertTask(task)
+        }
+      }
+
       const patch: EditablePayload = { id: task.id, version: task.version }
       // Capture before value for undo
       let beforeValue: string | number | null = null
@@ -844,35 +939,100 @@ export function TaskSheet() {
           patch.status = parsed
           break
         }
-        case 'start_date':
-          patch.start_date = rawInput || null
-          if (patch.start_date === task.start_date) return
+        case 'start_date': {
+          const nextStart = rawInput || null
+          if (nextStart === task.start_date) return
+          if (nextStart && task.end_date && nextStart > task.end_date) return
+          if (resolvedDurationMode(task) === 'working' && nextStart && task.end_date) {
+            const origW = Math.max(1, computeWorkingDuration(task.start_date, task.end_date, calendarStyle) ?? 1)
+            const nextCalendarDays = computeCalendarDuration(nextStart, task.end_date) ?? 1
+            const nextWorkingDays = Math.max(1, computeWorkingDuration(nextStart, task.end_date, calendarStyle) ?? 1)
+            const snappedStart = nextWorkingDayOnOrAfter(nextStart, calendarStyle)
+            const adjustedEnd = endDateForWorkingDuration(snappedStart, origW, calendarStyle)
+            setPendingDurationConfirm({
+              taskName: task.name,
+              originalWorkingDays: origW,
+              nextStart,
+              nextEnd: task.end_date,
+              nextCalendarDays,
+              nextWorkingDays,
+              ...(adjustedEnd !== task.end_date ? { adjustedWorkingEnd: adjustedEnd } : {}),
+              onChooseCalendar: () => {
+                setPendingDurationConfirm(null)
+                void persistPatch({ id: task.id, version: task.version, start_date: nextStart, duration_mode: 'calendar' }, 'start_date', task.start_date, nextStart)
+              },
+              onChooseWorkingNew: () => {
+                setPendingDurationConfirm(null)
+                void persistPatch({ id: task.id, version: task.version, start_date: nextStart, duration_mode: 'working' }, 'start_date', task.start_date, nextStart)
+              },
+              ...(adjustedEnd !== task.end_date ? {
+                onChooseWorkingKeepEnd: () => {
+                  setPendingDurationConfirm(null)
+                  void persistPatch({ id: task.id, version: task.version, start_date: snappedStart, end_date: adjustedEnd, duration_mode: 'working' }, 'start_date', task.start_date, snappedStart)
+                },
+              } : {}),
+              onCancel: () => setPendingDurationConfirm(null),
+            })
+            return
+          }
           beforeValue = task.start_date
-          afterValue = patch.start_date
+          afterValue = nextStart
+          patch.start_date = nextStart
           break
-        case 'end_date':
-          patch.end_date = rawInput || null
-          if (patch.end_date === task.end_date) return
+        }
+        case 'end_date': {
+          const nextEnd = rawInput || null
+          if (nextEnd === task.end_date) return
+          if (nextEnd && task.start_date && nextEnd < task.start_date) return
+          if (resolvedDurationMode(task) === 'working' && task.start_date && nextEnd) {
+            const origW = Math.max(1, computeWorkingDuration(task.start_date, task.end_date, calendarStyle) ?? 1)
+            const nextCalendarDays = computeCalendarDuration(task.start_date, nextEnd) ?? 1
+            const nextWorkingDays = Math.max(1, computeWorkingDuration(task.start_date, nextEnd, calendarStyle) ?? 1)
+            setPendingDurationConfirm({
+              taskName: task.name,
+              originalWorkingDays: origW,
+              nextStart: task.start_date,
+              nextEnd,
+              nextCalendarDays,
+              nextWorkingDays,
+              onChooseCalendar: () => {
+                setPendingDurationConfirm(null)
+                void persistPatch({ id: task.id, version: task.version, end_date: nextEnd, duration_mode: 'calendar' }, 'end_date', task.end_date, nextEnd)
+              },
+              onChooseWorkingNew: () => {
+                setPendingDurationConfirm(null)
+                void persistPatch({ id: task.id, version: task.version, end_date: nextEnd, duration_mode: 'working' }, 'end_date', task.end_date, nextEnd)
+              },
+              onCancel: () => setPendingDurationConfirm(null),
+            })
+            return
+          }
           beforeValue = task.end_date
-          afterValue = patch.end_date
+          afterValue = nextEnd
+          patch.end_date = nextEnd
           break
-        case 'duration_w':
-        case 'duration_c': {
-          const days = parseDurationInput(rawInput)
-          if (days === null) return
+        }
+        case 'duration': {
+          const parsed = parseDurationExpression(rawInput)
+          if (parsed === null) return
           const resolved = resolveDurationEditDates({
-            kind: columnId === 'duration_w' ? 'w' : 'c',
-            days,
+            kind: parsed.mode === 'working' ? 'w' : 'c',
+            days: parsed.days,
             currentStart: task.start_date,
             currentEnd: task.end_date,
             defaultAnchorDate: tokyoTodayIso(),
             calendarStyle,
           })
-          if (resolved.start_date === task.start_date && resolved.end_date === task.end_date) return
+          if (
+            resolved.start_date === task.start_date
+            && resolved.end_date === task.end_date
+            && parsed.mode === resolvedDurationMode(task)
+          ) return
           beforeValue = rawValue(task, columnId, calendarStyle)
-          afterValue = String(days)
+          afterValue = parsed.mode === 'working' ? `${parsed.days}wd` : String(parsed.days)
           patch.start_date = resolved.start_date
           patch.end_date = resolved.end_date
+          patch.duration_mode = parsed.mode
           break
         }
         case 'delay_days': {
@@ -904,29 +1064,7 @@ export function TaskSheet() {
           return
       }
 
-      // Record before committing so undo has the correct pre-change state
-      pushCommand({ taskId: rowId, field: columnId, before: beforeValue, after: afterValue })
-
-      // Optimistic update
-      upsertTask({ ...task, ...patch })
-
-      try {
-        const res = await taskRequest('/api/tasks', {
-          method: 'PATCH',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(patch),
-        })
-
-        if (!res.ok) {
-          upsertTask(task)
-          return
-        }
-
-        const json = await res.json() as { data: Task }
-        upsertTask(json.data)
-      } catch {
-        upsertTask(task)
-      }
+      await persistPatch(patch, columnId, beforeValue, afterValue)
     },
     [tasks, storeTasks, upsertTask, pushCommand, calendarStyle],
   )
@@ -945,6 +1083,7 @@ export function TaskSheet() {
         status?: TaskStatus
         start_date?: null
         end_date?: null
+        duration_mode?: DurationMode
         delay_days?: number | null
         progress?: number
         custom_fields?: Record<string, string>
@@ -970,13 +1109,13 @@ export function TaskSheet() {
           afterValue = null
           patch.end_date = null
           break
-        case 'duration_w':
-        case 'duration_c':
-          if (task.start_date === null && task.end_date === null) return
+        case 'duration':
+          if (task.start_date === null && task.end_date === null && resolvedDurationMode(task) !== 'working') return
           beforeValue = rawValue(task, columnId, calendarStyle)
           afterValue = ''
           patch.start_date = null
           patch.end_date = null
+          patch.duration_mode = 'calendar'
           break
         case 'delay_days':
           beforeValue = task.delay_days ?? null
@@ -1124,12 +1263,12 @@ export function TaskSheet() {
         if (col === 'status' && valid.includes(val as TaskStatus)) row.status = val as TaskStatus
         else if (col === 'start_date') row.start_date = val || null
         else if (col === 'end_date') row.end_date = val || null
-        else if (col === 'duration_w' || col === 'duration_c') {
-          const days = parseDurationInput(val)
-          if (days !== null) {
+        else if (col === 'duration') {
+          const parsed = parseDurationExpression(val)
+          if (parsed !== null) {
             const resolved = resolveDurationEditDates({
-              kind: col === 'duration_w' ? 'w' : 'c',
-              days,
+              kind: parsed.mode === 'working' ? 'w' : 'c',
+              days: parsed.days,
               currentStart: row.start_date,
               currentEnd: row.end_date,
               defaultAnchorDate: tokyoTodayIso(),
@@ -1137,6 +1276,7 @@ export function TaskSheet() {
             })
             row.start_date = resolved.start_date
             row.end_date = resolved.end_date
+            row.duration_mode = parsed.mode
           }
         }
         else if (col === 'delay_days') row.delay_days = parseDelayDays(val) ?? null
@@ -1609,15 +1749,15 @@ export function TaskSheet() {
         header: t('終了日', 'End Date'),
         cell: (info) => <EditableDateCell info={info} />,
       }),
-      columnHelper.accessor((row) => computeWorkingDuration(row.start_date, row.end_date, calendarStyle), {
-        id: 'duration_w',
-        header: t('期間(W)', 'Duration (W)'),
+      columnHelper.accessor((row) => formatTaskDuration(row, calendarStyle, { isPhase: storeTasks.some(task => task.parent_task_id === row.id) }), {
+        id: 'duration',
+        header: t('期間', 'Duration'),
         cell: (info) => <EditableTextCell info={info} />,
-      }),
-      columnHelper.accessor((row) => computeCalendarDuration(row.start_date, row.end_date), {
-        id: 'duration_c',
-        header: t('期間(C)', 'Duration (C)'),
-        cell: (info) => <EditableTextCell info={info} />,
+        sortingFn: (rowA, rowB) => {
+          const a = parseDurationInput(String(rowA.getValue('duration') ?? '')) ?? -1
+          const b = parseDurationInput(String(rowB.getValue('duration') ?? '')) ?? -1
+          return a - b
+        },
       }),
       columnHelper.display({
         id: 'assignee',
@@ -1631,7 +1771,7 @@ export function TaskSheet() {
       }),
       columnHelper.accessor('delay_days', {
         id: 'delay_days',
-        header: t('遅延日数（＋遅延／−前倒し）', 'Delay days (+ late / − early)'),
+        header: t('遅延日数', 'Delay'),
         cell: info => tasks.some(task => task.parent_task_id === info.row.id) ? <span className="block px-2 py-1 text-sm text-muted-foreground">—</span> : <EditableProgressCell info={info} />,
       }),
       columnHelper.display({
@@ -1718,6 +1858,49 @@ export function TaskSheet() {
         <div className="flex flex-wrap items-center gap-2">
           <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
           <ProjectDisplayControls />
+          <span className="workspace-border mx-0.5 h-5 border-l" aria-hidden="true" />
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <input
+              type="text"
+              value={sheetFilter.query}
+              onChange={(e) => setSheetFilter((prev) => ({ ...prev, query: e.target.value }))}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && sheetFilter.query) {
+                  e.stopPropagation()
+                  setSheetFilter((prev) => ({ ...prev, query: '' }))
+                }
+              }}
+              placeholder={t('シートを絞り込み...', 'Filter sheet...')}
+              aria-label={t('シートをキーワードで絞り込み', 'Filter sheet by keyword')}
+              className="h-8 w-44 sm:w-52 rounded-md border border-border bg-background pl-8 pr-7 text-xs text-foreground placeholder:text-muted-foreground focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            />
+            {sheetFilter.query && (
+              <button
+                type="button"
+                onClick={() => setSheetFilter((prev) => ({ ...prev, query: '' }))}
+                aria-label={t('検索条件をクリア', 'Clear keyword filter')}
+                className="absolute right-2 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          {filtersActive && (
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex h-8 items-center rounded-md border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-700 tabular-nums">
+                {t(`${tasks.length} / ${baseTasks.length} 件`, `${tasks.length} / ${baseTasks.length}`)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setSheetFilter(EMPTY_SHEET_FILTER_STATE)}
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                {t('フィルター解除', 'Clear filters')}
+              </button>
+            </div>
+          )}
         </div>
       </div>
       {/* tabIndex makes the div focusable so it can receive keyboard events for selected-cell navigation */}
@@ -1747,7 +1930,13 @@ export function TaskSheet() {
                   <TableHead
                     key={header.id}
                     data-sheet-header-col={colId}
-                    title={colId !== 'name' ? t('ドラッグで列を移動', 'Drag to reorder column') : undefined}
+                    title={
+                      colId === 'delay_days'
+                        ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告（ドラッグで列を移動）', '+ late / − early, 0 on schedule, blank unreported (drag to reorder column)')
+                        : colId !== 'name'
+                          ? t('ドラッグで列を移動', 'Drag to reorder column')
+                          : undefined
+                    }
                     onMouseDown={(e) => {
                       if (e.button !== 0 || !isDraggableCol) return
                       startColumnDrag(colId, e.clientX)
@@ -1775,14 +1964,32 @@ export function TaskSheet() {
                       columnGhost?.col === colId ? 'opacity-40' : '',
                     ].join(' ')}
                   >
-                    <span className="inline-flex items-center gap-1">
-                      {flexRender(header.column.columnDef.header, header.getContext())}
-                      {sorted === 'asc' && <ChevronUp className="h-3 w-3" />}
-                      {sorted === 'desc' && <ChevronDown className="h-3 w-3" />}
-                      {sorted === false && header.column.getCanSort() && (
-                        <ChevronsUpDown className="h-3 w-3 text-slate-300" />
-                      )}
-                    </span>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="inline-flex items-center gap-1 min-w-0">
+                        {flexRender(header.column.columnDef.header, header.getContext())}
+                        {sorted === 'asc' && <ChevronUp className="h-3 w-3 shrink-0" />}
+                        {sorted === 'desc' && <ChevronDown className="h-3 w-3 shrink-0" />}
+                        {sorted === false && header.column.getCanSort() && (
+                          <ChevronsUpDown className="h-3 w-3 shrink-0 text-slate-300" />
+                        )}
+                      </span>
+                      <SheetColumnFilterPopover
+                        columnLabel={getColumnLabel(colId, locale, customColumns)}
+                        options={columnFilterOptionsMap.get(colId) ?? []}
+                        selectedValues={sheetFilter.columns[colId]}
+                        onChange={(nextSelected) => {
+                          setSheetFilter((prev) => {
+                            const nextCols = { ...prev.columns }
+                            if (nextSelected === undefined) {
+                              delete nextCols[colId]
+                            } else {
+                              nextCols[colId] = nextSelected
+                            }
+                            return { ...prev, columns: nextCols }
+                          })
+                        }}
+                      />
+                    </div>
                   </TableHead>
                 )
               })}
@@ -1798,7 +2005,20 @@ export function TaskSheet() {
                 colSpan={columns.length + (showSheetWbs ? 1 : 0)}
                 className="h-16 text-center text-slate-400 border border-slate-200"
               >
-                {t('タスクがありません', 'No tasks')}
+                {filtersActive ? (
+                  <span className="inline-flex items-center gap-3">
+                    <span>{t('フィルター条件に一致するタスクがありません', 'No tasks match the active filters')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSheetFilter(EMPTY_SHEET_FILTER_STATE)}
+                      className="rounded border border-border bg-background px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50"
+                    >
+                      {t('フィルターを解除', 'Clear filters')}
+                    </button>
+                  </span>
+                ) : (
+                  t('タスクがありません', 'No tasks')
+                )}
               </TableCell>
             </TableRow>
           )}
@@ -2019,6 +2239,7 @@ export function TaskSheet() {
           onClose={() => setContextMenu(null)}
         />
       )}
+      <DurationModeConfirmDialog pending={pendingDurationConfirm} />
       </div>
     </div>
   )

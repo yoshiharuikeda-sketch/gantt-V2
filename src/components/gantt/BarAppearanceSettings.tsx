@@ -253,7 +253,8 @@ export function BarAppearanceForm({ preferences, task, isGroup = false, isMilest
   </div>
 }
 
-export function BarAppearanceSettings({ readOnly = false, preferences, groups, projectStartDate, earliestTaskStartDate, defaultElapsedStartDate, onChange, onChangeElapsedTime, onChangeTodayLine, onChangeCalendarStyle, onClose }: {
+export function BarAppearanceSettings({ timelineSettings, readOnly = false, preferences, groups, projectStartDate, earliestTaskStartDate, defaultElapsedStartDate, onChange, onChangeElapsedTime, onChangeTodayLine, onChangeCalendarStyle, onClose }: {
+  timelineSettings: ReactNode
   readOnly?: boolean
   onClose: () => void
   groups: { id: string; name: string; status: string }[]
@@ -268,7 +269,7 @@ export function BarAppearanceSettings({ readOnly = false, preferences, groups, p
 }) {
   const locale = useLocale()
   const t = useT()
-  const [section, setSection] = useState<'bars' | 'calendar' | 'todayLine' | 'elapsed' | 'panel'>(readOnly ? 'panel' : 'bars')
+  const [section, setSection] = useState<'bars' | 'calendar' | 'todayLine' | 'elapsed' | 'panel' | 'timeline'>(readOnly ? 'panel' : 'bars')
   const [scope, setScope] = useState('tasks')
   const panelRef = useRef<HTMLDivElement>(null)
   const dragOrigin = useRef<{ pointerX: number; pointerY: number; left: number; top: number } | null>(null)
@@ -359,14 +360,15 @@ export function BarAppearanceSettings({ readOnly = false, preferences, groups, p
         </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 p-4 sm:px-5">
-      <Tabs value={section} onValueChange={v => { if (v === 'bars' || v === 'calendar' || v === 'todayLine' || v === 'elapsed' || v === 'panel') setSection(v) }} className="flex min-h-0 flex-1 flex-col">
+      <Tabs value={section} onValueChange={v => { if (v === 'bars' || v === 'calendar' || v === 'todayLine' || v === 'elapsed' || v === 'panel' || v === 'timeline') setSection(v) }} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
-        <TabsList aria-label={t('表示設定の種類', 'Appearance sections')} className="shrink-0">
+        <TabsList aria-label={t('表示設定の種類', 'Appearance sections')} className="h-auto max-w-full shrink-0 flex-wrap">
           <TabsTrigger value="bars" className="px-3 text-xs">{t('バー', 'Bars')}</TabsTrigger>
           <TabsTrigger disabled={readOnly} value="calendar" className="px-3 text-xs">{t('休日', 'Days')}</TabsTrigger>
           <TabsTrigger disabled={readOnly} value="todayLine" className="px-3 text-xs">{t('日付線', 'Today')}</TabsTrigger>
           <TabsTrigger disabled={readOnly} value="elapsed" className="px-3 text-xs">{t('経過', 'Elapsed')}</TabsTrigger>
           <TabsTrigger value="panel" className="px-3 text-xs">{t('タスクパネル', 'Task panel')}</TabsTrigger>
+          <TabsTrigger value="timeline" className="px-3 text-xs">{t('タイムライン', 'Timeline')}</TabsTrigger>
         </TabsList>
         {section === 'bars' && <div role="group" aria-label={t('設定対象', 'Target')} className="flex gap-1">
           <Button type="button" variant="outline" size="sm" className={scope === 'tasks' ? 'border-primary bg-accent ring-1 ring-primary' : undefined} aria-pressed={scope === 'tasks'} onClick={() => setScope('tasks')}>{t('通常タスク', 'Regular tasks')}</Button>
@@ -374,6 +376,9 @@ export function BarAppearanceSettings({ readOnly = false, preferences, groups, p
           <Button type="button" variant="outline" size="sm" className={scope === 'milestones' ? 'border-primary bg-accent ring-1 ring-primary' : undefined} aria-pressed={scope === 'milestones'} onClick={() => setScope('milestones')}>{t('マイルストーン', 'Milestones')}</Button>
         </div>}
         </div>
+        <TabsContent value="timeline" className="mt-3 min-h-0 space-y-4 overflow-y-auto text-sm">
+          {timelineSettings}
+        </TabsContent>
         <TabsContent value="panel" className="mt-4 min-h-0 overflow-y-auto"><TaskPanelSettingsControls /></TabsContent>
         <TabsContent value="bars" className="mt-4 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
           <BarAppearanceForm horizontal readOnly={readOnly} chartTextSettings={<ChartTextSettingsControls />} isMilestone={scope === 'milestones'} key={scope} groupIds={groups.map(task => task.id)} isGroup={scope === 'groups'} preferences={preferences} onChange={onChange} />
@@ -394,6 +399,7 @@ export function BarAppearanceSettings({ readOnly = false, preferences, groups, p
               ...DEFAULT_CALENDAR_STYLE,
               shadedWeekdays: [...DEFAULT_CALENDAR_STYLE.shadedWeekdays],
               customHolidays: [],
+              customWorkdays: [],
             })}
           />
         </TabsContent>

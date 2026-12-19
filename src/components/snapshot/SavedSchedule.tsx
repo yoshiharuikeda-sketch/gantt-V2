@@ -1,5 +1,9 @@
 'use client'
 
+import { aggregateTaskDates } from '@/lib/utils/taskDates'
+import { OverviewCanvas } from '@/components/gantt/OverviewCanvas'
+import { readOverviews, resolveOverview } from '@/lib/utils/overviewTimeline'
+import { createTimelineAxis } from '@/lib/utils/timelineAxis'
 import { formatDelayDays } from '@/lib/utils/delayDays'
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
@@ -23,12 +27,16 @@ export function SavedSchedule({ snapshot }: { snapshot: Snapshot }) {
   const rows = useMemo(() => orderHierarchy(snapshot.task_snapshots.map(task => ({
     ...task, id: task.task_id, parent_task_id: task.parent_task_id ?? null,
   }))), [snapshot.task_snapshots])
-  const dates = rows.flatMap(task => [task.start_date, task.end_date]).filter((value): value is string => !!value)
+  const overview = readOverviews(snapshot.timelines)[0]
+  const timelineName = overview?.name || t('タイムライン', 'Timeline')
+  const items = resolveOverview(overview?.items ?? [], aggregateTaskDates(rows.map(row => ({ ...row, name: row.task_name }))))
+  const dates = [...rows.flatMap(task => [task.start_date, task.end_date]), ...items.flatMap(item => [item.start, item.end])].filter((value): value is string => !!value)
     .map(value => parseISO(value)).filter(isValid)
   const start = addDays(dates.length ? new Date(Math.min(...dates.map(date => date.getTime()))) : parseISO(snapshot.created_at), -7)
   const end = addDays(dates.length ? new Date(Math.max(...dates.map(date => date.getTime()))) : parseISO(snapshot.created_at), 14)
   const totalDays = differenceInDays(end, start) + 1
   const width = totalDays * dayWidth
+  const timeGrid = { backgroundImage: 'linear-gradient(to right, #e2e8f0 1px, transparent 1px)', backgroundSize: `${dayWidth * 7}px 100%` }
   return <div className="flex h-full flex-col">
     <header className="shrink-0 border-b border-amber-200 bg-amber-50 px-6 py-4 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -52,7 +60,7 @@ export function SavedSchedule({ snapshot }: { snapshot: Snapshot }) {
         <Button size="sm" variant="outline" aria-label={t('拡大', 'Zoom in')} disabled={dayWidth >= 56} onClick={() => setDayWidth(value => Math.min(56, value * 2))}><Plus size={14} /></Button>
       </div>
     </div>
-    {rows.length === 0 ? <p className="p-8 text-slate-500">{t('この工程表にはタスクがありません。', 'There are no tasks in this schedule.')}</p> : <div className="flex-1 overflow-auto">
+    {rows.length === 0 && items.length === 0 ? <p className="p-8 text-slate-500">{t('この工程表にはタスクがありません。', 'There are no tasks in this schedule.')}</p> : <div className="flex-1 overflow-auto">
       <div style={{ width: 670 + width }}>
         <div className="sticky top-0 z-30 flex bg-slate-50">
           <div className="sticky left-0 z-40 flex shrink-0 items-center border-b bg-slate-50 text-xs font-semibold" style={{ width: 670, height: 56 }}>
@@ -67,6 +75,12 @@ export function SavedSchedule({ snapshot }: { snapshot: Snapshot }) {
           </div>
           <GanttHeader timelineStart={start} totalDays={totalDays} dayWidth={dayWidth} zoomLevel={dayWidth >= 28 ? 'day' : dayWidth >= 7 ? 'week' : 'month'} />
         </div>
+        {items.length > 0 && <div className="flex border-b">
+          <div className="sticky left-0 z-20 flex w-[670px] shrink-0 items-center border-r bg-slate-50 px-2">
+            <span className="truncate text-base font-semibold tracking-wide" title={timelineName}>{timelineName}</span>
+          </div>
+          <div className="relative flex-1 overflow-hidden" style={timeGrid}><OverviewCanvas axis={createTimelineAxis(start, totalDays, dayWidth, [])} items={items}/></div>
+        </div>}
         {rows.map(task => {
           const validDates = task.start_date && task.end_date && isValid(parseISO(task.start_date)) && isValid(parseISO(task.end_date)) && task.end_date >= task.start_date
           const x = validDates ? differenceInDays(parseISO(task.start_date!), start) * dayWidth : 0
@@ -80,7 +94,7 @@ export function SavedSchedule({ snapshot }: { snapshot: Snapshot }) {
               <div className="w-[60px] shrink-0 px-2">{task.progress}%</div>
               <div className="w-[80px] shrink-0 px-2">{statusLabel(task.status, locale)}</div>
             </div>
-            <div className="relative" style={{ width, backgroundImage: 'linear-gradient(to right, #e2e8f0 1px, transparent 1px)', backgroundSize: `${dayWidth * 7}px 100%` }}>
+            <div className="relative" style={{ width, ...timeGrid }}>
               {validDates && <div title={locale === 'en' ? `${task.task_name}: ${task.start_date} → ${task.end_date}` : `${task.task_name}：${task.start_date} → ${task.end_date}`} className="absolute top-2 h-6 overflow-hidden rounded text-white px-1 leading-6" style={{ left: x, width: barWidth, backgroundColor: DEFAULT_BAR_COLORS.task }}>{task.task_name}</div>}
             </div>
           </div>

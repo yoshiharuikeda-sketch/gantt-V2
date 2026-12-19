@@ -17,6 +17,8 @@ import { useVendorUpdateStore } from '@/store/vendorUpdateStore'
 import { taskEditSession } from '@/lib/taskMutationClient'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { Send } from 'lucide-react'
+import Script from 'next/script'
+import { saveGmailDraft } from '@/lib/utils/gmailDraft'
 
 
 const idle = { pending: 0, error: null }
@@ -25,12 +27,13 @@ const subscribeIdle = () => () => {}
 
 interface Props {
   projectId: string
+  projectName: string
   userId: string
   role: string
   members: MemberWithProfile[]
 }
 
-export function VendorUpdateControl({ projectId, userId, role, members }: Props) {
+export function VendorUpdateControl({ projectId, projectName, userId, role, members }: Props) {
   const locale = useLocale()
   const t = useT()
   const tasks = useTaskStore(state => state.tasks)
@@ -54,6 +57,11 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
   const [selected, setSelected] = useState<string[]>([])
   const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
+  const [gmailReady, setGmailReady] = useState(false)
+  const [gmailSaving, setGmailSaving] = useState(false)
+  const [gmailSaved, setGmailSaved] = useState(false)
+  const [gmailError, setGmailError] = useState('')
+  const gmailClientId = process.env.NEXT_PUBLIC_GMAIL_CLIENT_ID
   const canDeleteHistory = canDeleteVendorUpdateHistory(role)
   const session = taskEditSession(projectId)
   const saveStatus = useSyncExternalStore(session?.subscribe ?? subscribeIdle, session?.snapshot ?? idleSnapshot, idleSnapshot)
@@ -108,6 +116,56 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
     return profile?.display_name || profile?.email || t('退会済みベンダー', 'Removed vendor')
   }
 
+  function requestEmail(request: VendorUpdateRequestWithRecipients, recipientCompanyId: string) {
+    const company = companyName(recipientCompanyId)
+    const emails = [...new Set(members.flatMap(member => {
+      const email = member.profiles?.email?.trim()
+      return member.role === 'vendor' && member.vendor_company_id === recipientCompanyId
+        && email && /^[^\s@,;<>]+@[^\s@,;<>]+$/.test(email) ? [email] : []
+    }))]
+    const subject = t(`【更新依頼】${projectName}｜${request.name}`, `[Update request] ${projectName} | ${request.name}`)
+      .replace(/[\r\n]+/g, ' ')
+    const projectUrl = new URL(`/projects/${projectId}`, window.location.origin).href
+    const body = [
+      t(`${company} ご担当者様`, `Hello ${company} team,`),
+      t(`「${projectName}」の工程表の更新をお願いします。`, `Please update the schedule for “${projectName}”.`),
+      [
+        t(`依頼名：${request.name}`, `Request: ${request.name}`),
+        request.due_date && t(`期限：${request.due_date}`, `Due: ${request.due_date}`),
+        request.message,
+      ].filter(Boolean).join('\r\n'),
+      emails.length > 0 && t(`工程表（ログイン）：${projectUrl}`, `Schedule (sign in): ${projectUrl}`),
+      guestCompanyIds.includes(recipientCompanyId) && t('ゲストの方は、共有済みの専用リンクから工程表を開いてください。', 'Guests can open the schedule using the dedicated link already shared with them.'),
+    ].filter(Boolean).join('\r\n\r\n')
+    return { emails, subject, body }
+  }
+
+  async function copyRequestEmail(request: VendorUpdateRequestWithRecipients, recipientCompanyId: string) {
+    const { body } = requestEmail(request, recipientCompanyId)
+    setError(''); setNotice('')
+    try {
+      await navigator.clipboard.writeText(body)
+      setNotice(t('依頼文をコピーしました。', 'Request text copied.'))
+    } catch {
+      setError(t('コピーできませんでした。「メールを作成」から依頼文を開けます。', 'Could not copy. Open the request text using Compose Email.'))
+    }
+  }
+
+  async function createGmailDraft(request: VendorUpdateRequestWithRecipients, recipientCompanyId: string) {
+    if (!gmailClientId || gmailSaving) return
+    setGmailSaving(true)
+    setGmailSaved(false)
+    setGmailError('')
+    try {
+      await saveGmailDraft(gmailClientId, requestEmail(request, recipientCompanyId))
+      setGmailSaved(true)
+    } catch {
+      setGmailError(t('Gmailの下書き保存を確認できませんでした。Gmailの下書きを確認し、必要に応じて再試行してください。', 'Could not confirm that the Gmail draft was saved. Check your drafts before retrying.'))
+    } finally {
+      setGmailSaving(false)
+    }
+  }
+
   async function createRequest(event: React.FormEvent) {
     event.preventDefault()
     setBusy(true); setError(''); setNotice('')
@@ -119,7 +177,7 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
       const json = await res.json() as { error?: string }
       if (!res.ok) throw new Error(json.error ?? t('依頼に失敗しました。', 'Failed to send request.'))
       setName(''); setMessage(''); setDueDate(''); setSelected([])
-      setNotice(t('更新リクエストを送信しました。', 'Update request sent.'))
+      setNotice(t('更新リクエストを登録しました。会社ごとの「メールを作成」から連絡できます。', 'Update request registered. Use Compose Email for each company to contact them.'))
       await refresh()
     } catch (err) { setError(err instanceof Error ? err.message : t('依頼に失敗しました。', 'Failed to send request.')) }
     finally { setBusy(false) }
@@ -169,6 +227,9 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
   }
 
   return <>
+    {canManage && gmailClientId && <Script src="https://accounts.google.com/gsi/client"
+      strategy="afterInteractive" onReady={() => setGmailReady(true)}
+      onError={() => setGmailError(t('Google認証を読み込めませんでした。', 'Google authorization could not be loaded.'))} />}
     {role === 'vendor' && <ProjectMenuActions targetId={`vendor-update-banner-${projectId}`}><VendorUpdateBanner
       requests={pendingCompanyUpdates(requests, companyId)}
       disabled={busy || !loaded} unsaved={unsaved} notice={notice} error={error} onComplete={id => { void finish(id, 'complete') }}
@@ -180,6 +241,11 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
       <DialogTrigger render={<Button variant="outline" size="sm"><Send aria-hidden="true" className="size-4" />{t('更新リクエスト', 'Update Requests')}{pending.length > 0 ? t(` (${pending.length}件)`, ` (${pending.length})`) : ''}</Button>} />
       <DialogContent className="sm:max-w-xl max-h-[calc(var(--app-vh)*85)] overflow-y-auto">
         <DialogHeader><DialogTitle>{t('更新リクエスト', 'Update Requests')}</DialogTitle></DialogHeader>
+        {gmailError && <p role="alert" className="text-sm text-destructive">{gmailError}</p>}
+        {gmailSaved && <p role="status" className="text-sm text-green-700">{t('Gmailに下書きを保存しました。', 'Draft saved to Gmail.')}{' '}
+          <a href="https://mail.google.com/mail/#drafts" target="_blank" rel="noopener noreferrer" className="underline">{t('下書きを開く', 'Open Drafts')}</a>
+        </p>}
+        {canManage && !gmailClientId && <p className="text-xs text-muted-foreground">{t('Gmailへの下書き保存には、Gmail連携の初期設定が必要です。', 'Saving Gmail drafts requires initial Gmail integration setup.')}</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {notice && <p role="status" className="text-sm text-green-700">{notice}</p>}
         {canManage && <form onSubmit={event => void createRequest(event)} className="space-y-3 border-b pb-4">
@@ -216,7 +282,7 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
           </fieldset>
           <p className="text-xs text-slate-500">{t('依頼は会社単位で管理します。一人が完了すると会社の依頼が完了します。完了後は閲覧のみになります。', 'Requests are tracked per company. When one member marks it complete, it completes for the company. After completion, the schedule becomes read-only.')}</p>
           <Button type="submit" disabled={busy || !loaded || !name.trim() || selected.length === 0 || selected.some(id => pendingVendorIds.has(id))}>
-            {busy ? t('処理中…', 'Sending…') : t('更新を依頼する', 'Send Update Request')}
+            {busy ? t('処理中…', 'Working…') : t('更新リクエストを登録', 'Register Update Request')}
           </Button>
         </form>}
         <div className="space-y-3">
@@ -271,6 +337,34 @@ export function VendorUpdateControl({ projectId, userId, role, members }: Props)
               {recipient.responded_email && <span className="text-xs text-slate-500">{t(`操作：${recipient.responded_email}`, `By: ${recipient.responded_email}`)}</span>}
               {recipient.responded_by && <span className="text-xs text-slate-500">{t(`操作：${vendorName(recipient.responded_by)}`, `By: ${vendorName(recipient.responded_by)}`)}</span>}
               {recipient.responded_at && <time className="text-xs text-slate-500">{formatLocalizedDateTime(recipient.responded_at, locale)}</time>}
+              {canManage && recipient.status === 'pending' && recipient.company_id && <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => {
+                  const { emails, subject, body } = requestEmail(request, recipient.company_id!)
+                  const to = emails.map(email => encodeURIComponent(email).replace('%40', '@')).join(',')
+                  window.location.href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
+                }}>{t('メールを作成', 'Compose Email')}</Button>
+                <Button size="sm" variant="outline" onClick={() => {
+                  const { emails, subject, body } = requestEmail(request, recipient.company_id!)
+                  const url = new URL('https://mail.google.com/mail/')
+                  url.searchParams.set('view', 'cm')
+                  url.searchParams.set('fs', '1')
+                  url.searchParams.set('to', emails.join(','))
+                  url.searchParams.set('su', subject)
+                  url.searchParams.set('body', body)
+                  window.open(url.href, '_blank', 'noopener,noreferrer')
+                }}>{t('Gmailで作成', 'Compose in Gmail')}</Button>
+                <Button size="sm" variant="outline" disabled={!gmailReady || gmailSaving}
+                  title={!gmailClientId ? t('Gmail連携の設定が必要です。', 'Gmail integration must be configured.') : undefined}
+                  onClick={() => void createGmailDraft(request, recipient.company_id!)}>
+                  {gmailSaving ? t('保存中…', 'Saving…') : t('Gmailに下書きを保存', 'Save Gmail Draft')}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => void copyRequestEmail(request, recipient.company_id!)}>
+                  {t('依頼文をコピー', 'Copy Request Text')}
+                </Button>
+                {guestCompanyIds.includes(recipient.company_id) && <span className="basis-full text-xs text-muted-foreground">
+                  {t('ゲストに送るときは、宛先を確認し、必要に応じて発行済みの専用リンクを追記してください。', 'For guests, check the recipient and add their existing dedicated link if needed.')}
+                </span>}
+              </div>}
               {recipient.status === 'pending' && (canManage
                 ? <Button size="sm" variant="outline" disabled={busy} onClick={() => void finish(recipient.id, 'cancel')}>{t('依頼を取り消す', 'Cancel Request')}</Button>
                 : recipient.company_id !== null && recipient.company_id === companyId && <Button size="sm" disabled={busy || unsaved} onClick={() => { if (window.confirm(t('更新完了を通知します。', 'Notify completion.'))) void finish(recipient.id, 'complete') }}>{t('編集完了を通知', 'Mark Complete')}</Button>)}

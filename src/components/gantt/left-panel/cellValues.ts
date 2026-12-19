@@ -4,7 +4,7 @@ import { format, parseISO } from '@/lib/utils/dateUtils'
 import { TASK_STATUS_LABELS } from '@/lib/utils/taskStatus'
 import { isCustomColKey } from '@/lib/utils/customColumns'
 import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
-import { computeCalendarDuration, computeWorkingDuration } from '@/lib/utils/taskDuration'
+import { formatTaskDuration } from '@/lib/utils/taskDuration'
 import type { TaskWithBaseline, GanttColKey } from '@/types'
 
 export function fmtDate(val: string | null | undefined): string {
@@ -36,13 +36,8 @@ export function getRawValue(
     case 'status':     return task.status
     case 'start_date': return task.start_date ?? ''
     case 'end_date':   return task.end_date ?? ''
-    case 'duration_w': {
-      const days = computeWorkingDuration(task.start_date, task.end_date, calendarStyle)
-      return days === null ? '' : String(days)
-    }
-    case 'duration_c': {
-      const days = computeCalendarDuration(task.start_date, task.end_date)
-      return days === null ? '' : String(days)
+    case 'duration': {
+      return formatTaskDuration(task, calendarStyle) ?? ''
     }
     case 'delay_days': return task.delay_days == null ? '' : String(task.delay_days)
     case 'progress':   return String(task.progress)
@@ -62,13 +57,8 @@ export function getDisplayValue(
     case 'status':     return TASK_STATUS_LABELS[task.status].ja
     case 'start_date': return formatTaskPanelDate(task.start_date, dateStyle)
     case 'end_date':   return formatTaskPanelDate(task.end_date, dateStyle)
-    case 'duration_w': {
-      const days = computeWorkingDuration(task.start_date, task.end_date, calendarStyle)
-      return days === null ? '-' : String(days)
-    }
-    case 'duration_c': {
-      const days = computeCalendarDuration(task.start_date, task.end_date)
-      return days === null ? '-' : String(days)
+    case 'duration': {
+      return formatTaskDuration(task, calendarStyle) ?? '-'
     }
     case 'delay_days': return formatDelayDays(task.delay_days)
     case 'progress':   return `${task.progress}%`

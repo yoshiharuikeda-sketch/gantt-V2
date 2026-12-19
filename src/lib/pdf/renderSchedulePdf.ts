@@ -1,3 +1,7 @@
+import { aggregateTaskDates } from '../utils/taskDates.ts'
+import { parseISO } from 'date-fns'
+import { createTimelineAxis } from '../utils/timelineAxis.ts'
+import { layoutOverview, overviewLeader, resolveOverview } from '../utils/overviewTimeline.ts'
 import { formatTaskPanelDate } from '../utils/ganttTextSettings.ts'
 import { cellTextStyle, validCellColumn } from '../utils/cellTextStyle.ts'
 import { pdfBarDateLabels, PDF_BAR_DATE_SIZE, type PdfDateBar } from './barDateLabels.ts'
@@ -10,7 +14,7 @@ import { formatDelayDays } from '../utils/delayDays.ts'
 import { buildProgressLineVertices, ganttRowProgressTarget } from '../utils/progressLine.ts'
 import { collapsedLineCapPlacement, intervalLanes } from '../utils/collapsedTasks.ts'
 import { interleaveGanttSeparators } from '../utils/ganttSeparators.ts'
-import { resolvedBarPattern, type BarAppearance, lineBarSpan, resolveBarAppearance, wavyLinePath, type BarPreferences, type LineCapPlacement, type LineEndCap, type LinePattern } from '../utils/barAppearance.ts'
+import { resolvedBarPattern, type TimelineBarPattern, lineBarSpan, resolveBarAppearance, wavyLinePath, type BarPreferences, type LineCapPlacement, type LineEndCap, type LinePattern } from '../utils/barAppearance.ts'
 import { elapsedPdfSpans, isElapsedTimeActive } from '../utils/elapsedTime.ts'
 import { readTodayLineAppearance, resolvePdfTodayLine, todayLinePdfDash } from '../utils/todayLineAppearance.ts'
 import { DEFAULT_CALENDAR_STYLE, calendarShadingEnabled, dayShadeKind, shadeColorForKind, weekdayShortLabel, type CalendarShadePattern } from '../utils/calendarStyle.ts'
@@ -22,10 +26,14 @@ import { milestoneExtent, type MilestoneAppearance } from '../utils/milestoneApp
 type ProjectHeader = { name: string; client_name: string | null; project_number: string | null }
 let fontBytes: Promise<Buffer> | undefined
 const colors = { ink: rgb(.13, .17, .24), muted: rgb(.34, .39, .46), grid: rgb(.85, .88, .92), surface: rgb(.96, .97, .99), group: rgb(.93, .94, .98), white: rgb(1, 1, 1) }
-function drawPatternBar(page: PDFPage, x: number, y: number, width: number, height: number, color: Color, appearance: Partial<BarAppearance>, progress: number) {
+function drawPatternBar(page: PDFPage, x: number, y: number, width: number, height: number, color: Color, pattern: TimelineBarPattern, progress: number) {
   if (width <= 0 || height <= 0) return
-  const pattern = resolvedBarPattern(appearance)
-  if (pattern !== 'outline') page.drawRectangle({ x, y, width, height, color, opacity: .2 })
+  if (pattern !== 'outline') page.drawRectangle({ x, y, width, height, color, opacity: pattern === 'vertical' ? .03 : .2 })
+  if (pattern === 'vertical') {
+    for (let offset = 2; offset < width; offset += 4) {
+      page.drawRectangle({ x: x + offset, y, width: Math.min(2, width - offset), height, color, opacity: .6 })
+    }
+  }
   if (pattern === 'striped') {
     for (let offset = -height; offset < width; offset += 6) {
       const from = Math.max(0, -offset), to = Math.min(height, width - offset)
@@ -148,7 +156,18 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   const size: [number, number] = settings.paper === 'A3' ? [1190.55, 841.89] : [841.89, 595.28]
   if (settings.orientation === 'portrait') size.reverse()
   const [width, height] = size, margin = 28, available = width - margin * 2, rowHeight = 26, dateHeaderHeight = 34, elapsedRowHeight = activeElapsed ? 16 : 0, headerHeight = dateHeaderHeight + elapsedRowHeight
-  const tableTop = height - 82, bodyHeight = tableTop - headerHeight - 36
+  const baseWidths = headingLocale === 'en'
+    ? { wbs: 38, name: 160, start_date: 66, end_date: 66, delay_days: 64, progress: 46, status: 56 }
+    : { wbs: 38, name: 160, start_date: 66, end_date: 66, delay_days: 64, progress: 38, status: 46 }
+  const sum = settings.columns.reduce((total, c) => total + baseWidths[c], 0)
+  const scale = Math.min(1, available * .60 / sum)
+  const tableWidth = sum * scale, chartX = margin + tableWidth, chartWidth = available - tableWidth
+  const totalDays = dateDay(settings.endDate) - dateDay(settings.startDate) + 1
+  const dayWidth = chartWidth / totalDays
+  const overview = layoutOverview(settings.showTimeline ? resolveOverview(appearance.timelines?.[0]?.items ?? [], aggregateTaskDates(tasks)) : [],
+    createTimelineAxis(parseISO(settings.startDate), totalDays, dayWidth * 2, []))
+  const overviewHeight = Math.min(overview.height / 2, height * .3)
+  const tableTop = height - 82, bodyHeight = tableTop - headerHeight - overviewHeight - 36
   const separatorHeight = settings.separatorHeight ?? 26
   const pageRows: { entry: (typeof rows)[number]; height: number; offset: number; shaded: boolean }[][] = [[]]
   let usedHeight = 0, taskIndex = 0
@@ -163,14 +182,6 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
     usedHeight += height
   }
   const pages = pageRows.length
-  const baseWidths = headingLocale === 'en'
-    ? { wbs: 38, name: 160, start_date: 66, end_date: 66, delay_days: 64, progress: 46, status: 56 }
-    : { wbs: 38, name: 160, start_date: 66, end_date: 66, delay_days: 64, progress: 38, status: 46 }
-  const sum = settings.columns.reduce((total, c) => total + baseWidths[c], 0)
-  const scale = Math.min(1, available * .60 / sum)
-  const tableWidth = sum * scale, chartX = margin + tableWidth, chartWidth = available - tableWidth
-  const totalDays = dateDay(settings.endDate) - dateDay(settings.startDate) + 1
-  const dayWidth = chartWidth / totalDays
   const drawDateLabels = (page: PDFPage, bars: PdfDateBar[], collapsed = false) => {
     const labels = pdfBarDateLabels(bars, text => font.widthOfTextAtSize(text, PDF_BAR_DATE_SIZE), { left: chartX, right: chartX + chartWidth }, collapsed)
     for (const label of labels) page.drawText(label.text, { x: label.x, y: label.y, size: PDF_BAR_DATE_SIZE, font, color: colors.ink })
@@ -201,8 +212,8 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
       const factor = Math.min(110 / logo.width, 30 / logo.height)
       page.drawImage(logo, { x: width - margin - logo.width * factor, y: height - 18 - logo.height * factor, width: logo.width * factor, height: logo.height * factor })
     }
-    const bodyTop = tableTop - headerHeight, dateHeaderBottom = tableTop - dateHeaderHeight, bottom = bodyTop - currentRows.reduce((total, row) => total + row.height, 0)
-    page.drawRectangle({ x: margin, y: bodyTop, width: available, height: headerHeight, color: rgb(.90, .93, .97) })
+    const headerBottom = tableTop - headerHeight, bodyTop = headerBottom - overviewHeight, dateHeaderBottom = tableTop - dateHeaderHeight, bottom = bodyTop - currentRows.reduce((total, row) => total + row.height, 0)
+    page.drawRectangle({ x: margin, y: headerBottom, width: available, height: headerHeight, color: rgb(.90, .93, .97) })
     const startDayNum = dateDay(settings.startDate)
     const pdfDayScale = dayWidth >= 14
     const pdfWeekScale = dayWidth >= 3.5 && dayWidth < 14
@@ -225,12 +236,17 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         page.drawRectangle({ x: margin, y: bodyTop - offset - rowHeight, width: available, height: rowHeight, color: colors.surface, opacity: .45 })
       }
     }
+    function drawColumnRule(x: number, top: number, thickness: number, color: Color) {
+      const split = overviewHeight > 0 && x < chartX
+      page.drawLine({ start: { x, y: top }, end: { x, y: split ? headerBottom : bottom }, thickness, color })
+      if (split) page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, thickness, color })
+    }
     let columnX = margin
-    const columnLabelY = bodyTop + Math.round((headerHeight - 8) / 2)
+    const columnLabelY = headerBottom + Math.round((headerHeight - 8) / 2)
     for (const column of settings.columns) {
       const cellWidth = baseWidths[column] * scale
       drawText(page, font, pdfColumnLabel(column, headingLocale), columnX + 5, columnLabelY, cellWidth - 10, panelFontSize)
-      page.drawLine({ start: { x: columnX, y: tableTop }, end: { x: columnX, y: bottom }, thickness: .4, color: colors.grid })
+      drawColumnRule(columnX, tableTop, .4, colors.grid)
       columnX += cellWidth
     }
     const yearRowBottom = tableTop - 16
@@ -255,12 +271,12 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         const labelX = monthColumn ? x + (cellWidth - labelWidth) / 2 : x + 3
         drawText(page, font, tick.label, labelX, dateLabelY, cellWidth - 5, chartFontSize)
       }
-      page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, thickness: .35, color: colors.grid })
+      page.drawLine({ start: { x, y: headerBottom }, end: { x, y: bottom }, thickness: .35, color: colors.grid })
     }
     if (dayWidth < 3.5) {
       for (const month of monthlyColumns) {
         const x = chartX + month.offset * dayWidth
-        page.drawLine({ start: { x, y: yearRowBottom }, end: { x, y: bottom }, thickness: .35, color: colors.grid })
+        drawColumnRule(x, yearRowBottom, .35, colors.grid)
       }
     }
     if (pdfDayScale && calendarStyle.showWeekdays) {
@@ -285,21 +301,21 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         const isWeek = dt.getUTCDay() === (calendarStyle.weekStartsOn ?? 1)
         const x = chartX + day * dayWidth
         if (isYear) {
-          page.drawLine({ start: { x, y: tableTop }, end: { x, y: bottom }, thickness: 1.1, color: rgb(.45, .52, .62) })
+          drawColumnRule(x, tableTop, 1.1, rgb(.45, .52, .62))
         } else if (isMonth && dayWidth >= 2) {
-          page.drawLine({ start: { x, y: yearRowBottom }, end: { x, y: bottom }, thickness: .85, color: rgb(.58, .64, .72) })
+          drawColumnRule(x, yearRowBottom, .85, rgb(.58, .64, .72))
         } else if (isWeek && pdfDayScale) {
-          page.drawLine({ start: { x, y: yearRowBottom }, end: { x, y: bottom }, thickness: .6, color: rgb(.72, .77, .84) })
+          drawColumnRule(x, yearRowBottom, .6, rgb(.72, .77, .84))
         }
       }
     }
     if (activeElapsed) {
-      page.drawRectangle({ x: chartX, y: bodyTop, width: chartWidth, height: elapsedRowHeight, color: rgb(.95, .97, .99) })
+      page.drawRectangle({ x: chartX, y: headerBottom, width: chartWidth, height: elapsedRowHeight, color: rgb(.95, .97, .99) })
       page.drawLine({ start: { x: chartX, y: dateHeaderBottom }, end: { x: width - margin, y: dateHeaderBottom }, thickness: .5, color: colors.grid })
       for (const span of elapsedSpans) {
         const spanX = chartX + span.offset * dayWidth, spanW = span.days * dayWidth
-        if (span.isOrigin) page.drawRectangle({ x: spanX, y: bodyTop, width: spanW, height: elapsedRowHeight, color: rgb(.92, .93, .99) })
-        if (spanX > chartX + .5) page.drawLine({ start: { x: spanX, y: dateHeaderBottom }, end: { x: spanX, y: bodyTop }, thickness: .35, color: colors.grid })
+        if (span.isOrigin) page.drawRectangle({ x: spanX, y: headerBottom, width: spanW, height: elapsedRowHeight, color: rgb(.92, .93, .99) })
+        if (spanX > chartX + .5) page.drawLine({ start: { x: spanX, y: dateHeaderBottom }, end: { x: spanX, y: headerBottom }, thickness: .35, color: colors.grid })
         if (!span.label) continue
         const labelSize = 6.5
         const fullW = font.widthOfTextAtSize(span.label, labelSize)
@@ -309,8 +325,45 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         if (!text) continue
         const textW = font.widthOfTextAtSize(text, labelSize)
         const textX = span.step === 1 ? spanX + Math.max(1, (spanW - textW) / 2) : spanX + 2
-        page.drawText(text, { x: textX, y: bodyTop + 5, size: labelSize, font, color: span.isOrigin ? colors.ink : colors.muted })
+        page.drawText(text, { x: textX, y: headerBottom + 5, size: labelSize, font, color: span.isOrigin ? colors.ink : colors.muted })
       }
+    }
+    if (overviewHeight) {
+      const ratio = overviewHeight / overview.height
+      const name = appearance.timelines?.[0]?.name || (headingLocale === 'en' ? 'Timeline' : 'タイムライン')
+      const size = Math.min(12, Math.max(10, panelFontSize + 2))
+      const title = shortened(font, name, size, tableWidth - 12)
+      const titleWidth = font.widthOfTextAtSize(title, size)
+      page.drawLine({ start: { x: margin, y: headerBottom }, end: { x: width - margin, y: headerBottom }, thickness: .6, color: colors.grid })
+      page.drawText(title, { x: margin + (tableWidth - titleWidth) / 2, y: bodyTop + overviewHeight / 2 - size * .35, size, font, color: colors.ink })
+      for (const {item,x,width: span,anchor,left,labelWidth,top,y,span: markerWidth} of overview.boxes) {
+        const color = hex(item.color), markX = chartX + anchor / 2, markY = headerBottom - (y + 28) * ratio
+        const labelSize = item.size * ratio
+        const label = shortened(font, item.label, labelSize, labelWidth / 2)
+        const textWidth = font.widthOfTextAtSize(label, labelSize)
+        const labelX = chartX + (left + labelWidth / 2 - textWidth) / 2
+        const labelY = headerBottom - (top + 11 + item.size * .35) * ratio
+        const startX = chartX + x / 2
+        if (item.shape === 'band') page.drawRectangle({x:startX,y:bottom,width:span/2,height:headerBottom-bottom,color,opacity:.1})
+        if (item.shape === 'line') page.drawLine({start:{x:markX,y:headerBottom},end:{x:markX,y:bottom},color,dashArray:[2,2],thickness:.6})
+        if (item.shape === 'bar' && item.barPattern) {
+          const barHeight = 10 * ratio
+          drawPatternBar(page, startX, markY - barHeight / 2, span / 2, barHeight, color, item.barPattern, 0)
+        } else if (item.shape === 'bar' || item.shape === 'band' || item.shape === 'bracket') {
+          page.drawRectangle({x:startX,y:markY,width:span/2,height:item.shape==='bracket'? .7 : 5*ratio,color})
+          if (item.shape === 'bracket') for (const edge of [startX,startX+span/2]) {
+            page.drawLine({start:{x:edge,y:markY},end:{x:edge,y:markY-5*ratio},thickness:.7,color})
+          }
+        } else if (item.shape !== 'text') {
+          page.drawSvgPath(item.shape === 'diamond' ? 'M0 -5 L5 0 L0 5 L-5 0 Z' : 'M-5 -4 L5 -4 L0 5 Z', {x:markX,y:markY,scale:ratio,color})
+        }
+        const leader = overviewLeader(anchor, y, left, top, labelWidth, markerWidth, item.size, textWidth * 2)
+        if (item.shape !== 'text' && leader) {
+          page.drawLine({start:{x:markX,y:markY},end:{x:chartX + leader.x / 2,y:headerBottom - leader.y * ratio},thickness:.4,color})
+        }
+        page.drawText(label, {x:labelX, y:labelY, size:labelSize, font, color: item.labelColor ? hex(item.labelColor) : color})
+      }
+      page.drawLine({start:{x:margin,y:bodyTop},end:{x:width-margin,y:bodyTop},color:colors.grid,thickness:.7})
     }
     currentRows.forEach(({ entry, height, offset }) => {
       const y = bodyTop - offset - height
@@ -364,7 +417,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
               })), index)
               drawStyledLine(page, left, barWidth, singleLane ? y + 8 : barY, color, style.linePattern, style.lineEndCap, singleLane ? 1.1 : 1, !singleLane, leftCap, rightCap)
             } else {
-              drawPatternBar(page, left, barY, barWidth, barHeight, color, style, leaf.progress)
+              drawPatternBar(page, left, barY, barWidth, barHeight, color, resolvedBarPattern(style), leaf.progress)
             }
             if (laneHeight >= 12) {
               const label = shortened(font, leaf.name, 7, Math.max(0, barWidth - 4))
@@ -406,7 +459,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
           if (style.style === 'line') drawStyledLine(page, left, barWidth, y + 8, color, style.linePattern, style.lineEndCap, task.isGroup ? 1.8 : 1.1)
           else if (line) page.drawLine({ start: { x: left, y: y + 8 }, end: { x: left + barWidth, y: y + 8 }, thickness: 2.5, color })
           else {
-            drawPatternBar(page, left, y + 5, barWidth, 16, color, style, task.isGroup ? 0 : task.progress)
+            drawPatternBar(page, left, y + 5, barWidth, 16, color, resolvedBarPattern(style), task.isGroup ? 0 : task.progress)
           }
           const label = shortened(font, task.name, chartFontSize, Math.max(0, barWidth - 4)), textWidth = font.widthOfTextAtSize(label, chartFontSize)
           const labelX = alignment === 'center' ? left + (barWidth - textWidth) / 2 : alignment === 'right' ? left + barWidth - textWidth - 2 : left + 2
@@ -441,7 +494,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
         const startDay = dateDay(settings.startDate)
         const points = buildProgressLineVertices(
           x,
-          bodyTop,
+          headerBottom,
           bottom,
           currentRows.map(({ entry, height, offset }) => {
             const target = entry.kind === 'task'
@@ -458,7 +511,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
           }),
         )
         for (let i = 1; i < points.length; i++) page.drawLine({ start: points[i - 1], end: points[i], ...lineStyle })
-      } else page.drawLine({ start: { x, y: bodyTop }, end: { x, y: bottom }, ...lineStyle })
+      } else page.drawLine({ start: { x, y: headerBottom }, end: { x, y: bottom }, ...lineStyle })
       if (todayLineStyle.showDate) {
         const label = today.slice(5).replace('-', '/')
         const labelWidth = font.widthOfTextAtSize(label, 7)

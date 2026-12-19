@@ -37,6 +37,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const { data: project, error: projectError } = await supabase.from('projects').select('name, client_name, project_number').eq('id', id).maybeSingle()
     if (projectError) throw new Error('プロジェクト情報を取得できませんでした。')
     if (!project) return NextResponse.json({ error: 'プロジェクトが見つかりません。' }, { status: 404 })
+    const appearance = { ...readBarPreferences(payload.appearance) }
     let tasks: PdfTask[], versionName = settings.locale === 'en' ? 'Current Schedule (Unsaved)' : '現在の工程表（未保存）'
     if (settings.sourceId === 'current') tasks = await getTasks(supabase, id)
     else {
@@ -44,12 +45,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       if (error) throw new Error('保存済みバージョンを取得できませんでした。')
       if (!data) return NextResponse.json({ error: '保存済みバージョンが見つかりません。' }, { status: 404 })
       const snapshot = data as Snapshot
+      appearance.timelines = readBarPreferences({ timelines: snapshot.timelines }).timelines
       versionName = snapshot.name
       tasks = snapshot.task_snapshots.map(t => ({ ...t, id: t.task_id, name: t.task_name, parent_task_id: t.parent_task_id ?? null }))
     }
     try { selectedPdfRows(tasks, settings) }
     catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'タスクの選択を確認してください。' }, { status: 400 }) }
-    const bytes = await renderSchedulePdf({ project, versionName, tasks, settings, appearance: readBarPreferences(payload.appearance) })
+    const bytes = await renderSchedulePdf({ project, versionName, tasks, settings, appearance })
     const filename = `${project.name}_${versionName}_${settings.startDate}.pdf`.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
     return new NextResponse(new Uint8Array(bytes), { headers: {
       'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="schedule.pdf"; filename*=UTF-8''${encodeURIComponent(filename)}`,

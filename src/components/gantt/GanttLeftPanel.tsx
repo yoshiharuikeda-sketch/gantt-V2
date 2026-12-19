@@ -58,18 +58,28 @@ import { formatDelayDays, parseDelayDays } from '@/lib/utils/delayDays'
 import { isGanttShortcutTarget, resolveGanttShortcutAction } from '@/lib/utils/ganttKeyboardShortcuts'
 import { TASK_STATUS_BADGE_CLASSES, TASK_STATUS_LABELS, TASK_STATUS_ORDER, parseTaskStatus } from '@/lib/utils/taskStatus'
 import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
-import { parseDurationInput, resolveDurationEditDates, tokyoTodayIso } from '@/lib/utils/taskDuration'
+import {
+  computeCalendarDuration,
+  computeWorkingDuration,
+  endDateForWorkingDuration,
+  nextWorkingDayOnOrAfter,
+  parseDurationExpression,
+  resolveDurationEditDates,
+  resolvedDurationMode,
+  tokyoTodayIso,
+} from '@/lib/utils/taskDuration'
+import { DurationModeConfirmDialog, type PendingDurationModeConfirm } from './DurationModeConfirmDialog'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
-import type { TaskStatus } from '@/types/database'
+import type { DurationMode, TaskStatus } from '@/types/database'
 
+const TASK_NAME_INSET = 32
 const DEFAULT_COL_WIDTHS: Record<BuiltinGanttColKey, number> = {
   name:       180,
   phase_id:   120,
   status:     96,
   start_date: 90,
   end_date:   90,
-  duration_w: 72,
-  duration_c: 72,
+  duration:   76,
   assignee:   140,
   delay_days: 90,
   progress:   70,
@@ -147,6 +157,7 @@ interface GanttLeftPanelProps {
   /** Parent ref to also attach to the inner scroll grid so the parent can sync scrollTop */
   outerScrollRef?: React.RefObject<HTMLDivElement | null>
   onRowCountChange?: (count: number) => void
+  timelinePanel?: (nameInset: number) => React.ReactNode
   headerHeight?: number
   onOpenAppearance?: (taskIds: string[], anchorRect: { left: number; top: number; right: number; bottom: number }) => void
 }
@@ -267,9 +278,12 @@ function TaskRow({
   const t = useT()
   const isPhase = task.children.length > 0
   const normalRowBg = rowIndex % 2 === 0 ? 'bg-white' : 'bg-slate-50'
+  const sideRowBg = rowIndex % 2 === 0 ? 'workspace-side-row' : 'workspace-side-row-alt'
   const baseRowBg = isSelected
     ? 'bg-indigo-100'
-    : isPhase ? `${collapsed ? normalRowBg : 'bg-indigo-50'} font-semibold` : normalRowBg
+    : task.is_side_task
+      ? sideRowBg
+      : isPhase ? `${collapsed ? normalRowBg : 'bg-indigo-50'} font-semibold` : normalRowBg
 
   // Clipboard highlight class for clipboard rows
   const clipboardClass = isInRowClipboard
@@ -309,7 +323,7 @@ function TaskRow({
         const cellKey = `${task.id}:${col}`
         const isInSelectionRange = selectionRange !== null && selectionRange.has(cellKey)
         const isSelected_ = !isEditing && !isInSelectionRange && selectedCell?.taskId === task.id && selectedCell?.col === col
-        const isEditable = !NON_EDITABLE_COLS.has(col) && !(col === 'status' && isPhase) && !((col === 'duration_w' || col === 'duration_c') && isPhase)
+        const isEditable = !NON_EDITABLE_COLS.has(col) && !(col === 'status' && isPhase) && !(col === 'duration' && isPhase)
         const indentPx = col === 'name' ? task.depth * 16 : 0
         // Vendor column is locked for tasks in vendor-assigned phases
         const isVendorLocked = col === 'vendor' && task.phase_id != null && vendorLockedPhaseIds.has(task.phase_id)
@@ -341,7 +355,7 @@ function TaskRow({
               width: colWidths[col],
               height: '100%',
               // Reserve the same toggle space for phases, leaves, and editing.
-              paddingLeft: col === 'name' ? 32 + indentPx : 8,
+              paddingLeft: col === 'name' ? TASK_NAME_INSET + indentPx : 8,
               paddingRight: (col === 'start_date' || col === 'end_date') && isSelected_ ? 22 : 8,
               position: (col === 'name' || col === 'start_date' || col === 'end_date') ? 'relative' : undefined,
             }}
@@ -399,7 +413,7 @@ function TaskRow({
               <input
                 autoFocus
                 type={col === 'progress' ? 'number' : 'text'}
-                inputMode={col === 'delay_days' ? 'text' : (col === 'duration_w' || col === 'duration_c') ? 'numeric' : undefined}
+                inputMode={col === 'delay_days' || col === 'duration' ? 'text' : undefined}
                 title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : undefined}
                 min={col === 'progress' ? 0 : undefined}
                 max={col === 'progress' ? 100 : undefined}
@@ -719,7 +733,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', calendarStyle = DEFAULT_CALENDAR_STYLE, getDefaultInsertStartDate, collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', calendarStyle = DEFAULT_CALENDAR_STYLE, getDefaultInsertStartDate, collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, timelinePanel, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
   const locale = useLocale()
   const t = useT()
   const currentUserId = useProjectStore((s) => s.currentUserId)
@@ -759,6 +773,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const suppressNextWbsClickRef = useRef(false)
   // Used for the TaskDetailModal (click on updated_at column)
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null)
+  const [pendingDurationConfirm, setPendingDurationConfirm] = useState<PendingDurationModeConfirm | null>(null)
   // Primary selected row (used for keyboard shortcuts when single selection)
   const [selectedRowId, setSelectedRowId] = useState<string | null>(null)
   // Full set of selected row IDs for multi-select
@@ -969,6 +984,9 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     return { ...widths, name: nameWidth ?? dynamicNameWidth }
   }, [containerWidth, columns, colWidths, ROW_NUM_WIDTH, nameWidth])
 
+  const nameIndex = columns.indexOf('name')
+  const nameInset = ROW_NUM_WIDTH + TASK_NAME_INSET + columns.slice(0, Math.max(0, nameIndex))
+    .reduce((sum, key) => sum + (effectiveColWidths[key] ?? DEFAULT_CUSTOM_COL_WIDTH), 0)
   const totalWidth = ROW_NUM_WIDTH + columns.reduce((sum, key) => sum + (effectiveColWidths[key] ?? DEFAULT_CUSTOM_COL_WIDTH), 0)
   useLayoutEffect(() => {
     onContentWidthLimitChange?.(nameWidth === null && columns.includes('name') ? null : totalWidth)
@@ -1039,7 +1057,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const openCell = useCallback((task: TaskWithBaseline, col: GanttColKey, initialValue?: string, options?: { cursorAtEnd?: boolean }) => {
     if (!canEditTask(task) || NON_EDITABLE_COLS.has(col)) return
     const phaseValue = (col === 'progress' || col === 'delay_days') && task.children.length && collapsedPhaseIds.has(task.id) ? phaseProgressValue(storeTasks, task.id) : null
-    if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) {
+    if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration' || col === 'progress' || col === 'delay_days') && task.children.length) {
       if ((col !== 'progress' && col !== 'delay_days') || phaseValue === null || !permissions || !phaseProgressTasks(storeTasks, task.id).every(row => canEditAssignedTask(permissions.role, currentUserId, row.task, storeTasks))) return
     }
     const fromKey = initialValue !== undefined || options?.cursorAtEnd === true
@@ -1191,7 +1209,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       finally { committingRef.current = false }
       return
     }
-    if ((cell.col === 'status' || cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'duration_w' || cell.col === 'duration_c' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
+    if ((cell.col === 'status' || cell.col === 'start_date' || cell.col === 'end_date' || cell.col === 'duration' || cell.col === 'progress' || cell.col === 'delay_days') && useTaskStore.getState().tasks.some(t => t.parent_task_id === task.id)) return
     const latestTask = useTaskStore.getState().tasks.find(t => t.id === task.id)
     const projectState = useProjectStore.getState()
     if (!latestTask || !projectState.permissions || !canEditAssignedTask(
@@ -1216,9 +1234,37 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       status?: TaskStatus
       start_date?: string | null
       end_date?: string | null
+      duration_mode?: DurationMode
       delay_days?: number | null
       progress?: number
       custom_fields?: Record<string, string>
+    }
+    const persistTaskPatch = async (
+      targetTask: TaskWithBaseline,
+      patch: PatchPayload,
+      undoField: GanttColKey,
+      undoBefore: string | number | null,
+      undoAfter: string | number | null,
+    ) => {
+      pushCommand({ taskId: targetTask.id, field: undoField, before: undoBefore, after: undoAfter })
+      upsertTask({ ...targetTask, ...patch } as Task)
+      try {
+        const res = await taskRequest('/api/tasks', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        })
+        if (res.ok) {
+          const json = await res.json() as { data: Task }
+          upsertTask(json.data)
+        } else {
+          upsertTask(targetTask as Task)
+          console.error('Failed to save task')
+        }
+      } catch (err) {
+        upsertTask(targetTask as Task)
+        console.error('Failed to save task:', err)
+      }
     }
     const payload: PatchPayload = { id: taskId, version: task.version }
     let beforeValue: string | number | null = null
@@ -1246,9 +1292,47 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         committingRef.current = false
         return
       }
+      const nextStart = normalized || null
+      if (nextStart === task.start_date) {
+        committingRef.current = false
+        return
+      }
+      if (resolvedDurationMode(task) === 'working' && nextStart && task.end_date) {
+        const origW = Math.max(1, computeWorkingDuration(task.start_date, task.end_date, calendarStyle) ?? 1)
+        const nextCalendarDays = computeCalendarDuration(nextStart, task.end_date) ?? 1
+        const nextWorkingDays = Math.max(1, computeWorkingDuration(nextStart, task.end_date, calendarStyle) ?? 1)
+        const snappedStart = nextWorkingDayOnOrAfter(nextStart, calendarStyle)
+        const adjustedEnd = endDateForWorkingDuration(snappedStart, origW, calendarStyle)
+        committingRef.current = false
+        setPendingDurationConfirm({
+          taskName: task.name,
+          originalWorkingDays: origW,
+          nextStart,
+          nextEnd: task.end_date,
+          nextCalendarDays,
+          nextWorkingDays,
+          ...(adjustedEnd !== task.end_date ? { adjustedWorkingEnd: adjustedEnd } : {}),
+          onChooseCalendar: () => {
+            setPendingDurationConfirm(null)
+            void persistTaskPatch(task, { id: taskId, version: task.version, start_date: nextStart, duration_mode: 'calendar' }, 'start_date', task.start_date, nextStart)
+          },
+          onChooseWorkingNew: () => {
+            setPendingDurationConfirm(null)
+            void persistTaskPatch(task, { id: taskId, version: task.version, start_date: nextStart, duration_mode: 'working' }, 'start_date', task.start_date, nextStart)
+          },
+          ...(adjustedEnd !== task.end_date ? {
+            onChooseWorkingKeepEnd: () => {
+              setPendingDurationConfirm(null)
+              void persistTaskPatch(task, { id: taskId, version: task.version, start_date: snappedStart, end_date: adjustedEnd, duration_mode: 'working' }, 'start_date', task.start_date, snappedStart)
+            },
+          } : {}),
+          onCancel: () => setPendingDurationConfirm(null),
+        })
+        return
+      }
       beforeValue = task.start_date
-      afterValue = normalized || null
-      payload.start_date = normalized || null
+      afterValue = nextStart
+      payload.start_date = nextStart
     } else if (field === 'end_date') {
       const normalized = currentValue ? normalizeDateInput(currentValue) : ''
       // Reject if end_date would be before task's existing start_date
@@ -1256,25 +1340,59 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         committingRef.current = false
         return
       }
+      const nextEnd = normalized || null
+      if (nextEnd === task.end_date) {
+        committingRef.current = false
+        return
+      }
+      if (resolvedDurationMode(task) === 'working' && task.start_date && nextEnd) {
+        const origW = Math.max(1, computeWorkingDuration(task.start_date, task.end_date, calendarStyle) ?? 1)
+        const nextCalendarDays = computeCalendarDuration(task.start_date, nextEnd) ?? 1
+        const nextWorkingDays = Math.max(1, computeWorkingDuration(task.start_date, nextEnd, calendarStyle) ?? 1)
+        committingRef.current = false
+        setPendingDurationConfirm({
+          taskName: task.name,
+          originalWorkingDays: origW,
+          nextStart: task.start_date,
+          nextEnd,
+          nextCalendarDays,
+          nextWorkingDays,
+          onChooseCalendar: () => {
+            setPendingDurationConfirm(null)
+            void persistTaskPatch(task, { id: taskId, version: task.version, end_date: nextEnd, duration_mode: 'calendar' }, 'end_date', task.end_date, nextEnd)
+          },
+          onChooseWorkingNew: () => {
+            setPendingDurationConfirm(null)
+            void persistTaskPatch(task, { id: taskId, version: task.version, end_date: nextEnd, duration_mode: 'working' }, 'end_date', task.end_date, nextEnd)
+          },
+          onCancel: () => setPendingDurationConfirm(null),
+        })
+        return
+      }
       beforeValue = task.end_date
-      afterValue = normalized || null
-      payload.end_date = normalized || null
-    } else if (field === 'duration_w' || field === 'duration_c') {
-      const days = parseDurationInput(currentValue)
-      if (days !== null) {
+      afterValue = nextEnd
+      payload.end_date = nextEnd
+    } else if (field === 'duration') {
+      const parsed = parseDurationExpression(currentValue)
+      if (parsed !== null) {
         const resolved = resolveDurationEditDates({
-          kind: field === 'duration_w' ? 'w' : 'c',
-          days,
+          kind: parsed.mode === 'working' ? 'w' : 'c',
+          days: parsed.days,
           currentStart: task.start_date,
           currentEnd: task.end_date,
           defaultAnchorDate: getDefaultInsertStartDate?.() ?? tokyoTodayIso(),
           calendarStyle,
         })
-        if (resolved.start_date !== task.start_date || resolved.end_date !== task.end_date) {
+        if (
+          resolved.start_date !== task.start_date
+          || resolved.end_date !== task.end_date
+          || parsed.mode !== resolvedDurationMode(task)
+        ) {
           beforeValue = getRawValue(task, field, calendarStyle)
-          afterValue = String(days)
+          afterValue = parsed.mode === 'working' ? `${parsed.days}wd` : String(parsed.days)
           payload.start_date = resolved.start_date
           payload.end_date = resolved.end_date
+          payload.duration_mode = parsed.mode
         }
       }
     } else if (field === 'delay_days') {
@@ -1306,27 +1424,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       return
     }
 
-    // Record undo command before the API call so the stack is always consistent
-    pushCommand({ taskId, field, before: beforeValue, after: afterValue })
-
-    upsertTask({ ...task, ...payload } as Task)
-
     try {
-      const res = await taskRequest('/api/tasks', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (res.ok) {
-        const json = await res.json() as { data: Task }
-        upsertTask(json.data)
-      } else {
-        upsertTask(task as Task)
-        console.error('Failed to save task')
-      }
-    } catch (err) {
-      upsertTask(task as Task)
-      console.error('Failed to save task:', err)
+      await persistTaskPatch(task, payload, field, beforeValue, afterValue)
     } finally {
       committingRef.current = false
     }
@@ -2374,7 +2473,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         const targetColIdx = originColIdx + c
         if (targetColIdx >= editableCols.length) break
         const col = editableCols[targetColIdx]
-        if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) continue
+        if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration' || col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (NON_EDITABLE_COLS.has(col)) continue
         const rawVal = cellPasteRows[r][c] ?? ''
         if (col === 'name') {
@@ -2400,12 +2499,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         } else if (col === 'start_date' || col === 'end_date') {
           beforeValues[col] = task[col]
           payload[col] = rawVal || null
-        } else if (col === 'duration_w' || col === 'duration_c') {
-          const parsedDays = parseDurationInput(rawVal)
-          if (parsedDays === null) continue
+        } else if (col === 'duration') {
+          const parsed = parseDurationExpression(rawVal)
+          if (!parsed) continue
           const resolved = resolveDurationEditDates({
-            kind: col === 'duration_w' ? 'w' : 'c',
-            days: parsedDays,
+            kind: parsed.mode === 'working' ? 'w' : 'c',
+            days: parsed.days,
             currentStart: (payload.start_date as string | null | undefined) ?? task.start_date,
             currentEnd: (payload.end_date as string | null | undefined) ?? task.end_date,
             defaultAnchorDate: getDefaultInsertStartDate?.() ?? tokyoTodayIso(),
@@ -2414,6 +2513,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           beforeValues[col] = getRawValue(task, col, calendarStyle)
           payload.start_date = resolved.start_date
           payload.end_date = resolved.end_date
+          payload.duration_mode = parsed.mode
         } else if (isCustomColKey(col)) {
           const normalized = rawVal.slice(0, MAX_CUSTOM_FIELD_VALUE_LENGTH)
           const baseFields = (payload.custom_fields && typeof payload.custom_fields === 'object'
@@ -2455,7 +2555,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         const destPatch = patches.find(patch => patch.task.id === rowId)
         const payload: Record<string, string | number | Record<string, string> | null> = {}
         for (const col of liveCutRect.cols) {
-          if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) continue
+          if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration' || col === 'progress' || col === 'delay_days') && task.children.length) continue
           // Preserve destination cells when source and destination overlap.
           if (patches.some(patch => patch.task.id === rowId && (col in patch.payload || col in patch.beforeValues))) continue
           const defaultVal = getDefaultRawValue(col)
@@ -2477,11 +2577,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           } else if (col === 'end_date') {
             pushCommand({ taskId: task.id, field: 'end_date', before: task.end_date, after: null })
             payload[col] = null
-          } else if (col === 'duration_w' || col === 'duration_c') {
+          } else if (col === 'duration') {
             if (!destPatch || (!('start_date' in destPatch.payload) && !('end_date' in destPatch.payload))) {
               pushCommand({ taskId: task.id, field: col, before: getRawValue(task, col, calendarStyle), after: '' })
               payload.start_date = null
               payload.end_date = null
+              payload.duration_mode = 'calendar'
             }
           } else if (isCustomColKey(col)) {
             const baseFields = (payload.custom_fields && typeof payload.custom_fields === 'object'
@@ -2579,6 +2680,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       status?: TaskStatus
       start_date?: null
       end_date?: null
+      duration_mode?: DurationMode
       delay_days?: number | null
       progress?: number
       custom_fields?: Record<string, string>
@@ -2590,7 +2692,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       if (!task || !canEditTask(task)) continue
       const payload: ClearPayload = { id: task.id, version: task.version }
       for (const col of rect.cols) {
-        if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration_w' || col === 'duration_c' || col === 'progress' || col === 'delay_days') && task.children.length) continue
+        if ((col === 'status' || col === 'start_date' || col === 'end_date' || col === 'duration' || col === 'progress' || col === 'delay_days') && task.children.length) continue
         if (col === 'name') {
           pushCommand({ taskId: task.id, field: 'name', before: task.name, after: '' })
           payload.name = ''
@@ -2604,11 +2706,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         } else if (col === 'end_date') {
           pushCommand({ taskId: task.id, field: 'end_date', before: task.end_date, after: null })
           payload.end_date = null
-        } else if (col === 'duration_w' || col === 'duration_c') {
-          if (task.start_date !== null || task.end_date !== null) {
+        } else if (col === 'duration') {
+          if (task.start_date !== null || task.end_date !== null || resolvedDurationMode(task) === 'working') {
             pushCommand({ taskId: task.id, field: col, before: getRawValue(task, col, calendarStyle), after: '' })
             payload.start_date = null
             payload.end_date = null
+            payload.duration_mode = 'calendar'
           }
         } else if (col === 'delay_days') {
           pushCommand({ taskId: task.id, field: col, before: task.delay_days ?? null, after: null })
@@ -2633,6 +2736,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       ...('status' in payload ? { status: payload.status } : {}),
       ...('start_date' in payload ? { start_date: payload.start_date } : {}),
       ...('end_date' in payload ? { end_date: payload.end_date } : {}),
+      ...('duration_mode' in payload ? { duration_mode: payload.duration_mode } : {}),
       ...('delay_days' in payload ? { delay_days: payload.delay_days } : {}),
       ...('progress' in payload ? { progress: payload.progress } : {}),
       ...('custom_fields' in payload ? { custom_fields: payload.custom_fields } : {}),
@@ -3370,7 +3474,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                   gridRef.current?.focus()
                 }}
               >
-                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : col === 'duration_w' ? t('実働日数（表示設定の休日を除く）。数字入力でバーを挿入・期間変更', 'Working days (excluding holidays). Enter days to insert/resize bar.') : col === 'duration_c' ? t('暦日数（開始日〜終了日）。数字入力でバーを挿入・期間変更', 'Calendar days (inclusive). Enter days to insert/resize bar.') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
+                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : col === 'duration' ? t('数値のみ：日数固定（例 5、1w＝7日）／数値+wd：稼働日数固定（例 5wd）', 'Number only: fixed calendar days (e.g. 5, 1w=7d). Number+wd: fixed working days (e.g. 5wd).') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
                 {/* Drag handle for column resize */}
                 <div
                   role="separator" aria-orientation="vertical" aria-label={t(`${getColumnLabel(col, 'ja', customColumns)}の列幅を調整`, `Resize ${getColumnLabel(col, 'en', customColumns)} column`)}
@@ -3441,6 +3545,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
             if (editingTask) void commitEditWithValues(cell, editValueRef.current, editingTask)
           }}
         >
+          {timelinePanel?.(nameInset)}
           {renderedRows.map((entry, visualIndex) => {
             if (entry.kind === 'separator') return <GanttSeparatorRow key={`separator-${entry.separator.id}`} separator={entry.separator}
               height={rowHeight} readOnly={appearanceReadOnly} onChange={onChangeSeparator} onDelete={() => onDeleteSeparator(entry.separator.id)} />
@@ -3723,6 +3828,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           }}
         />
       )}
+      <DurationModeConfirmDialog pending={pendingDurationConfirm} />
     </>
   )
 }

@@ -50,8 +50,8 @@ function changeView(patch: Partial<ViewSettings>, remember = true) {
     useUiStore.setState(value)
     try {
       if (widthChanged) localStorage.setItem('gantt-day-width', String(value.dayWidth))
-      if (ganttChanged) localStorage.setItem('gantt-visible-columns', JSON.stringify({ columns: value.ganttColumns, showWbs: value.showGanttWbs, aligned: true, durationAligned: true, knownCustomKeys: value.ganttKnownCustomKeys }))
-      if (sheetChanged) localStorage.setItem('sheet-visible-columns', JSON.stringify({ columns: value.sheetColumns, showWbs: value.showSheetWbs, aligned: true, durationAligned: true, knownCustomKeys: value.sheetKnownCustomKeys }))
+      if (ganttChanged) localStorage.setItem('gantt-visible-columns', JSON.stringify({ columns: value.ganttColumns, showWbs: value.showGanttWbs, aligned: true, durationAligned: true, durationSingleAligned: true, knownCustomKeys: value.ganttKnownCustomKeys }))
+      if (sheetChanged) localStorage.setItem('sheet-visible-columns', JSON.stringify({ columns: value.sheetColumns, showWbs: value.showSheetWbs, aligned: true, durationAligned: true, durationSingleAligned: true, knownCustomKeys: value.sheetKnownCustomKeys }))
     } catch { /* Display remains usable without browser storage. */ }
   }
   if (remember) {

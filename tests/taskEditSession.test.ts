@@ -421,3 +421,48 @@ test('inserting the selected row count is one undo and retains order through per
   assert.deepEqual(orderHierarchy(f.visible()).map(t=>t.id),['a','b','c'])
   assert.equal(f.history.canUndo,false)
 })
+
+test('session marks authExpired on 401 and discard clears stuck conflict errors with server state', async () => {
+  const rows = [task('a', { name: 'initial' })]
+  let unauthorized = false
+  let visible = rows
+  const db = new Map(rows.map(row => [row.id, structuredClone(row)]))
+  const history = new EditHistory()
+  const session = new TaskEditSession('p', rows, history, async (input, init) => {
+    if (unauthorized) return Response.json({ error: 'Unauthorized' }, { status: 401 })
+    if (init?.method === 'GET') return Response.json({ data: [...db.values()] })
+    const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+    if (init?.method === 'PATCH') {
+      const row = db.get(String(body.id))
+      if (!row || row.version !== body.version) return Response.json({ error: 'CONFLICT' }, { status: 409 })
+      const next = { ...row, ...body, version: row.version + 1 } as Task
+      db.set(next.id, next)
+      return Response.json({ data: next })
+    }
+    return Response.json({ data: null })
+  }, value => { visible = value })
+
+  // 401 sets authExpired and clears when retry succeeds
+  unauthorized = true
+  await session.request('/api/tasks', { method: 'PATCH', body: JSON.stringify({ id: 'a', version: 1, name: 'local' }) })
+  for (let i = 0; i < 20 && !session.snapshot().error; i++) await tick()
+  assert.equal(session.snapshot().authExpired, true)
+  unauthorized = false
+  await session.retry()
+  assert.equal(session.snapshot().error, null)
+  assert.equal(session.snapshot().authExpired, undefined)
+  assert.equal(db.get('a')?.name, 'local')
+
+  // Conflict error cannot clear on retry, and discard reloads server state cleanly
+  db.set('a', task('a', { name: 'remote-v3', version: 3 }))
+  await session.request('/api/tasks', { method: 'PATCH', body: JSON.stringify({ id: 'a', version: 2, name: 'stale-local' }) })
+  for (let i = 0; i < 20 && !session.snapshot().error; i++) await tick()
+  assert.equal(session.snapshot().error, 'CONFLICT')
+  await session.retry()
+  assert.match(session.snapshot().error ?? '', /競合/)
+  assert.equal(await session.discard(), true)
+  assert.equal(session.snapshot().error, null)
+  assert.equal(session.snapshot().pending, 0)
+  assert.equal(visible[0].name, 'remote-v3')
+  assert.equal(history.canUndo, false)
+})

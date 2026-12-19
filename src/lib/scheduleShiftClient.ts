@@ -1,6 +1,7 @@
 import { taskEditSession, taskRequest } from './taskMutationClient'
 import { projectHistory } from './utils/editHistory'
 import { isScheduleAnchor, planScheduleShift, type ScheduleShiftOptions, type ScheduleDateChange } from './utils/scheduleShift'
+import { DEFAULT_CALENDAR_STYLE } from './utils/calendarStyle'
 import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useTaskStore } from '@/store/taskStore'
@@ -14,7 +15,8 @@ export async function shiftSchedule(projectId: string, anchorId: string, targetD
   if (!session || session.snapshot().pending || session.snapshot().error) throw new Error('変更の保存が完了してから工程を移動してください。')
   const tasks = session.tasks.filter(task => task.project_id === projectId)
   if (!isScheduleAnchor(tasks, anchorId)) throw new Error('工程の基準となるマイルストーンを指定し直してください。')
-  const plan = planScheduleShift(tasks, anchorId, targetDate, options)
+  const calendarStyle = appearance.preferences[projectId]?.calendarStyle ?? DEFAULT_CALENDAR_STYLE
+  const plan = planScheduleShift(tasks, anchorId, targetDate, options, calendarStyle)
   const signature = (changes: ScheduleDateChange[]) => JSON.stringify([...changes].sort((a, b) => a.id.localeCompare(b.id)))
   if (signature(plan.changes) !== signature(expected)) throw new Error('工程が変更されました。移動内容を確認し直してください。')
   const history = projectHistory(projectId)

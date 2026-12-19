@@ -93,6 +93,7 @@ export function GanttColumnMenu({
           showWbs: parsed.showWbs,
           aligned: true,
           durationAligned: true,
+          durationSingleAligned: true,
           knownCustomKeys: parsed.knownCustomKeys,
         }))
       }
@@ -123,6 +124,7 @@ export function GanttColumnMenu({
         showWbs: nextWbs,
         aligned: true,
         durationAligned: true,
+        durationSingleAligned: true,
         knownCustomKeys: nextKnownKeys,
       }))
     } catch { /* The current session still reflects the selection. */ }

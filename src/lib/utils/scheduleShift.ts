@@ -1,8 +1,13 @@
+import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from './calendarStyle.ts'
+import { resolvedDurationMode, shiftWorkingTaskDates } from './taskDuration.ts'
+import type { DurationMode } from '../../types/database.ts'
+
 type ShiftTask = {
   id: string
   parent_task_id: string | null
   start_date: string | null
   end_date: string | null
+  duration_mode?: DurationMode | null
   status: string
   progress: number
 }
@@ -21,7 +26,13 @@ export function isScheduleAnchor(tasks: ShiftTask[], id: string): boolean {
   return !!task && day(task.start_date) !== null && task.start_date === task.end_date && !tasks.some(row => row.parent_task_id === id)
 }
 
-export function planScheduleShift(tasks: ShiftTask[], anchorId: string, targetDate: string, options: ScheduleShiftOptions) {
+export function planScheduleShift(
+  tasks: ShiftTask[],
+  anchorId: string,
+  targetDate: string,
+  options: ScheduleShiftOptions,
+  calendarStyle: CalendarStyleSettings = DEFAULT_CALENDAR_STYLE,
+) {
   if (!isScheduleAnchor(tasks, anchorId)) throw new Error('工程の基準となるマイルストーンを指定し直してください。')
   const anchor = tasks.find(task => task.id === anchorId)!
   const originalDay = day(anchor.start_date)!
@@ -45,7 +56,19 @@ export function planScheduleShift(tasks: ShiftTask[], anchorId: string, targetDa
       if (options.scope === 'from-anchor' && (day(task.start_date) ?? day(task.end_date)!) < originalDay) continue
       if (!options.includeCompleted && (task.status === 'completed' || task.progress >= 100)) { excludedCompleted++; continue }
     }
-    if (delta) changes.push({ id: task.id, start_date: shift(task.start_date), end_date: shift(task.end_date) })
+    if (delta) {
+      if (resolvedDurationMode(task) === 'working' && task.start_date && task.end_date) {
+        const shifted = shiftWorkingTaskDates({
+          startDate: task.start_date,
+          endDate: task.end_date,
+          daysDelta: delta,
+          calendarStyle,
+        })
+        changes.push({ id: task.id, start_date: shifted.start_date, end_date: shifted.end_date })
+      } else {
+        changes.push({ id: task.id, start_date: shift(task.start_date), end_date: shift(task.end_date) })
+      }
+    }
   }
   return { changes, delta, excludedCompleted, excludedUndated, originalDate: anchor.start_date! }
 }

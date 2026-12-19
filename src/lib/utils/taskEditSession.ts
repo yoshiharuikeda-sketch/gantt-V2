@@ -3,16 +3,18 @@ import { normalizeProgressReport } from './progressReporting.ts'
 import { sideTaskInput } from './sideTasks.ts'
 import { EditHistory } from './editHistory.ts'
 
-const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'progress', 'delay_days', 'progress_reported_at', 'custom_fields', 'status',
+const fields = ['name', 'is_side_task', 'description', 'start_date', 'end_date', 'duration_mode', 'progress', 'delay_days', 'progress_reported_at', 'custom_fields', 'status',
   'assignee_id', 'assigned_company_id', 'vendor_id', 'phase_id', 'dependencies', 'display_order'] as const
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 type Write = { url: string; init: RequestInit; before: Task[] }
-export type EditSaveStatus = { pending: number; error: string | null }
+export type EditSaveStatus = { pending: number; error: string | null; retrying?: boolean; authExpired?: boolean }
 
 export class TaskEditSession {
   tasks: Task[]
   private writes: Write[] = []
   private running = false
+  private retrying = false
+  private authExpired = false
   private error: string | null = null
   private versions = new Map<string, number>()
   private generations = new Map<string, string>()
@@ -37,7 +39,12 @@ export class TaskEditSession {
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener) } }
   snapshot = () => this.status
   private notify() {
-    this.status = { pending: this.writes.length, error: this.error }
+    this.status = {
+      pending: this.writes.length,
+      error: this.error,
+      ...(this.retrying ? { retrying: true } : {}),
+      ...(this.authExpired ? { authExpired: true } : {}),
+    }
     for (const listener of this.listeners) listener()
   }
 
@@ -120,7 +127,7 @@ export class TaskEditSession {
       const previous = fromMap.get(task.id), target = toMap.get(task.id)
       if (!previous || !target) return task
       return { ...task, ...Object.fromEntries([...fields, 'parent_task_id' as const]
-        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : field === 'progress_reported_at' ? target[field] ?? null : field === 'custom_fields' ? target[field] ?? {} : target[field]])) }
+        .filter(field => !same(previous[field], target[field])).map(field => [field, field === 'is_side_task' ? target[field] ?? false : field === 'duration_mode' ? target[field] ?? 'calendar' : field === 'progress_reported_at' ? target[field] ?? null : field === 'custom_fields' ? target[field] ?? {} : target[field]])) }
     })
     this.tasks = next
     this.revision++
@@ -138,7 +145,7 @@ export class TaskEditSession {
     for (const task of to) {
       const previous = fromMap.get(task.id)
       if (!previous) continue
-      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : field === 'progress_reported_at' ? task[field] ?? null : field === 'custom_fields' ? task[field] ?? {} : task[field]]))
+      const changes = Object.fromEntries(fields.filter(field => !same(previous[field], task[field])).map(field => [field, field === 'is_side_task' ? task[field] ?? false : field === 'duration_mode' ? task[field] ?? 'calendar' : field === 'progress_reported_at' ? task[field] ?? null : field === 'custom_fields' ? task[field] ?? {} : task[field]]))
       if (Object.keys(changes).length) write('/api/tasks', 'PATCH', { id: task.id, version: task.version, ...changes })
     }
     if (to.some(task => fromMap.has(task.id) && fromMap.get(task.id)?.parent_task_id !== task.parent_task_id)) {
@@ -167,8 +174,13 @@ export class TaskEditSession {
         }
         const response = await this.send(url, { ...write.init, signal: this.controller.signal, ...(body ? { body: JSON.stringify(body) } : {}) })
         if (this.closed) return
+        if (response.status === 401) {
+          this.authExpired = true
+          throw new Error('ログインの有効期限が切れました。再ログインしてください。')
+        }
         const result = await response.json() as { data?: Task | Task[] | null; versions?: { id: string; version: number }[]; error?: string }
         if (!response.ok) throw new Error(result.error ?? `保存に失敗しました (${response.status})。`)
+        this.authExpired = false
         const saved = Array.isArray(result.data) ? result.data : result.data ? [result.data] : []
         for (const task of [...saved, ...(result.versions ?? [])]) this.versions.set(task.id, task.version)
         for (const task of saved) this.generations.set(task.id, task.created_at)
@@ -230,10 +242,18 @@ export class TaskEditSession {
   retry = async () => {
     if (this.closed || this.running || !this.error) return
     this.running = true
+    this.retrying = true
+    this.notify()
+    let shouldDrain = false
     try {
       const response = await this.send(`/api/tasks?projectId=${encodeURIComponent(this.projectId)}`, { method: 'GET', signal: this.controller.signal })
       if (this.closed) return
+      if (response.status === 401) {
+        this.authExpired = true
+        throw new Error('ログインの有効期限が切れました。再ログインしてください。')
+      }
       if (!response.ok) throw new Error('保存状態を確認できませんでした。')
+      this.authExpired = false
       const { data } = await response.json() as { data: Task[] }
       const server = new Map(data.map(task => [task.id, task]))
       const initial = new Map((this.writes[0]?.before ?? this.tasks).map(task => [task.id, task]))
@@ -284,11 +304,42 @@ export class TaskEditSession {
       this.error = null
       this.tasks = data
       this.restore(data, [...merged.values()])
-      this.notify()
+      shouldDrain = true
     } catch (error) {
       this.error = error instanceof Error ? error.message : '再試行できませんでした。'
-      this.notify()
     } finally { this.running = false }
-    void this.drain()
+    if (shouldDrain) await this.drain()
+    this.retrying = false
+    this.notify()
+  }
+
+  discard = async () => {
+    if (this.closed || this.running) return false
+    this.running = true
+    this.retrying = true
+    this.notify()
+    try {
+      const response = await this.send(`/api/tasks?projectId=${encodeURIComponent(this.projectId)}`, { method: 'GET', signal: this.controller.signal })
+      if (this.closed) return false
+      if (response.status === 401) {
+        this.authExpired = true
+        throw new Error('ログインの有効期限が切れました。再ログインしてください。')
+      }
+      if (!response.ok) throw new Error('最新の状態を取得できませんでした。')
+      const { data } = await response.json() as { data: Task[] }
+      this.writes = []
+      this.error = null
+      this.authExpired = false
+      this.history.clear()
+      this.receive(data)
+      return true
+    } catch (error) {
+      this.error = error instanceof Error ? error.message : '最新の状態を取得できませんでした。'
+      return false
+    } finally {
+      this.running = false
+      this.retrying = false
+      this.notify()
+    }
   }
 }

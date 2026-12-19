@@ -16,5 +16,5 @@ export function filterSideTasks<T extends Pick<Task, 'is_side_task'>>(tasks: T[]
   return showSideTasks ? tasks : tasks.filter(task => !task.is_side_task)
 }
 
-export const SIDE_TASK_COLOR = 'light-dark(#5d788d, #a0b8cd)'
+export const SIDE_TASK_COLOR = 'light-dark(#4a6478, #a8bfd4)'
 export const SIDE_TASK_TEXT_STYLE = { fontStyle: 'italic', color: SIDE_TASK_COLOR, fontWeight: 400 } as const

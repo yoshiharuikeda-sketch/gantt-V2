@@ -90,6 +90,8 @@
   --workspace-soft: var(--secondary);
   --workspace-brand: var(--primary);
   --workspace-row-alt: #f8fafc;
+  --workspace-side-row: #fef3c7;
+  --workspace-side-row-alt: #fae59b;
   --workspace-group-row: #eef2ff;
   --workspace-selected-row: #e0e7ff;
   --workspace-hover: #edf2fc;
@@ -141,6 +143,8 @@
   --sidebar-border: #303948;
   --sidebar-ring: #a5a9ff;
   --workspace-row-alt: #141b26;
+  --workspace-side-row: #332b14;
+  --workspace-side-row-alt: #2a230f;
   --workspace-group-row: #232d47;
   --workspace-selected-row: #303c5e;
   --workspace-hover: #252f43;

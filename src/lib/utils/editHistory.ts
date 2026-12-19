@@ -46,6 +46,13 @@ export class EditHistory {
 
   beginGesture = () => { this.seal(); this.holdingGesture = true }
   endGesture = () => { this.holdingGesture = false; this.timer = setTimeout(() => this.seal(), 0) }
+  clear() {
+    clearTimeout(this.timer)
+    this.group = null
+    this.undoStack = []
+    this.redoStack = []
+    this.emit()
+  }
 
   undo = () => this.move('undo')
   redo = () => this.move('redo')

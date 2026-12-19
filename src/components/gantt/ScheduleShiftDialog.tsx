@@ -6,12 +6,15 @@ import { Button } from '@/components/ui/button'
 import { useT } from '@/components/i18n/LocaleController'
 import { planScheduleShift, type ScheduleShiftOptions } from '@/lib/utils/scheduleShift'
 import { shiftSchedule } from '@/lib/scheduleShiftClient'
+import { DEFAULT_CALENDAR_STYLE } from '@/lib/utils/calendarStyle'
+import { useBarAppearanceStore } from '@/store/barAppearanceStore'
 import type { Task } from '@/types'
 
 export function ScheduleShiftDialog({ projectId, anchor, tasks, onClose }: {
   projectId: string; anchor: Task; tasks: Task[]; onClose: () => void
 }) {
   const t = useT()
+  const calendarStyle = useBarAppearanceStore(s => s.preferences[projectId]?.calendarStyle ?? DEFAULT_CALENDAR_STYLE)
   const [date, setDate] = useState(anchor.start_date ?? '')
   const [scope, setScope] = useState<ScheduleShiftOptions['scope']>('all')
   const [includeCompleted, setIncludeCompleted] = useState(false)
@@ -19,7 +22,7 @@ export function ScheduleShiftDialog({ projectId, anchor, tasks, onClose }: {
   const [error, setError] = useState('')
   let plan: ReturnType<typeof planScheduleShift> | null = null
   let invalid = ''
-  try { plan = planScheduleShift(tasks, anchor.id, date, { scope, includeCompleted }) }
+  try { plan = planScheduleShift(tasks, anchor.id, date, { scope, includeCompleted }, calendarStyle) }
   catch (err) { invalid = err instanceof Error ? err.message : t('移動内容を確認してください。', 'Check the shift settings.') }
   async function apply() {
     if (!plan?.changes.length) return

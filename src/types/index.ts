@@ -63,7 +63,7 @@ export type UserPermissions = {
 
 export type ViewMode = 'gantt' | 'sheet'
 export type ZoomLevel = 'day' | 'week' | 'month'
-export type BuiltinGanttColKey = 'name' | 'phase_id' | 'status' | 'start_date' | 'end_date' | 'duration_w' | 'duration_c' | 'assignee' | 'progress' | 'delay_days' | 'vendor' | 'updated_at'
+export type BuiltinGanttColKey = 'name' | 'phase_id' | 'status' | 'start_date' | 'end_date' | 'duration' | 'assignee' | 'progress' | 'delay_days' | 'vendor' | 'updated_at'
 export type CustomGanttColKey = `custom_${string}`
 export type GanttColKey = BuiltinGanttColKey | CustomGanttColKey
 

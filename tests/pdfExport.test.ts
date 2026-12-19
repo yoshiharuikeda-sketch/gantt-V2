@@ -657,3 +657,26 @@ test('PDF progress line branches collapsed phases and active tasks while keeping
   assert.equal(await countGreenLineSegments(sampleTasks, ['phase']), 3)
   assert.equal(await countGreenLineSegments(sampleTasks, []), 4)
 })
+
+test('timeline printing is opt-in and includes the independent label in the PDF', async () => {
+  const font = fontkit.create(await readFile(new URL('../assets/fonts/NotoSansJP-Regular.ttf', import.meta.url)))
+  const label = '契約期限'
+  const name = '全体工程'
+  const encode = (value: string) => [...value].map(char => font.glyphForCodePoint(char.codePointAt(0) ?? 0).id.toString(16).padStart(4, '0')).join('')
+  for (const showTimeline of [false, true]) {
+    const settings = parsePdfSettings({ ...config, showTimeline })
+    const bytes = await renderSchedulePdf({ project: { name: '検証', client_name: null, project_number: null }, versionName: '検証', tasks,
+      settings, appearance: { ...DEFAULT_BAR_PREFERENCES, timelines: [{ id: 'summary', name, items: [{
+        id: 'date', label, shape: 'line', color: '#007788', labelColor: '#ff00ff', start: '2026-02-14', end: '2026-02-14', size: 12, memo: '',
+      }] }] } })
+    const contents = (await PDFDocument.load(bytes)).getPage(0).node.Contents()
+    assert.ok(contents instanceof PDFArray)
+    const operators = Buffer.from(decodePDFRawStream(contents.lookup(0, PDFRawStream)).decode()).toString().toLowerCase()
+    assert.equal(operators.includes(`<${encode(label)}> tj`), showTimeline)
+    assert.equal(operators.includes('1 0 1 rg'), showTimeline)
+    assert.equal(operators.includes(`<${encode(name)}> tj`), showTimeline)
+    const internalColumn = [...operators.matchAll(/188 ([\d.]+) m\s+188 ([\d.]+) l/g)]
+    assert.equal(internalColumn.length, showTimeline ? 2 : 1)
+    if (showTimeline) assert.ok(Number(internalColumn[0][2]) > Number(internalColumn[1][1]))
+  }
+})

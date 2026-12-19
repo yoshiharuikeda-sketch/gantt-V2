@@ -327,6 +327,8 @@ function PdfExportForm({ project, userId }: { project: Project; userId: string }
         )}
       >
       <div className="space-y-2">
+        <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={!!settings.showTimeline}
+          onChange={event => update({ showTimeline: event.target.checked })}/>{t('タイムラインを印刷','Print timeline')}</label>
         <label className="grid gap-1 text-xs">{t('基準線', 'Reference Line')}<select className={inputClass} value={!settings.showTodayLine ? 'none' : settings.referenceLine ?? 'today'} onChange={event => update({ showTodayLine: event.target.value !== 'none', referenceLine: event.target.value === 'progress' ? 'progress' : 'today' })}><option value="none">{t('表示しない', 'Hidden')}</option><option value="today">{t('今日の日付線', 'Today Line')}</option><option value="progress">{t('イナヅマ線', 'Progress Line')}</option></select></label>
       </div>
       <section className="space-y-2 rounded-md border border-border/70 bg-muted/20 p-3" aria-label={t('期間見出し', 'Timeline headings')}>

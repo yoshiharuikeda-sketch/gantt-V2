@@ -6,7 +6,15 @@ import { addDays, parseISO, toDateString } from '@/lib/utils/dateUtils'
 import { useProjectStore } from '@/store/projectStore'
 import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
 import { useTaskStore } from '@/store/taskStore'
-import type { Task, UserPermissions } from '@/types'
+import { DEFAULT_CALENDAR_STYLE, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
+import {
+  computeCalendarDuration,
+  computeWorkingDuration,
+  resolvedDurationMode,
+  shiftWorkingTaskDates,
+} from '@/lib/utils/taskDuration'
+import type { PendingDurationModeConfirm } from '@/components/gantt/DurationModeConfirmDialog'
+import type { DurationMode, Task, UserPermissions } from '@/types'
 
 type DragMode = 'move' | 'resize-left' | 'resize-right' | 'create'
 
@@ -18,6 +26,8 @@ function shiftDates(dates: Dates, days: number): Dates {
 
 type DragState = {
   group: Map<string, Dates>
+  groupModes: Map<string, DurationMode>
+  workingMode: DurationMode
   delta: number
   taskId: string
   mode: DragMode
@@ -39,7 +49,9 @@ function axisXFromClient(clientX: number, container: HTMLDivElement | null) {
 export function useGanttDrag(
   axis: TimelineAxis,
   permissions: UserPermissions | null,
-  scrollRef: RefObject<HTMLDivElement | null>
+  scrollRef: RefObject<HTMLDivElement | null>,
+  calendarStyle: CalendarStyleSettings = DEFAULT_CALENDAR_STYLE,
+  onRequestDurationModeConfirm?: (pending: PendingDurationModeConfirm) => void,
 ) {
   const { upsertTask } = useTaskStore()
   const dragRef = useRef<DragState | null>(null)
@@ -69,6 +81,7 @@ export function useGanttDrag(
         return
       }
       const group = new Map<string, Dates>()
+      const groupModes = new Map<string, DurationMode>()
       if (mode === 'move' && selectedIds.length > 1 && selectedIds.includes(task.id)) {
         const parents = new Set(currentTasks.map(row => row.parent_task_id))
         const byId = new Map(currentTasks.map(row => [row.id, row]))
@@ -78,6 +91,7 @@ export function useGanttDrag(
           if (!row?.start_date || !row.end_date || row.project_id !== currentTask.project_id ||
             parents.has(id) || !canEditAssignedTask(role, state.currentUserId, row, currentTasks)) return
           group.set(id, { start: row.start_date, end: row.end_date })
+          groupModes.set(id, resolvedDurationMode(row))
         }
       }
       if (document.activeElement instanceof HTMLElement && document.activeElement.closest('input, textarea, select')) {
@@ -91,6 +105,8 @@ export function useGanttDrag(
 
       dragRef.current = {
         group,
+        groupModes,
+        workingMode: resolvedDurationMode(currentTask),
         delta: 0,
         startClientX: e.clientX,
         startClientY: e.clientY,
@@ -134,10 +150,32 @@ export function useGanttDrag(
           const drag = dragRef.current
           if (drag.group.size && drag.delta !== daysDelta) {
             drag.delta = daysDelta
-            setGroupGhostDates(new Map([...drag.group].map(([id, dates]) => [id, shiftDates(dates, daysDelta)])))
+            setGroupGhostDates(new Map([...drag.group].map(([id, dates]) => {
+              if (drag.groupModes.get(id) === 'working') {
+                const shifted = shiftWorkingTaskDates({
+                  startDate: dates.start,
+                  endDate: dates.end,
+                  daysDelta,
+                  calendarStyle,
+                })
+                return [id, { start: shifted.start_date, end: shifted.end_date }]
+              }
+              return [id, shiftDates(dates, daysDelta)]
+            })))
           }
-          newStart = toDateString(addDays(origStart, daysDelta))
-          newEnd = toDateString(addDays(origEnd, daysDelta))
+          if (drag.workingMode === 'working' && drag.originalStartDate && drag.originalEndDate) {
+            const shifted = shiftWorkingTaskDates({
+              startDate: drag.originalStartDate,
+              endDate: drag.originalEndDate,
+              daysDelta,
+              calendarStyle,
+            })
+            newStart = shifted.start_date
+            newEnd = shifted.end_date
+          } else {
+            newStart = toDateString(addDays(origStart, daysDelta))
+            newEnd = toDateString(addDays(origEnd, daysDelta))
+          }
         } else if (dragRef.current.mode === 'resize-right') {
           const candidate = addDays(origEnd, daysDelta)
           if (candidate > origStart) newEnd = toDateString(candidate)
@@ -156,12 +194,12 @@ export function useGanttDrag(
         setGhostDates(next)
       }
     },
-    [axis, scrollRef]
+    [axis, calendarStyle, scrollRef]
   )
 
   const onMouseUp = useCallback(async () => {
     if (!dragRef.current) return
-    const { group, delta, taskId, activated, currentStartDate, currentEndDate, originalStartDate, originalEndDate } =
+    const { group, delta, taskId, mode, activated, currentStartDate, currentEndDate, originalStartDate, originalEndDate } =
       dragRef.current
 
     dragRef.current = null
@@ -191,7 +229,17 @@ export function useGanttDrag(
         if (!row || row.project_id !== state.currentProject?.id || parents.has(id) ||
           row.start_date !== original.start || row.end_date !== original.end ||
           !canEditAssignedTask(state.permissions.role, state.currentUserId, row, tasks)) return
-        const dates = shiftDates(original, delta)
+        const dates = resolvedDurationMode(row) === 'working'
+          ? (() => {
+              const shifted = shiftWorkingTaskDates({
+                startDate: original.start,
+                endDate: original.end,
+                daysDelta: delta,
+                calendarStyle,
+              })
+              return { start: shifted.start_date, end: shifted.end_date }
+            })()
+          : shiftDates(original, delta)
         patches.push({ id, version: row.version, start_date: dates.start, end_date: dates.end })
       }
       try {
@@ -206,32 +254,59 @@ export function useGanttDrag(
       return
     }
 
-    upsertTask({ ...task, start_date: currentStartDate, end_date: currentEndDate })
-
-    try {
-      const res = await taskRequest('/api/tasks', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: taskId,
-          start_date: currentStartDate,
-          end_date: currentEndDate,
-          version: task.version,
-        }),
-      })
-
-      if (!res.ok) {
-        upsertTask(task)
-        const data = await res.json() as { error?: string }
-        console.error('日付更新エラー:', data.error)
-      } else {
-        const updated = await res.json() as { data: Task }
-        upsertTask(updated.data)
+    const persistSingleDrag = async (durationModePatch?: DurationMode) => {
+      const patchBody = {
+        id: taskId,
+        start_date: currentStartDate,
+        end_date: currentEndDate,
+        version: task.version,
+        ...(durationModePatch ? { duration_mode: durationModePatch } : {}),
       }
-    } catch {
-      upsertTask(task)
+      upsertTask({ ...task, start_date: currentStartDate, end_date: currentEndDate, ...(durationModePatch ? { duration_mode: durationModePatch } : {}) })
+      try {
+        const res = await taskRequest('/api/tasks', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patchBody),
+        })
+
+        if (!res.ok) {
+          upsertTask(task)
+          const data = await res.json() as { error?: string }
+          console.error('日付更新エラー:', data.error)
+        } else {
+          const updated = await res.json() as { data: Task }
+          upsertTask(updated.data)
+        }
+      } catch {
+        upsertTask(task)
+      }
     }
-  }, [upsertTask])
+
+    if (
+      (mode === 'resize-left' || mode === 'resize-right')
+      && resolvedDurationMode(task) === 'working'
+      && onRequestDurationModeConfirm
+    ) {
+      const origW = Math.max(1, computeWorkingDuration(originalStartDate, originalEndDate, calendarStyle) ?? 1)
+      const nextCalendarDays = computeCalendarDuration(currentStartDate, currentEndDate) ?? 1
+      const nextWorkingDays = Math.max(1, computeWorkingDuration(currentStartDate, currentEndDate, calendarStyle) ?? 1)
+      onRequestDurationModeConfirm({
+        taskName: task.name,
+        originalWorkingDays: origW,
+        nextStart: currentStartDate,
+        nextEnd: currentEndDate,
+        nextCalendarDays,
+        nextWorkingDays,
+        onChooseCalendar: () => void persistSingleDrag('calendar'),
+        onChooseWorkingNew: () => void persistSingleDrag('working'),
+        onCancel: () => {},
+      })
+      return
+    }
+
+    await persistSingleDrag()
+  }, [calendarStyle, onRequestDurationModeConfirm, upsertTask])
 
   return { draggingTaskId, ghostDates, groupGhostDates, onMouseDown, onMouseMove, onMouseUp }
 }

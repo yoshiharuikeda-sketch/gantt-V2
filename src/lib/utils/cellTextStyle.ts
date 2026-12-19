@@ -4,7 +4,7 @@ import { isCustomColKey } from './customColumns.ts'
 export type CellTextStyle = { color?: string; bold?: boolean; strike?: boolean }
 export type CellTextStyles = Record<string, Partial<Record<GanttColKey, CellTextStyle>>>
 export type FormattedCell = { taskId: string; col: GanttColKey }
-const columns: BuiltinGanttColKey[] = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'duration_w', 'duration_c', 'assignee', 'delay_days', 'progress', 'vendor', 'updated_at']
+const columns: BuiltinGanttColKey[] = ['name', 'phase_id', 'status', 'start_date', 'end_date', 'duration', 'assignee', 'delay_days', 'progress', 'vendor', 'updated_at']
 export function validCellColumn(value: unknown): value is GanttColKey {
   return columns.some(col => col === value) || isCustomColKey(value)
 }

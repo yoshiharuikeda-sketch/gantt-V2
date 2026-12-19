@@ -10,13 +10,13 @@ export class SharedAppearanceClient<T> {
   private attempted = new Map<string, Set<string>>()
   private read: (value: unknown) => T
   private publish: (key: string, preferences: T) => void
-  private status: (key: string, error: string | null, loading: boolean, saving: boolean) => void
+  private status: (key: string, error: string | null, loading: boolean, saving: boolean, authExpired?: boolean) => void
   private request: typeof fetch
   private retainUnsaved: boolean
   constructor(
     read: (value: unknown) => T,
     publish: (key: string, preferences: T) => void,
-    status: (key: string, error: string | null, loading: boolean, saving: boolean) => void,
+    status: (key: string, error: string | null, loading: boolean, saving: boolean, authExpired?: boolean) => void,
     request: typeof fetch = (...args) => globalThis.fetch(...args),
     retainUnsaved = false,
   ) { this.read = read; this.publish = publish; this.status = status; this.request = request; this.retainUnsaved = retainUnsaved }
@@ -30,6 +30,10 @@ export class SharedAppearanceClient<T> {
     this.status(key, null, !this.records.has(key), false)
     try {
       const response = await this.request(`/api/projects/${encodeURIComponent(key)}/appearance`, { cache: 'no-store' })
+      if (response.status === 401) {
+        if (this.revisions.get(key) === revision) this.status(key, 'ログインの有効期限が切れました。再ログインしてください。', false, false, true)
+        return false
+      }
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || '表示設定を読み込めませんでした。')
       if (this.revisions.get(key) !== revision || this.queues.has(key)) return false
@@ -37,10 +41,10 @@ export class SharedAppearanceClient<T> {
       this.records.set(key, record)
       this.desired.delete(key)
       this.publish(key, record.preferences)
-      this.status(key, null, false, false)
+      this.status(key, null, false, false, false)
       return true
     } catch (error) {
-      if (this.revisions.get(key) === revision) this.status(key, error instanceof Error ? error.message : '表示設定を読み込めませんでした。', false, false)
+      if (this.revisions.get(key) === revision) this.status(key, error instanceof Error ? error.message : '表示設定を読み込めませんでした。', false, false, false)
       return false
     }
   }
@@ -63,6 +67,14 @@ export class SharedAppearanceClient<T> {
           method: 'PUT', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ preferences, version: record.version }),
         })
+        if (response.status === 401) {
+          this.unsaved.add(key)
+          if (this.revisions.get(key) === revision) {
+            if (!this.retainUnsaved) this.publish(key, this.records.get(key)!.preferences)
+            this.status(key, 'ログインの有効期限が切れました。再ログインしてください。', false, false, true)
+          }
+          return false
+        }
         const result = await response.json()
         if (!response.ok) throw new Error(result.error || '表示設定を保存できませんでした。')
         const saved = { preferences: this.read(result.data.preferences), version: result.data.version }
@@ -71,14 +83,14 @@ export class SharedAppearanceClient<T> {
         if (this.revisions.get(key) === revision) {
           this.attempted.delete(key)
           this.publish(key, saved.preferences)
-          this.status(key, null, false, false)
+          this.status(key, null, false, false, false)
         }
         return true
       } catch (error) {
         this.unsaved.add(key)
         if (this.revisions.get(key) === revision) {
           if (!this.retainUnsaved) this.publish(key, this.records.get(key)!.preferences)
-          this.status(key, error instanceof Error ? error.message : '表示設定を保存できませんでした。', false, false)
+          this.status(key, error instanceof Error ? error.message : '表示設定を保存できませんでした。', false, false, false)
         }
         return false
       } finally {
@@ -92,9 +104,14 @@ export class SharedAppearanceClient<T> {
   async retry(key: string) {
     const preferences = this.desired.get(key)
     if (preferences === undefined) return this.load(key)
+    this.status(key, null, false, true, false)
     await this.queues.get(key)
     try {
       const response = await this.request(`/api/projects/${encodeURIComponent(key)}/appearance`, { cache: 'no-store' })
+      if (response.status === 401) {
+        this.status(key, 'ログインの有効期限が切れました。再ログインしてください。', false, false, true)
+        return false
+      }
       const result = await response.json()
       if (!response.ok) throw new Error(result.error || '保存状態を確認できませんでした。')
       const current = { preferences: this.read(result.data?.preferences), version: result.data?.version ?? 0 }
@@ -104,8 +121,16 @@ export class SharedAppearanceClient<T> {
       this.records.set(key, current)
       return this.save(key, preferences)
     } catch (error) {
-      this.status(key, error instanceof Error ? error.message : '再試行できませんでした。', false, false)
+      this.status(key, error instanceof Error ? error.message : '再試行できませんでした。', false, false, false)
       return false
     }
+  }
+
+  async discard(key: string) {
+    this.desired.delete(key)
+    this.unsaved.delete(key)
+    this.attempted.delete(key)
+    await this.queues.get(key)
+    return this.load(key)
   }
 }

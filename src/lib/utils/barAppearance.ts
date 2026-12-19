@@ -1,3 +1,4 @@
+import { readOverviews, type Overview } from './overviewTimeline.ts'
 import { readCellTextStyles, type CellTextStyles } from './cellTextStyle.ts'
 import { validMilestoneShape, validMilestoneSize, type MilestoneAppearance } from './milestoneAppearance.ts'
 import { readCollapsedPhaseIds } from './collapsedPreferences.ts'
@@ -28,7 +29,7 @@ export type BarStyle = keyof typeof BAR_STYLES
 export type LinePattern = keyof typeof LINE_PATTERNS
 export type LineEndCap = keyof typeof LINE_END_CAPS
 export type BarAppearance = MilestoneAppearance & { color: string | null; style: BarStyle; barPattern?: BarPattern; linePattern?: LinePattern; lineEndCap?: LineEndCap; showDates?: boolean; hidden?: boolean; labelColor?: string | null; labelAlign?: LabelAlignment }
-export type BarPreferences = { scheduleAnchorTaskId?: string | null; cellTextStyles?: CellTextStyles; customColumns?: CustomColumnDefinition[]; defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; milestoneDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings; calendarStyle?: CalendarStyleSettings }
+export type BarPreferences = { timelines?: Overview[]; scheduleAnchorTaskId?: string | null; cellTextStyles?: CellTextStyles; customColumns?: CustomColumnDefinition[]; defaults: BarAppearance; groupDefaults?: Partial<BarAppearance>; milestoneDefaults?: Partial<BarAppearance>; tasks: Record<string, Partial<BarAppearance>>; todayLine?: TodayLineAppearance; separators?: GanttSeparator[]; foldedRanges?: FoldedDateRange[]; collapsedPhaseIds?: string[]; elapsedTime?: ElapsedTimeSettings; calendarStyle?: CalendarStyleSettings }
 export const DEFAULT_BAR_PREFERENCES: BarPreferences = { defaults: { color: null, style: 'standard' }, groupDefaults: { color: null, style: 'standard' }, tasks: {} }
 export const DEFAULT_BAR_COLORS = { task: '#6366f1', phase: '#4338ca', milestone: '#f59e0b' } as const
 
@@ -79,6 +80,7 @@ export function readBarPreferences(value: unknown): BarPreferences {
     ...('groupDefaults' in value ? readAppearance(value.groupDefaults) : {}) }, tasks,
     ...('milestoneDefaults' in value ? { milestoneDefaults: readAppearance(value.milestoneDefaults) } : {}),
     ...('todayLine' in value ? { todayLine: readTodayLineAppearance(value.todayLine) } : {}),
+    ...('timelines' in value ? { timelines: readOverviews(value.timelines) } : {}),
     ...('separators' in value ? { separators: readGanttSeparators(value.separators) } : {}),
     ...('collapsedPhaseIds' in value ? { collapsedPhaseIds: readCollapsedPhaseIds(value.collapsedPhaseIds) } : {}),
     ...('elapsedTime' in value ? { elapsedTime: readElapsedTimeSettings(value.elapsedTime) } : {}),
@@ -107,6 +109,17 @@ export function barSurface(color: string, style: BarStyle, barPattern?: BarPatte
     backgroundImage: pattern === 'striped' ? `repeating-linear-gradient(135deg, ${color}33 0px, ${color}33 5px, ${color}66 5px, ${color}66 10px)` : undefined,
     border: `1.5px solid ${color}`,
   }
+}
+
+export type TimelineBarPattern = BarPattern | 'vertical'
+export function timelineBarSurface(color: string, pattern?: TimelineBarPattern) {
+  if (pattern === 'vertical') return {
+    ...barSurface(color, 'standard', 'light'), height: 10, borderRadius: 3,
+    backgroundColor: `${color}08`,
+    backgroundImage: `repeating-linear-gradient(90deg, transparent 0px, transparent 4px, ${color}99 4px, ${color}99 8px)`,
+  }
+  if (!pattern) return { height: 7, backgroundColor: color, borderRadius: 3 }
+  return { ...barSurface(color, 'standard', pattern), height: 10, borderRadius: 3 }
 }
 
 export function groupBarSurface(color: string, style: BarStyle, barPattern?: BarPattern) {

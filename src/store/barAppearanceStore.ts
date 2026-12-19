@@ -7,10 +7,11 @@ import { changedValues } from '@/lib/utils/changedValues'
 
 interface BarAppearanceStore {
   preferences: Record<string, BarPreferences>
-  status: Record<string, { error: string | null; loading: boolean; saving: boolean }>
+  status: Record<string, { error: string | null; loading: boolean; saving: boolean; authExpired?: boolean }>
   load: (key: string, legacyKey?: string, legacyCollapseKey?: string) => Promise<boolean>
   save: (key: string, preferences: BarPreferences) => Promise<boolean>
   retry: (key: string) => Promise<boolean>
+  discard: (key: string) => Promise<boolean>
 }
 export const useBarAppearanceStore = create<BarAppearanceStore>(() => ({
   preferences: {},
@@ -40,10 +41,13 @@ export const useBarAppearanceStore = create<BarAppearanceStore>(() => ({
     return persistence.save(key, preferences)
   },
   retry: key => persistence.retry(key),
+  discard: key => persistence.discard(key),
 }))
 
 const persistence = new SharedAppearanceClient(readBarPreferences,
   (key, preferences) => useBarAppearanceStore.setState(state => ({ preferences: { ...state.preferences, [key]: preferences } })),
-  (key, error, loading, saving) => useBarAppearanceStore.setState(state => ({ status: { ...state.status, [key]: { error, loading, saving } } })),
+  (key, error, loading, saving, authExpired = false) => useBarAppearanceStore.setState(state => ({
+    status: { ...state.status, [key]: { error, loading, saving, authExpired } },
+  })),
   undefined, true,
 )

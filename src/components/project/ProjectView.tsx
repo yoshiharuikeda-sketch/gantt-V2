@@ -152,7 +152,7 @@ export function ProjectView({
               {t('設定', 'Settings')}
             </Link>
           )}
-            {project.vendor_companies_available ? <VendorUpdateControl key={project.id} projectId={project.id} userId={currentUser.id}
+            {project.vendor_companies_available ? <VendorUpdateControl key={project.id} projectId={project.id} projectName={project.name} userId={currentUser.id}
               role={members.find(member => member.user_id === currentUser.id)?.role ?? 'viewer'} members={members} />
               : <span className="text-xs text-muted-foreground">{t('会社単位の設定はDB反映待ちです', 'Company-level settings are pending DB migration')}</span>}
             <PdfExportDialog />

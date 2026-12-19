@@ -54,3 +54,16 @@ test('schedule anchor survives preference storage and invalid values are discard
   assert.equal(readBarPreferences({ scheduleAnchorTaskId: null }).scheduleAnchorTaskId, null)
   for (const value of [42, {}, '', 'x'.repeat(101)]) assert.equal(readBarPreferences({ scheduleAnchorTaskId: value }).scheduleAnchorTaskId, undefined)
 })
+
+test('working-mode tasks preserve working days when shifted across weekends', () => {
+  // Anchor on Wed 2026-06-03, working task Thu 2026-06-04 .. Fri 2026-06-05 (2wd)
+  // Shifting anchor +2 days -> Thu..Fri shifts to Sat 6/6 (snapped to Mon 6/8..Tue 6/9)
+  const workingRows = [
+    row('anchor', '2026-06-03'),
+    row('cal', '2026-06-04', '2026-06-05', { duration_mode: 'calendar' }),
+    row('work', '2026-06-04', '2026-06-05', { duration_mode: 'working' }),
+  ]
+  const plan = planScheduleShift(workingRows, 'anchor', '2026-06-05', { scope: 'all', includeCompleted: true })
+  assert.deepEqual(plan.changes.find(c => c.id === 'cal'), { id: 'cal', start_date: '2026-06-06', end_date: '2026-06-07' })
+  assert.deepEqual(plan.changes.find(c => c.id === 'work'), { id: 'work', start_date: '2026-06-08', end_date: '2026-06-09' })
+})

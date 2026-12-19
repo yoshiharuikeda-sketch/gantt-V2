@@ -16,6 +16,7 @@ export type ShareType = 'task' | 'phase' | 'full'
 export type RequestType = 'schedule' | 'progress' | 'status' | 'general'
 export type RequestStatus = 'pending' | 'submitted' | 'approved' | 'rejected'
 export type SnapshotStatus = 'draft' | 'published'
+export type DurationMode = 'calendar' | 'working'
 
 // ─── Core DB row types ────────────────────────────────────────────────────────
 
@@ -92,6 +93,7 @@ export type Task = {
   end_date: string | null
   progress: number
   delay_days?: number | null
+  duration_mode?: DurationMode
   progress_reported_at?: string | null
   custom_fields?: Record<string, string> | null
   status: TaskStatus
@@ -115,6 +117,7 @@ export type TaskSnapshot = {
   readonly end_date: string | null
   readonly progress: number
   readonly delay_days?: number | null
+  readonly duration_mode?: DurationMode
   readonly status: TaskStatus
   readonly vendor_id: string | null
   readonly display_order: number
@@ -135,6 +138,7 @@ export type Snapshot = {
   readonly created_by: string
   readonly created_at: string
   readonly status: SnapshotStatus
+  readonly timelines?: Json
   readonly task_snapshots: TaskSnapshot[]
   readonly phase_snapshot: PhaseSnapshot[]
 }

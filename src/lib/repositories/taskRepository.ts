@@ -85,6 +85,9 @@ export async function createTask(
   if ('custom_fields' in data && data.custom_fields !== undefined) {
     data = { ...data, custom_fields: readTaskCustomFields(data.custom_fields) }
   }
+  if (data.duration_mode !== undefined && data.duration_mode !== 'calendar' && data.duration_mode !== 'working') {
+    throw new Error('期間固定モードの指定が不正です。')
+  }
   if (data.progress || data.delay_days != null) data = normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, data)
   if (data.delay_days !== undefined && !isDelayDays(data.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   const { data: task, error } = await supabase
@@ -103,6 +106,9 @@ export async function createTasks(
   rows: Database['public']['Tables']['tasks']['Insert'][]
 ): Promise<Task[]> {
   if (rows.some(row => row.delay_days !== undefined && !isDelayDays(row.delay_days))) throw new Error('遅延日数は整数で入力してください。')
+  if (rows.some(row => row.duration_mode !== undefined && row.duration_mode !== 'calendar' && row.duration_mode !== 'working')) {
+    throw new Error('期間固定モードの指定が不正です。')
+  }
   const values = rows.map(row => {
     const normalized = row.progress || row.delay_days != null ? normalizeProgressReport({ start_date: null, end_date: null, progress: 0 }, sideTaskInput(row)) : sideTaskInput(row)
     return {
@@ -125,6 +131,9 @@ export async function updateTask(
   updates = sideTaskInput(updates)
   if ('custom_fields' in updates && updates.custom_fields !== undefined) {
     updates = { ...updates, custom_fields: readTaskCustomFields(updates.custom_fields) }
+  }
+  if (updates.duration_mode !== undefined && updates.duration_mode !== 'calendar' && updates.duration_mode !== 'working') {
+    throw new Error('期間固定モードの指定が不正です。')
   }
   if (updates.delay_days !== undefined && !isDelayDays(updates.delay_days)) throw new Error('遅延日数は整数で入力してください。')
   if (updates.progress !== undefined || updates.delay_days !== undefined) {

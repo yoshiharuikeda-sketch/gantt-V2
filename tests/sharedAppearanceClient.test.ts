@@ -161,3 +161,42 @@ test('appearance retry rejects unrelated remote changes without replacing unsave
   assert.equal(await client.retry('p'), false); assert.match(error ?? '', /競合/)
   assert.equal(displayed, 'local')
 })
+
+test('appearance retry exposes 401 authExpired and discard clears stuck conflict errors', async () => {
+  let remote = 'original', version = 1, unauthorized = false
+  let displayed = '', error: string | null = null, authExpired = false
+  const savingLog: boolean[] = []
+  const client = new SharedAppearanceClient(
+    v => String(v),
+    (_key, v) => { displayed = v },
+    (_key, next, _loading, saving, expired) => {
+      error = next
+      savingLog.push(saving)
+      authExpired = Boolean(expired)
+    },
+    async (_input, init) => {
+      if (unauthorized) return json({ error: 'Unauthorized' }, 401)
+      if (!init?.method) return json({ data: { preferences: remote, version } })
+      remote = JSON.parse(String(init.body)).preferences
+      version++
+      return json({ data: { preferences: remote, version } })
+    },
+    true,
+  )
+  await client.load('p')
+  unauthorized = true
+  assert.equal(await client.save('p', 'local'), false)
+  assert.equal(authExpired, true)
+  assert.match(error ?? '', /有効期限/)
+
+  unauthorized = false
+  remote = 'someone else'
+  assert.equal(await client.retry('p'), false)
+  assert.equal(savingLog.includes(true), true)
+  assert.equal(authExpired, false)
+  assert.match(error ?? '', /競合/)
+
+  assert.equal(await client.discard('p'), true)
+  assert.equal(error, null)
+  assert.equal(displayed, 'someone else')
+})

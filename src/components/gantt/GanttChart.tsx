@@ -23,20 +23,24 @@ import { addDays, format } from 'date-fns'
 import { differenceInDays, parseISO } from '@/lib/utils/dateUtils'
 import { tokyoTodayIso } from '@/lib/utils/taskDuration'
 import { createTimelineAxis, fitAxisWindow, FOLD_WIDTH, readFoldedRanges, type FoldedDateRange } from '@/lib/utils/timelineAxis'
+import { OverviewEditor, newOverviewItem } from './OverviewEditor'
+import { OverviewTaskPicker } from './OverviewTaskPicker'
+import { OverviewCanvas } from './OverviewCanvas'
+import { isPeriodShape, layoutOverview, resolveOverview, type OverviewItem } from '@/lib/utils/overviewTimeline'
+import { useTimelinePanel } from './useTimelinePanel'
 import { timelineBoundaryLines, timelineColumns, timelineShadeBands } from '@/lib/utils/timelineColumns'
 import { DEFAULT_CALENDAR_STYLE, calendarShadeCss, shadeColorForKind, type CalendarStyleSettings } from '@/lib/utils/calendarStyle'
 import { useGanttDrag } from './hooks/useGanttDrag'
 import { useBaselineOverlay } from './hooks/useBaselineOverlay'
 import { GanttHeader } from './GanttHeader'
 import { buildProgressLineVertices, ganttRowProgressTarget } from '@/lib/utils/progressLine'
-import { TodayLine } from './TodayLine'
+import { TodayLine, TodayLineStroke } from './TodayLine'
 import { TimelineViewportProvider } from './TimelineViewport'
 import { DEFAULT_TODAY_LINE, type TodayLineAppearance } from '@/lib/utils/todayLineAppearance'
 import { GanttBar } from './GanttBar'
 import { TaskDetailModal } from '@/components/task/TaskDetailModal'
 import type { PopupAnchor } from '@/lib/utils/popupPlacement'
 import { selectBar, barContextTargets } from '@/lib/utils/bulkBarAppearance'
-import { BulkBarAppearanceDialog } from './BulkBarAppearanceDialog'
 import { BarAppearanceSettings } from './BarAppearanceSettings'
 import { BarAppearanceContextMenu } from './BarAppearanceContextMenu'
 import { toggleCollapsedPhase } from '@/lib/utils/collapsedPreferences'
@@ -57,6 +61,10 @@ import { syncVerticalScroll } from '@/lib/utils/syncVerticalScroll'
 import { MIN_GANTT_ROWS } from '@/lib/utils/ganttRows'
 import { canEditAssignedTask, canMoveVendorHierarchy } from '@/lib/utils/taskResponsibility'
 import { isGanttShortcutTarget, resolveGanttShortcutAction } from '@/lib/utils/ganttKeyboardShortcuts'
+import { planWorkingDurationHolidayRecalc, type WorkingDurationRecalcChange } from '@/lib/utils/taskDuration'
+import { patchTasks } from '@/lib/taskMutationClient'
+import { DurationModeConfirmDialog, type PendingDurationModeConfirm } from './DurationModeConfirmDialog'
+import { HolidayDurationRecalcDialog, type PendingHolidayRecalc } from './HolidayDurationRecalcDialog'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
 import type { ZoomLevel } from '@/types'
 
@@ -199,7 +207,6 @@ export function GanttChart() {
   const dragStartWidth = useRef(0)
 
   const [selectedBarIds, setSelectedBarIds] = useState<string[]>([])
-  const [bulkAppearanceOpen, setBulkAppearanceOpen] = useState(false)
   const [barDetailId, setBarDetailId] = useState<string | null>(null)
   const barPointer = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const barDetail = filteredTasks.find(task => task.id === barDetailId)
@@ -240,7 +247,7 @@ export function GanttChart() {
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.defaultPrevented || activeCellRef.current || hierarchyBusyRef.current) return
-      if (bulkAppearanceOpen || !!barMenu || !!barDetail || !!shiftAnchorId) return
+      if (!!barMenu || !!barDetail || !!shiftAnchorId) return
       if (!isGanttShortcutTarget(event.target)) return
       const shortcut = resolveGanttShortcutAction(event)
       if (shortcut !== 'indent' && shortcut !== 'outdent') return
@@ -250,7 +257,7 @@ export function GanttChart() {
     }
     document.addEventListener('keydown', handler)
     return () => document.removeEventListener('keydown', handler)
-  }, [bulkAppearanceOpen, barMenu, barDetail, shiftAnchorId, hierarchyPlans, changeHierarchy])
+  }, [barMenu, barDetail, shiftAnchorId, hierarchyPlans, changeHierarchy])
 
   const onPanelDividerMouseDown = useCallback((e: React.MouseEvent) => {
     isDraggingPanel.current = true
@@ -275,7 +282,69 @@ export function GanttChart() {
     } catch { /* Use the current zoom when storage is unavailable. */ }
   }, [setDayWidth])
   const [periodBounds, setPeriodBounds] = useProjectViewState<{ start: string; end: string } | null>('period-bounds', null)
-  const baseRange = useMemo(() => getTimelineRange(filteredTasks), [filteredTasks])
+  const allowedSources = useVisibleTasks(true)
+  const sideTaskIds = useMemo(() => new Set(tasksWithBaseline.filter(task => task.is_side_task).map(task => task.id)), [tasksWithBaseline])
+  const sources = useMemo(() => {
+    const ids = new Set(allowedSources.map(task => task.id))
+    return tasksWithBaseline.filter(task => !task.is_side_task && ids.has(task.id))
+  }, [allowedSources, tasksWithBaseline])
+  const menuSource = barMenu ? sources.find(task => task.id === barMenu.taskId) : undefined
+  const [pickingTasks, setPickingTasks] = useState(false)
+  const overview = preferences.timelines?.[0]
+  const timelineName = overview?.name || t('タイムライン', 'Timeline')
+  const items = overview?.items ?? []
+  const editableItems = items.filter(item => !item.taskId || !sideTaskIds.has(item.taskId))
+  const [editor, setEditor] = useState<{ item: OverviewItem; anchor?: PopupAnchor } | null>(null)
+  const editing = editor?.item
+  function setEditing(item: OverviewItem | null, anchor?: PopupAnchor) {
+    setEditor(item ? { item, anchor } : null)
+  }
+  const resolved = useMemo(() => resolveOverview(overview?.items ?? [], sources), [overview, sources])
+  const preview = useMemo(() => {
+    if (!editing || !canEditAppearance) return resolved
+    const draft = {
+      ...editing,
+      label: editing.label.trim() || (editing.taskId ? '' : t('表示名', 'Label')),
+      end: isPeriodShape(editing.shape) ? editing.end : editing.start,
+    }
+    const [item] = resolveOverview([draft], sources)
+    if (!item) return resolved
+    return resolved.some(row => row.id === item.id)
+      ? resolved.map(row => row.id === item.id ? item : row)
+      : [...resolved, item]
+  }, [editing, canEditAppearance, resolved, sources, t])
+  function saveItems(next: OverviewItem[], newName?: string) {
+    if (!appearanceKey || !canEditAppearance) return
+    const current = useBarAppearanceStore.getState().preferences[appearanceKey] ?? preferences
+    const first = current.timelines?.[0]
+    const name = newName ?? first?.name
+    const timelines = [{ id: first?.id ?? crypto.randomUUID(), ...(name ? { name } : {}), items: next }, ...(current.timelines?.slice(1) ?? [])]
+    void saveAppearance(appearanceKey, { ...current, timelines })
+  }
+  function nameField(inPanel: boolean) {
+    return <input key={overview?.name ?? ''} aria-label={t('タイムライン名', 'Timeline name')}
+      className={inPanel
+        ? 'w-full min-w-0 truncate rounded bg-transparent text-left text-base font-semibold tracking-wide placeholder:text-current hover:bg-background/70 focus:bg-background focus:ring-1 focus:ring-primary'
+        : 'rounded-md border bg-background px-3 py-2'}
+      title={timelineName} readOnly={!canEditAppearance} maxLength={100} defaultValue={overview?.name ?? ''}
+      placeholder={t('タイムライン', 'Timeline')}
+      onMouseDown={e => e.stopPropagation()}
+      onCopy={e => e.stopPropagation()} onCut={e => e.stopPropagation()} onPaste={e => e.stopPropagation()}
+      onKeyDown={e => {
+        e.stopPropagation()
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+        if (e.key === 'Escape') e.currentTarget.value = overview?.name ?? ''
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+      }}
+      onBlur={e => {
+        const name = e.currentTarget.value.trim()
+        e.currentTarget.value = name
+        if (name !== (overview?.name ?? '')) saveItems(items, name)
+      }} />
+  }
+  const baseRange = useMemo(() => getTimelineRange([...filteredTasks, ...resolved.map(item => ({
+    start_date: item.start, end_date: item.end,
+  }))]), [filteredTasks, resolved])
   const { start: timelineStart, end: timelineEnd } = useMemo(() => ({
     start: new Date(Math.min(baseRange.start.getTime(), (periodBounds ? new Date(periodBounds.start).getTime() : undefined) ?? Infinity)),
     end: new Date(Math.max(baseRange.end.getTime(), (periodBounds ? new Date(periodBounds.end).getTime() : undefined) ?? -Infinity)),
@@ -283,6 +352,9 @@ export function GanttChart() {
   const totalDays = differenceInDays(timelineEnd, timelineStart) + 1
   const [foldWidth, setFoldWidth] = useProjectViewState('fold-width', FOLD_WIDTH)
   const axis = useMemo(() => createTimelineAxis(timelineStart, totalDays, dayWidth, foldedRanges, foldWidth), [timelineStart, totalDays, dayWidth, foldedRanges, foldWidth])
+  const overviewHeight = useMemo(() => layoutOverview(preview, axis).height, [preview, axis])
+  const panel = useTimelinePanel(appearanceKey, currentUserId, overviewHeight)
+  const timeline = editing && panel.collapsed ? { ...panel, collapsed: false, height: Math.max(144, Math.min(360, overviewHeight + 8)) } : panel
   const totalWidth = axis.width
   const timelineKey = `${timelineStart.getTime()}:${JSON.stringify(foldedRanges)}`
   const changeZoom = (direction: -1 | 1) => {
@@ -370,10 +442,21 @@ export function GanttChart() {
     saveAppearance(appearanceKey, { ...preferences, foldedRanges: readFoldedRanges(next) })
   }
 
+  const [pendingDurationConfirm, setPendingDurationConfirm] = useState<PendingDurationModeConfirm | null>(null)
+  const [pendingHolidayRecalc, setPendingHolidayRecalc] = useState<PendingHolidayRecalc | null>(null)
+  const [holidayRecalcBusy, setHolidayRecalcBusy] = useState(false)
+  const calendarStyle = preferences.calendarStyle ?? DEFAULT_CALENDAR_STYLE
   const { draggingTaskId, ghostDates, groupGhostDates, onMouseDown, onMouseMove, onMouseUp } = useGanttDrag(
     axis,
     permissions,
-    scrollRef
+    scrollRef,
+    calendarStyle,
+    pending => setPendingDurationConfirm({
+      ...pending,
+      onChooseCalendar: () => { setPendingDurationConfirm(null); pending.onChooseCalendar() },
+      onChooseWorkingNew: () => { setPendingDurationConfirm(null); pending.onChooseWorkingNew() },
+      onCancel: () => { setPendingDurationConfirm(null); pending.onCancel() },
+    }),
   )
 
   // Attach global mouse events for bar drag and panel resize
@@ -445,7 +528,6 @@ export function GanttChart() {
     scrollRef.current.scrollLeft = Math.max(0, todayX - centerOffset)
   }, [axis, timelineKey])
 
-  const calendarStyle = preferences.calendarStyle ?? DEFAULT_CALENDAR_STYLE
   const gridColumns = useMemo(() => timelineColumns(axis, zoomLevel, locale, calendarStyle.weekStartsOn), [axis, zoomLevel, locale, calendarStyle.weekStartsOn])
   const shadeBands = useMemo(() => timelineShadeBands(axis, zoomLevel, calendarStyle), [axis, zoomLevel, calendarStyle])
   const boundaryLines = useMemo(() => timelineBoundaryLines(axis, zoomLevel, calendarStyle.emphasizeBoundaries, calendarStyle.weekStartsOn), [axis, zoomLevel, calendarStyle.emphasizeBoundaries, calendarStyle.weekStartsOn])
@@ -494,9 +576,41 @@ export function GanttChart() {
   const saveCalendarStyle = (patch: Partial<CalendarStyleSettings>) => {
     if (!appearanceKey || !canEditAppearance) return
     const latest = useBarAppearanceStore.getState().preferences[appearanceKey] ?? DEFAULT_BAR_PREFERENCES
-    const current = latest.calendarStyle ?? DEFAULT_CALENDAR_STYLE
-    void saveAppearance(appearanceKey, { ...latest, calendarStyle: { ...current, ...patch } })
+    const prevStyle = latest.calendarStyle ?? DEFAULT_CALENDAR_STYLE
+    const nextStyle: CalendarStyleSettings = { ...prevStyle, ...patch }
+    void saveAppearance(appearanceKey, { ...latest, calendarStyle: nextStyle })
+
+    const holidayChanged =
+      'shadedWeekdays' in patch
+      || 'shadeHolidays' in patch
+      || 'customHolidays' in patch
+      || 'customWorkdays' in patch
+    if (holidayChanged && permissions?.canEdit && currentProject) {
+      const projectTasks = useTaskStore.getState().tasks.filter(t => t.project_id === currentProject.id)
+      const plan = planWorkingDurationHolidayRecalc(projectTasks, prevStyle, nextStyle)
+      if (plan.incompleteChanges.length + plan.completedChanges.length > 0) {
+        setPendingHolidayRecalc(plan)
+      }
+    }
   }
+  const applyHolidayRecalc = async (changes: WorkingDurationRecalcChange[]) => {
+    if (!changes.length || holidayRecalcBusy) return
+    setHolidayRecalcBusy(true)
+    try {
+      await patchTasks(changes.map(({ id, version, start_date, end_date }) => ({ id, version, start_date, end_date })))
+      const byId = new Map(changes.map(c => [c.id, { start_date: c.start_date, end_date: c.end_date }]))
+      useTaskStore.setState(state => ({
+        tasks: state.tasks.map(row => (byId.has(row.id) ? { ...row, ...byId.get(row.id) } : row)),
+      }))
+      setPendingHolidayRecalc(null)
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : t('日程の再計算に失敗しました。', 'Failed to recalculate dates.'))
+    } finally {
+      setHolidayRecalcBusy(false)
+    }
+  }
+  const lineAppearance = preferences.todayLine ?? DEFAULT_TODAY_LINE
+  const showTodayLine = !axis.isHidden(new Date()) || lineAppearance.mode === 'progress'
   const todayAnchorX = Math.max(0, Math.min(totalWidth, todayX))
   const progressPoints = buildProgressLineVertices(
     todayAnchorX,
@@ -522,18 +636,35 @@ export function GanttChart() {
     <div className="flex flex-col h-full overflow-hidden select-none"
       style={{ '--gantt-panel-font-size': `${textSettings.panel}px`, '--gantt-panel-font-family': TASK_PANEL_FONT_FAMILIES[textSettings.panelFont ?? 'system'], '--gantt-chart-font-size': `${textSettings.chart}px` } as React.CSSProperties}
       onKeyDown={e => {
-        if (e.key === 'Escape' && !bulkAppearanceOpen && !barMenu && !barDetail) setSelectedBarIds([])
+        if (e.key === 'Escape' && !barMenu && !barDetail) setSelectedBarIds([])
       }}>
+      {pickingTasks && canEditAppearance && <OverviewTaskPicker tasks={sources} items={items}
+        onClose={() => setPickingTasks(false)}
+        onAdd={tasks => {
+          saveItems([...items, ...tasks.map(task => newOverviewItem(todayDate, task))])
+          setPickingTasks(false)
+          timeline.show()
+        }} />}
+      {editing && canEditAppearance && <OverviewEditor item={editing} onChange={item => setEditing(item, editor?.anchor)} anchorRect={editor?.anchor} tasks={sources}
+        existing={items.some(item => item.id === editing.id)} onClose={() => setEditing(null)}
+        onSave={next => {
+          const remaining = items.filter(item => item.id !== editing.id)
+          saveItems(!next ? remaining : remaining.length === items.length ? [...items, next] :
+            items.map(item => item.id === next.id ? next : item))
+          if (!next) setEditing(null)
+          timeline.show()
+        }} />}
       {barDetail && <TaskDetailModal task={barDetail} open onClose={() => setBarDetailId(null)} />}
-      {bulkAppearanceOpen && canEditAppearance && <BulkBarAppearanceDialog groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)}
-        milestoneIds={displayRows.tasks.filter(task => task.children.length === 0 && task.start_date && task.start_date === task.end_date).map(task => task.id)}
-        ids={activeBarIds} preferences={preferences}
-        onApply={commitAppearance} onClose={() => setBulkAppearanceOpen(false)} />}
       {barMenu && barMenuTask && canEditAppearance && <BarAppearanceContextMenu key={`${barMenu.taskId}:${barMenu.taskIds?.join(',') ?? ''}`}
         groupIds={displayRows.tasks.filter(task => task.children.length > 0).map(task => task.id)}
         milestoneIds={displayRows.tasks.filter(task => task.children.length === 0 && task.start_date && task.start_date === task.end_date).map(task => task.id)}
         anchorRect={barMenu.anchorRect} selectedIds={barMenu.taskIds ?? barContextTargets(activeBarIds, barMenuTask.id)}
         isGroup={displayRows.tasks.some(t => t.id === barMenuTask.id && t.children.length > 0)} task={barMenuTask} preferences={preferences}
+        onAddToTimeline={menuSource?.start_date && menuSource.end_date && menuSource.start_date <= menuSource.end_date ? () => {
+          saveItems([...items, newOverviewItem(todayDate, menuSource)])
+          closeBarMenu()
+          timeline.show()
+        } : undefined}
         onShiftSchedule={() => { setShiftAnchorId(barMenuTask.id); closeBarMenu() }}
         onChange={commitAppearance} onClose={closeBarMenu} />}
       {shiftAnchorId && currentProject && storeTasks.find(task => task.id === shiftAnchorId) && <ScheduleShiftDialog
@@ -544,14 +675,6 @@ export function GanttChart() {
         <div className="flex flex-wrap items-center gap-2">
           <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
           <ProjectDisplayControls />
-
-
-          {activeBarIds.length > 0 && <>
-            <span className="text-xs" role="status">{t(`${activeBarIds.length}件選択中`, `${activeBarIds.length} selected`)}</span>
-            <Button variant="outline" size="xs" disabled={!canEditAppearance} onClick={() => setBulkAppearanceOpen(true)}>{t('見た目を変更', 'Edit appearance')}</Button>
-            <Button variant="ghost" size="xs" onClick={() => setSelectedBarIds([])}>{t('選択解除', 'Clear selection')}</Button>
-          </>}
-          {activeBarIds.length > 0 && <span className="workspace-border mx-1 h-5 border-l" aria-hidden="true" />}
           {(permissions?.role === 'owner' || permissions?.role === 'editor' || permissions?.role === 'vendor') && <>
             <span className="inline-flex" title={t('階層を上げる (Option+Shift+←)', 'Outdent (Option+Shift+Left)')}>
             <Button variant="outline" size="icon-sm" aria-label={t('階層を上げる', 'Outdent')} disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}
@@ -661,6 +784,19 @@ export function GanttChart() {
             members={members}
             outerScrollRef={leftGridRef}
             onRowCountChange={setLeftRowCount}
+            timelinePanel={nameInset => timeline.visible && <div className={`${timeline.pinned ? 'sticky top-0' : 'relative'} z-10 border-b bg-slate-50`}
+              style={{ height: timeline.height }} onKeyDown={e => e.stopPropagation()}>
+              <div className="flex h-full items-center gap-2 pr-2 text-left"
+                style={{ width: Math.max(measuredLeftWidth, nameInset + 80), maxWidth: '100%', paddingLeft: nameInset, paddingBottom: timeline.collapsed ? 0 : 6 }}>
+                {canEditAppearance ? nameField(true) :
+                  <span className="truncate text-base font-semibold tracking-wide" title={timelineName}>{timelineName}</span>}
+                {canEditAppearance && <Button variant="outline" size="icon-sm" className="size-6 shrink-0"
+                  aria-label={t('タイムラインにタスクを追加', 'Add tasks to timeline')}
+                  title={t('タイムラインにタスクを追加', 'Add tasks to timeline')}
+                  onClick={() => setPickingTasks(true)}><Plus className="size-4" /></Button>}
+              </div>
+              {timeline.handle}
+            </div>}
             headerHeight={activeElapsedTime ? 80 : 56}
             onOpenAppearance={openTaskAppearanceMenu}
           />
@@ -711,18 +847,45 @@ export function GanttChart() {
                 onRestoreAll={() => saveFoldedRanges([])} />
             </div>
 
+            {timeline.visible && <div className={`${timeline.pinned ? 'sticky' : 'relative'} z-[15] overflow-hidden border-b bg-white`}
+              style={{ height: timeline.height, top: timeline.pinned ? (activeElapsedTime ? 80 : 56) : undefined }}>
+              {gridColumns.map(col => <div key={col.key} aria-hidden="true" className="pointer-events-none absolute inset-y-0 border-r border-slate-100"
+                style={{ left: col.x, width: col.width }} />)}
+              {boundaryLines.map(line => <div key={line.key} aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-0 border-l ${line.level === 'week' ? 'workspace-grid-week' : 'workspace-grid-major'}`}
+                style={{ left: line.x, borderLeftWidth: line.level === 'year' ? 2 : line.level === 'month' ? 1.5 : 1 }} />)}
+              {!timeline.collapsed && <div className="absolute inset-x-0 top-0 bottom-1.5 overflow-y-auto overflow-x-hidden">
+                <OverviewCanvas axis={axis} items={preview}
+                  onAdd={canEditAppearance ? (start, end, anchor) => setEditing(end
+                    ? { ...newOverviewItem(start), end, shape: 'bar' }
+                    : newOverviewItem(start), anchor) : undefined}
+                  onEdit={canEditAppearance ? (id, anchor) => setEditing(items.find(item => item.id === id) ?? null, anchor) : undefined}
+                  onMove={canEditAppearance ? draft => saveItems(items.map(item => item.id === draft.id ? {...item, ...draft} : item)) : undefined} />
+              </div>}
+              {timeline.handle}
+              {showTodayLine && <TodayLineStroke appearance={lineAppearance}
+                left={lineAppearance.mode === 'progress' ? todayAnchorX - 1 : todayAnchorX} />}
+            </div>}
+
             {/* Body */}
             <div data-gantt-body className="relative" style={{ width: totalWidth, height: totalHeight }}>
               {/* Row backgrounds */}
-              {Array.from({ length: totalRows }).map((_, i) => (
-                <div
-                  key={i}
-                  className={`absolute left-0 right-0 border-b border-slate-100 ${
-                    i % 2 === 0 ? 'bg-transparent' : 'workspace-alternate-row'
-                  }`}
-                  style={{ top: i * ROW_HEIGHT, height: ROW_HEIGHT }}
-                />
-              ))}
+              {Array.from({ length: totalRows }).map((_, i) => {
+                const entry = visibleRows[i]
+                const isSideRow = entry?.kind === 'task' && entry.row.task.is_side_task === true
+                return (
+                  <div
+                    key={i}
+                    data-side-task-bg={isSideRow || undefined}
+                    className={`absolute left-0 right-0 border-b border-slate-100 ${
+                      isSideRow
+                        ? (i % 2 === 0 ? 'workspace-side-row' : 'workspace-side-row-alt')
+                        : (i % 2 === 0 ? 'bg-transparent' : 'workspace-alternate-row')
+                    }`}
+                    style={{ top: i * ROW_HEIGHT, height: ROW_HEIGHT }}
+                  />
+                )
+              })}
 
               {shadeBands.map(band => (
                 <div
@@ -756,16 +919,23 @@ export function GanttChart() {
                 />
               ))}
 
+              {timeline.visible && !timeline.collapsed && preview.filter(item => item.shape === 'line' || item.shape === 'band').map(item => {
+                const span = axis.bar(item.start, item.end)
+                if (!span) return null
+                return <div key={item.id} className="pointer-events-none absolute inset-y-0" style={item.shape === 'band'
+                  ? {left: span.x, width: span.width, background: item.color, opacity: .1}
+                  : {left: span.x + (axis.xAtDay(axis.offset(item.start) + 1) - span.x) / 2, borderLeft: '1px dashed ' + item.color}} />
+              })}
               {/* Today line */}
-              {(!axis.isHidden(new Date()) || preferences.todayLine?.mode === 'progress') && <TodayLine
+              {showTodayLine && <TodayLine
                 readOnly={!canEditAppearance}
-                x={Math.max(0, Math.min(totalWidth, todayX))}
+                x={todayAnchorX}
                 width={totalWidth}
                 height={totalHeight}
                 todayDate={todayDate}
-                stickyTop={activeElapsedTime ? 80 : 56}
+                stickyTop={(activeElapsedTime ? 80 : 56) + (timeline.visible && timeline.pinned ? timeline.height : 0)}
                 progressPoints={progressPoints}
-                appearance={preferences.todayLine ?? DEFAULT_TODAY_LINE}
+                appearance={lineAppearance}
                 onChange={saveTodayLine} />}
 
               {/* Task bars — one TooltipProvider for all bars to avoid per-bar provider overhead */}
@@ -846,10 +1016,42 @@ export function GanttChart() {
         </div>
         </div>
         {appearanceOpen && appearanceKey && <BarAppearanceSettings readOnly={!canEditAppearance} key={appearanceKey} onClose={closeAppearance}
+          timelineSettings={<>
+            <label className="grid max-w-md gap-1.5">
+              {t('タイムライン名', 'Timeline name')}
+              {nameField(false)}
+            </label>
+            {timeline.controls}
+            {timeline.visible && canEditAppearance && <div className="space-y-3 border-t pt-4">
+              <p className="text-xs text-muted-foreground">{t(
+                '＋で既存タスクを追加できます。空白を右クリックするとイベントを追加し、項目を右クリックすると編集できます。期間指定はドラッグします。',
+                'Use + to add tasks. Right-click empty space to add an event or an item to edit it. Drag to select a period.'
+              )}</p>
+              {editableItems.length > 0 && <div className="flex flex-wrap items-center gap-3">
+                <select className="max-w-full rounded border px-2 py-1 text-sm" value="" aria-label={t('項目の編集', 'Edit item')}
+                  onChange={e => {
+                    setEditing(items.find(item => item.id === e.target.value) ?? null)
+                    closeAppearance()
+                  }}>
+                  <option value="">{t('項目の編集', 'Edit item')}</option>
+                  {editableItems.map(item => <option key={item.id} value={item.id}>{item.label || sources.find(task => task.id === item.taskId)?.name || t('参照先なし', 'Unavailable')}</option>)}
+                </select>
+                <Button size="sm" variant="outline" disabled={!editableItems.some(item => item.placement)}
+                  onClick={() => saveItems(items.map(item => item.taskId && sideTaskIds.has(item.taskId) ? item : { ...item, placement: undefined }))}>{t('自動整列', 'Auto arrange')}</Button>
+              </div>}
+            </div>}
+          </>}
           groups={displayRows.tasks.filter(t => t.children.length > 0)} preferences={preferences}
           projectStartDate={currentProject?.start_date} earliestTaskStartDate={earliestTaskStartDate}
           defaultElapsedStartDate={defaultElapsedStartDate}
           onChange={commitAppearance} onChangeElapsedTime={saveElapsedTime} onChangeTodayLine={saveTodayLine} onChangeCalendarStyle={saveCalendarStyle} />}
+        <DurationModeConfirmDialog pending={pendingDurationConfirm} />
+        <HolidayDurationRecalcDialog
+          pending={pendingHolidayRecalc}
+          busy={holidayRecalcBusy}
+          onConfirm={changes => void applyHolidayRecalc(changes)}
+          onCancel={() => setPendingHolidayRecalc(null)}
+        />
       </div>
     </div>
   )

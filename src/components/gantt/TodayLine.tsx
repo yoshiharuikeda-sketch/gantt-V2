@@ -162,6 +162,13 @@ export function TodayLineStyleControls({
   </div>
 }
 
+export function TodayLineStroke({ appearance, left }: { appearance: TodayLineAppearance; left: number }) {
+  return <svg aria-hidden="true" className="pointer-events-none absolute inset-y-0 h-full w-0.5 overflow-visible" style={{ left }}>
+    <line x1="1" x2="1" y1="0" y2="100%" stroke={appearance.color} strokeWidth="2"
+      strokeLinecap={appearance.style === 'dashed' ? 'butt' : 'round'} strokeDasharray={todayLineDashArray(appearance.style)} />
+  </svg>
+}
+
 export function TodayLine({
   x,
   appearance,
@@ -228,9 +235,7 @@ export function TodayLine({
       className="absolute inset-y-0 z-10 w-3 cursor-context-menu rounded-none hover:bg-blue-400/10 focus-visible:outline-2 focus-visible:outline-indigo-500"
       style={{ left: x - 5, ...(appearance.mode === 'progress' ? { bottom: 'auto', height: 12 } : {}) }} onClick={openEditor}
       onContextMenu={openContextMenu}>
-      {appearance.mode !== 'progress' && <svg aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[5px] h-full w-0.5 overflow-visible">
-        <line x1="1" x2="1" y1="0" y2="100%" stroke={appearance.color} strokeWidth="2" strokeLinecap={strokeLineCap} strokeDasharray={todayLineDashArray(appearance.style)} />
-      </svg>}
+      {appearance.mode !== 'progress' && <TodayLineStroke appearance={appearance} left={5} />}
     </button>
     {appearance.showDate && dateLabel && (
       <div className="pointer-events-none absolute inset-y-0 z-[15] min-h-6" style={{ left: badgeLeft, width: badgeWidth }}>

@@ -30,7 +30,7 @@ export function getDateFromX(
   return addDays(timelineStart, days)
 }
 
-export function getTimelineRange(tasks: Task[]): { start: Date; end: Date } {
+export function getTimelineRange(tasks: Pick<Task, 'start_date' | 'end_date'>[]): { start: Date; end: Date } {
   const dates = tasks
     .flatMap((t) => [t.start_date, t.end_date])
     .filter(Boolean) as string[]
