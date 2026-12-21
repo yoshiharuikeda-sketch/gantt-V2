@@ -251,6 +251,7 @@ export type TaskReview = {
   id: string
   project_id: string
   review_date: string
+  name: string
   entries: Json
   closed: boolean
   version: number
@@ -259,10 +260,16 @@ export type TaskReview = {
 export type Database = {
   public: {
     Tables: {
+      vendor_review_comments: {
+        Row: import('@/lib/vendor/types').VendorReviewComment & { project_id: string; company_id: string; author_contact_id: string; recipient_id: string | null }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       task_reviews: {
         Row: TaskReview
-        Insert: Pick<TaskReview, "project_id" | "review_date">
-        Update: Partial<Pick<TaskReview, "entries" | "closed" | "version">>
+        Insert: Pick<TaskReview, "project_id" | "review_date"> & Partial<Pick<TaskReview, "entries" | "name">>
+        Update: Partial<Pick<TaskReview, "entries" | "closed" | "version" | "review_date" | "name">>
         Relationships: []
       }
       project_drive_materials: {
@@ -379,6 +386,9 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      ensure_task_review_draft: { Args: { p_project_id: string; p_entries: Json }; Returns: TaskReview }
+      finalize_task_review_and_prepare: { Args: { p_project_id: string; p_review_id: string; p_version: number; p_review_date: string; p_entries: Json; p_next_entries: Json; p_name?: string }; Returns: Json }
+
       delete_project_vendor_company: { Args: { p_project_id: string; p_company_id: string }; Returns: boolean }
       cleanup_unused_vendor_company: { Args: { p_project_id: string; p_company_id: string }; Returns: boolean }
       delete_vendor_update_requests: { Args: { p_project_id: string; p_request_ids: string[] }; Returns: number }
@@ -394,6 +404,7 @@ export type Database = {
       vendor_guest_company_ids: { Args: { p_project: string }; Returns: string[] }
       manage_vendor_links: { Args: { p_project: string; p_action: string; p_data?: Json }; Returns: Json }
       open_vendor_guest: { Args: { p_link_hash: string; p_email: string; p_session_hash: string }; Returns: Json }
+      vendor_guest_draft_action: { Args: { p_session_hash: string; p_action: string; p_data?: Json }; Returns: Json }
       vendor_guest_action: { Args: { p_session_hash: string; p_action: string; p_data?: Json }; Returns: Json }
 
       create_vendor_update_request: {

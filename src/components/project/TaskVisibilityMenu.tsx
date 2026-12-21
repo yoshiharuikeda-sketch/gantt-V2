@@ -53,12 +53,13 @@ function VisibilityCheckboxRow({
   )
 }
 
-export function TaskVisibilityMenu({ hideCompleted, showSideTasks, onlyAssigned, onHideCompleted, onShowSideTasks, onOnlyAssigned }: {
+export function TaskVisibilityMenu({ hideCompleted, showSideTasks, onlyAssigned, onHideCompleted, onShowSideTasks, onOnlyAssigned, hideReviewed = false, onHideReviewed }: {
   hideCompleted: boolean; showSideTasks: boolean; onlyAssigned: boolean
   onHideCompleted: (value: boolean) => void; onShowSideTasks: (value: boolean) => void; onOnlyAssigned: (value: boolean) => void
+  hideReviewed?: boolean; onHideReviewed?: (value: boolean) => void
 }) {
   const t = useT()
-  const active = hideCompleted || showSideTasks || onlyAssigned
+  const active = hideCompleted || showSideTasks || onlyAssigned || hideReviewed
   const isMac = useSyncExternalStore(subscribeNoop, getIsMacSnapshot, getIsMacServerSnapshot)
   const completedShortcut = formatAltShiftShortcut('C', isMac)
   const sideShortcut = formatAltShiftShortcut('S', isMac)
@@ -110,6 +111,11 @@ export function TaskVisibilityMenu({ hideCompleted, showSideTasks, onlyAssigned,
         shortcut={assignedShortcut}
         title={assignedShortcut}
       />
+      {onHideReviewed && <VisibilityCheckboxRow
+        checked={!hideReviewed}
+        onChange={checked => onHideReviewed(!checked)}
+        label={t('確認済みタスクを表示', 'Show reviewed tasks')}
+      />}
     </PopoverContent>
   </Popover>
 }

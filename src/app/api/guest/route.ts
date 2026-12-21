@@ -8,7 +8,7 @@ import type { Json } from '@/types/database'
 export async function GET(req: NextRequest) {
   const session = req.cookies.get(guestCookie)?.value
   if (!session) return NextResponse.json({ error: 'リンクからメールアドレスを入力してください。' }, { status: 401 })
-  const { data, error } = await createAdminClient().rpc('vendor_guest_action', { p_session_hash: hashSecret(session), p_action: 'read', p_data: { link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
+  const { data, error } = await createAdminClient().rpc('vendor_guest_draft_action', { p_session_hash: hashSecret(session), p_action: 'read', p_data: { link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
   if (error) return guestFailure(error)
   const guest = data as unknown as GuestData
   // Only enrich recipient IDs already authorized by the guest RPC.
@@ -43,15 +43,20 @@ export async function POST(req: NextRequest) {
     }
     const session = req.cookies.get(guestCookie)?.value
     if (!session) return NextResponse.json({ error: 'リンクから入り直してください。' }, { status: 401 })
-    if (!['create', 'update', 'move', 'delete', 'complete', 'restore'].includes(body.action)) return NextResponse.json({ error: '操作が不正です。' }, { status: 400 })
+    if (!['create', 'update', 'move', 'delete', 'complete', 'restore', 'review_comment', 'confirm', 'discard'].includes(body.action) || !Number.isInteger(body.version) || body.version < 0) return NextResponse.json({ error: '操作が不正です。' }, { status: 400 })
     if (body.action === 'update') {
-      const current = await createAdminClient().rpc('vendor_guest_action', { p_session_hash: hashSecret(session), p_action: 'read', p_data: { link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
+      const current = await createAdminClient().rpc('vendor_guest_draft_action', { p_session_hash: hashSecret(session), p_action: 'read', p_data: { link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
       if (current.error) return guestFailure(current.error)
       const task = (current.data as unknown as GuestData).tasks.find(task => task.id === body.data?.id)
       if (!task) return NextResponse.json({ error: '担当範囲外です。' }, { status: 403 })
       body.data = normalizeProgressReport(task, body.data)
     }
-    const { data, error } = await createAdminClient().rpc('vendor_guest_action', { p_session_hash: hashSecret(session), p_action: body.action, p_data: { ...(body.data as Record<string, Json>), link_hash: hashSecret(req.headers.get('x-vendor-link') ?? '') } })
+    const linkHash = hashSecret(req.headers.get('x-vendor-link') ?? '')
+    const command = ['confirm', 'discard', 'complete'].includes(body.action) ? body.action : 'stage'
+    const payload = command === 'stage'
+      ? { kind: body.action, payload: body.data as Json, version: body.version, link_hash: linkHash }
+      : { ...(body.data as Record<string, Json>), version: body.version, link_hash: linkHash }
+    const { data, error } = await createAdminClient().rpc('vendor_guest_draft_action', { p_session_hash: hashSecret(session), p_action: command, p_data: payload })
     return error ? guestFailure(error) : NextResponse.json({ data }, { headers: { 'Cache-Control': 'no-store' } })
   } catch { return NextResponse.json({ error: '入力内容を確認してください。' }, { status: 400 }) }
 }

@@ -37,14 +37,24 @@ export function deriveParentTaskStatus(statuses: TaskStatus[]): TaskStatus {
   return 'in_progress'
 }
 
-/** Parents derive status from child tasks automatically; manual parent status is ignored. */
-export function aggregateTaskStatuses<T extends StatusTask>(tasks: T[]): T[] {
+function statusChildren<T extends StatusTask>(tasks: T[]) {
   const children = new Map<string, T[]>()
   for (const task of tasks) {
     if (task.parent_task_id) {
       children.set(task.parent_task_id, [...(children.get(task.parent_task_id) ?? []), task])
     }
   }
+  return children
+}
+
+function statusTargets<T extends StatusTask>(children: T[]): T[] {
+  const regular = children.filter(child => !child.is_side_task)
+  return regular.length ? regular : children
+}
+
+/** Parents derive status from child tasks automatically; manual parent status is ignored. */
+export function aggregateTaskStatuses<T extends StatusTask>(tasks: T[]): T[] {
+  const children = statusChildren(tasks)
   const result = new Map<string, T>()
   const visiting = new Set<string>()
   function visit(task: T): T {
@@ -55,8 +65,7 @@ export function aggregateTaskStatuses<T extends StatusTask>(tasks: T[]): T[] {
     let next = task
     if (descendants?.length) {
       const resolved = descendants.map(visit)
-      const regular = resolved.filter(child => !child.is_side_task)
-      const targets = regular.length > 0 ? regular : resolved
+      const targets = statusTargets(resolved)
       next = { ...task, status: deriveParentTaskStatus(targets.map(child => child.status)) }
     }
     visiting.delete(task.id)
@@ -64,4 +73,21 @@ export function aggregateTaskStatuses<T extends StatusTask>(tasks: T[]): T[] {
     return next
   }
   return tasks.map(visit)
+}
+
+export function planTaskStatus(tasks: StatusTask[], taskId: string, status: TaskStatus): Pick<StatusTask, 'id' | 'status'>[] {
+  const task = tasks.find(row => row.id === taskId)
+  if (!task) throw new Error('タスクが見つかりません。')
+  const children = statusChildren(tasks)
+  const seen = new Set<string>()
+  const patches: Pick<StatusTask, 'id' | 'status'>[] = []
+  function visit(row: StatusTask) {
+    if (seen.has(row.id)) throw new Error('タスクの階層が不正です。')
+    seen.add(row.id)
+    const descendants = children.get(row.id) ?? []
+    if (descendants.length) statusTargets(descendants).forEach(visit)
+    else if (row.status !== status) patches.push({ id: row.id, status })
+  }
+  visit(task)
+  return patches
 }

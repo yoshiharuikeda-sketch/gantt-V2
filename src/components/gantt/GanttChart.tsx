@@ -1,6 +1,7 @@
 'use client'
 
 import { ProjectDisplayControls } from '@/components/project/ProjectDisplayControls'
+import { ProjectTaskVisibilityMenu } from '@/components/project/TaskVisibilityMenu'
 import { UndoRedoButtons } from '@/components/shared/UndoRedoButtons'
 
 import { updateCellTextStyles } from '@/lib/utils/cellTextStyle'
@@ -675,6 +676,7 @@ export function GanttChart() {
         <div className="flex flex-wrap items-center gap-2">
           <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
           <ProjectDisplayControls />
+          <ProjectTaskVisibilityMenu />
           {(permissions?.role === 'owner' || permissions?.role === 'editor' || permissions?.role === 'vendor') && <>
             <span className="inline-flex" title={t('階層を上げる (Option+Shift+←)', 'Outdent (Option+Shift+Left)')}>
             <Button variant="outline" size="icon-sm" aria-label={t('階層を上げる', 'Outdent')} disabled={cellEditing || hierarchyBusy || !hierarchyPlans.outdent}

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { aggregateTaskStatuses, deriveParentTaskStatus, parseTaskStatus, TASK_STATUS_LABELS, TASK_STATUS_ORDER } from '../src/lib/utils/taskStatus.ts'
+import { aggregateTaskStatuses, deriveParentTaskStatus, planTaskStatus, parseTaskStatus, TASK_STATUS_LABELS, TASK_STATUS_ORDER } from '../src/lib/utils/taskStatus.ts'
 import { readCellTextStyles } from '../src/lib/utils/cellTextStyle.ts'
 
 test('parseTaskStatus normalizes keys, Japanese labels, and case-insensitive English labels', () => {
@@ -71,4 +71,21 @@ test('deriveParentTaskStatus and aggregateTaskStatuses roll up child statuses au
     { id: 'b', parent_task_id: 'a', status: 'in_progress' as const },
   ]
   assert.equal(aggregateTaskStatuses(cyclic).length, 2)
+})
+
+test('parent status updates the same leaf tasks included in the existing rollup', () => {
+  const tasks = [
+    { id: 'parent', parent_task_id: null, status: 'not_started' as const },
+    { id: 'sub', parent_task_id: 'parent', status: 'not_started' as const },
+    { id: 'leaf', parent_task_id: 'sub', status: 'not_started' as const },
+    { id: 'side', parent_task_id: 'parent', status: 'blocked' as const, is_side_task: true },
+    { id: 'side-only', parent_task_id: 'sub', status: 'blocked' as const, is_side_task: true },
+    { id: 'other', parent_task_id: null, status: 'not_started' as const },
+  ]
+  const patches = planTaskStatus(tasks, 'parent', 'completed')
+  assert.deepEqual(patches, [{ id: 'leaf', status: 'completed' }])
+  const updated = aggregateTaskStatuses(tasks.map(task => ({ ...task, ...patches.find(patch => patch.id === task.id) })))
+  assert.equal(updated.find(task => task.id === 'parent')?.status, 'completed')
+  assert.equal(updated.find(task => task.id === 'side')?.status, 'blocked')
+  assert.deepEqual(planTaskStatus(tasks.filter(task => task.id !== 'leaf'), 'sub', 'completed'), [{ id: 'side-only', status: 'completed' }])
 })

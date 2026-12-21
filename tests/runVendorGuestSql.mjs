@@ -48,7 +48,8 @@ try {
   await db.exec(await fs.readFile(path.join(root, 'tests/progressReporting.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/projectDriveMaterials.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/taskReviews.sql'), 'utf8'))
-  console.log('PASS: migrations and SQL regression (directory, guest, membership, appearance, tasks, Drive materials, task reviews) in disposable PGlite')
+  await db.exec(await fs.readFile(path.join(root, 'tests/vendorGuestDrafts.sql'), 'utf8'))
+  console.log('PASS: migrations and SQL regression (directory, guest, membership, appearance, tasks, Drive materials, task reviews, vendor drafts) in disposable PGlite')
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, code: error.code, where: error.where }))
   process.exitCode = 1

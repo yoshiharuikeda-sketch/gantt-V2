@@ -9,6 +9,7 @@ interface ContextMenuProps {
   sideTask?: boolean
   onToggleSideTask?: () => void
   onOpenMaterials?: () => void
+  onOpenTaskReview?: () => void
   cellFormatting?: React.ReactNode
   onClose: () => void
   onOpenAppearance?: () => void
@@ -36,6 +37,7 @@ export function ContextMenu({
   sideTask,
   onToggleSideTask,
   onOpenMaterials,
+  onOpenTaskReview,
   cellFormatting,
   onClose,
   onOpenAppearance,
@@ -108,6 +110,7 @@ export function ContextMenu({
     label: sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task'),
     onClick: onToggleSideTask, disabled: !canEdit, dividerAfter: true,
   })
+  if (onOpenTaskReview) menuItems.push({ label: t('タスクレビュー', 'Task Review'), onClick: onOpenTaskReview, disabled: false, dividerAfter: true })
   if (onOpenMaterials) menuItems.push({ label: t('関連資料', 'Related materials'), onClick: onOpenMaterials, disabled: false, dividerAfter: true })
   if (showRowInsertion) {
     menuItems.push(

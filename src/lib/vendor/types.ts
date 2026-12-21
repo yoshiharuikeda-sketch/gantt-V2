@@ -12,8 +12,28 @@ export type GuestTask = {
   start_date: string | null; end_date: string | null; progress: number; delay_days?: number | null; progress_reported_at?: string | null; status: string
   version: number; display_order: number; scope_id: string | null; editable: boolean; can_create: boolean; wbs?: string
 }
+export type VendorReviewComment = {
+  id: string
+  review_id: string | null
+  task_id: string
+  author_name: string
+  company_name: string
+  comment: string
+  created_at: string
+  updated_at: string
+  own?: boolean
+}
+export type GuestReview = {
+  id: string
+  review_date: string
+  name: string
+  closed: boolean
+  entries: Record<string, { name: string; status: string; progress: number; memo: string; action: string }>
+}
 export type GuestData = {
   project: { id: string; name: string; progress_review_days?: number | null }; name: string; email: string; tasks: GuestTask[]
+  draft_version: number; draft_count: number; draft_error: string | null; draft_comment_ids: string[]
+  reviews: GuestReview[]; comments: VendorReviewComment[]
   requests: { id: string; name: string; message: string | null; due_date: string | null; status: string; responded_email: string | null; responded_at?: string | null }[]
   history: { id: string; email: string; operation: string; task_name: string; created_at: string; restored_at: string | null; can_restore: boolean }[]
 }

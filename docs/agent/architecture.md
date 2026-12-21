@@ -6,7 +6,7 @@
 |---|---|
 | 画面・初期取得 | `src/app/(dashboard)/projects/[id]/page.tsx` → `lib/repositories/{project,task,snapshot}Repository.ts` → `components/project/ProjectView.tsx` |
 | プロジェクトUI | `ProjectView` → `gantt/GanttChart.tsx` / `sheet/TaskSheet.tsx` / `snapshot/ReportView.tsx`。初期データ・ユーザー・権限をストアへ設定 |
-| タスクレビュー | `ProjectDisplayControls` → `TaskReviewView` → `/api/projects/[id]/task-reviews` → `task_reviews`。会議日別の記録・確認済み・複数対応担当（ユーザーID配列）・持ち越しをversion付きで共有保存。owner/editor編集・viewer閲覧、確定後は読み取り専用。進捗更新は既存タスク編集キューを使用。 |
+| タスクレビュー | `ProjectDisplayControls` → `TaskReviewView` → `/api/projects/[id]/task-reviews` → `task_reviews`。会議日別の記録・確認済み・複数対応担当（ユーザーID配列）をversion付きで共有保存。初回表示時と会議確定後に下書きを自動準備し、直近の未完了記録から対応担当を自動引継ぎ。対応期限は共通タスクの終了日に統一し、下書き画面の終了日編集は既存タスク編集キューを使用（親タスクは配下の日付集計）。会議名・会議日は確定時に指定し、会議確定と次回下書き生成はRPCの同一トランザクションで実行。会議名は履歴・ゲスト会議一覧に表示し、確定後も修正可能。owner/editor編集・viewer閲覧、確定後は明示的な記録編集モードで会議時点の記録を修正できる。進捗更新は既存タスク編集キューを使用。 |
 | Google Drive関連資料 | `ProjectView`／タスクの右クリック → `DriveMaterialsPanel` → `/api/projects/[id]/drive-materials` → `project_drive_materials`。資料本体はDrive、プロジェクト／タスク別の参照情報のみSupabaseに保存。[Phase 3](../drive-materials.md) |
 | 工程表の切り替え | `Sidebar`は選択先へdocument navigationで再読み込み。dashboard layoutで所属プロジェクト一覧を取得して初期表示へ渡す。`projectsLoaded`で未取得と取得済み空配列を区別。ガント／シートはproject IDで再マウント |
 | ガント | `GanttChart` → `GanttLeftPanel` / `GanttHeader` / `GanttBar` / `CollapsedPhaseBar`、`gantt/hooks/useGanttDrag.ts`。階層保存は `lib/taskHierarchyClient.ts` |
@@ -81,7 +81,8 @@
 
 - `/directory`と`/api/directory`は027以降、社内全員が閲覧・登録・編集できるアプリ内共通台帳を管理する。`member_directory`の有効な社内登録と、確認済みAuthメールの一致で認可し、プロジェクト所属に依存しない。026の登録者別分離は廃止し、`owner_id`は登録者の記録として維持する。CSVは列対応・プレビュー後に確定し、台帳登録とプロジェクト共有を分離する。
 - `ProjectDirectorySharing`→`/api/vendor-links`→`manage_vendor_links`で社外参加を設定。会社の権限はプロジェクトごとに維持する。`/vendor/[token]`は通常dashboardとは独立し、`/api/guest`がHttpOnlyセッションとメール一致を検証してservice_role限定RPCを呼ぶ。
-- 新移行後、更新依頼中だけ編集を許可する。最寄りの担当工程自体は保護し、その配下だけ追加・編集・削除・同じ担当起点内の階層変更を認める。ゲストの変更前後・入力メールは削除から独立した履歴へ保存する。
+- 専用リンク型は受付期間外も下書き編集できる。最新のゲストセッションと担当範囲を毎回確認し、非公開の `vendor_draft_private.guest_drafts` にリンク・会社別・version付きの操作列を保存する。既存ゲスト操作をサブトランザクションで試行し、結果の表示データだけ保持してタスク・履歴をROLLBACKする。受付中の明示的な確定時に全操作を1トランザクションで適用し、競合・権限変更・受付終了時は全体を拒否する。担当工程自体の保護と追加閲覧のみの工程の編集禁止は維持する。
+- 専用リンクのタスクレビューは担当範囲の会議記録のみ取得し、本人のコメントを下書き追加・修正できる。確定したコメントは `vendor_review_comments` に会社・連絡先・会議・タスク・受付中の依頼・投稿/更新日時を記録する。社内レビューは公開済みコメントのみRLS付きで読む。旧アカウント型vendorの編集期間制御は従来どおり。
 - 期限・停止・所属・プロジェクト状態をDBトランザクション内でも確認。リンク再発行は既存セッションを無効化する。仕様・設定・適用前提は[ベンダー専用リンク](vendor-guest-sharing.md)を参照。026未適用の環境では新機能を運用開始しない。
 
 - 027の`is_directory_staff`をAPI・ページ・サイドバー・RLSで利用する。既存のownerとvendor以外の参加者は初回移行で社内登録し、以後の社内登録は台帳で管理する。公開アカウント登録や新規プロジェクト作成だけでは権限を付与しない。CSVは全社共通のメール単位で更新・スキップし、元の登録者・無効状態を維持する。最後の確認済み社内アカウントの無効化を拒否する。

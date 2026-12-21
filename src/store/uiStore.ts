@@ -14,6 +14,8 @@ interface UiStore {
   sheetColumns: GanttColKey[]
   sheetKnownCustomKeys: CustomGanttColKey[]
   showSheetWbs: boolean
+  taskReviewTarget: { projectId: string; taskId: string } | null
+  openTaskReview: (projectId: string, taskId: string) => void
   driveMaterialsTarget: { projectId: string; taskId: string | null } | null
   setDriveMaterialsTarget: (target: UiStore['driveMaterialsTarget']) => void
   setShowGanttWbs: (show: boolean, remember?: boolean) => void
@@ -76,12 +78,14 @@ export const useUiStore = create<UiStore>((set) => ({
   sheetColumns: [...DEFAULT_VISIBLE_COLUMNS],
   sheetKnownCustomKeys: [],
   showSheetWbs: true,
+  taskReviewTarget: null,
+  openTaskReview: (projectId, taskId) => set({ viewMode: 'review', taskReviewTarget: { projectId, taskId } }),
   driveMaterialsTarget: null,
   setDriveMaterialsTarget: (driveMaterialsTarget) => set({ driveMaterialsTarget }),
   setShowGanttWbs: (showGanttWbs, remember) => changeView({ showGanttWbs }, remember),
   setShowSheetWbs: (showSheetWbs, remember) => changeView({ showSheetWbs }, remember),
 
-  setViewMode: (viewMode) => set({ viewMode }),
+  setViewMode: (viewMode) => set({ viewMode, taskReviewTarget: null }),
   setDayWidth: (width, remember) => {
     if (!Number.isFinite(width) || width <= 0) return
     const dayWidth = width

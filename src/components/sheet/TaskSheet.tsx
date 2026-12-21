@@ -1,6 +1,7 @@
 'use client'
 
 import { ProjectDisplayControls } from '@/components/project/ProjectDisplayControls'
+import { ProjectTaskVisibilityMenu } from '@/components/project/TaskVisibilityMenu'
 
 import { useWbsColumnWidth } from '@/hooks/useWbsColumnWidth'
 import { ProgressReviewValue } from '@/components/task/ProgressReviewValue'
@@ -80,6 +81,7 @@ interface SheetContextMenuProps {
   sideTask?: boolean
   onToggleSideTask?: () => void
   onOpenMaterials?: () => void
+  onOpenTaskReview?: () => void
   canEdit: boolean
   x: number
   y: number
@@ -89,7 +91,7 @@ interface SheetContextMenuProps {
   onClose: () => void
 }
 
-function SheetContextMenu({ sideTask, onToggleSideTask, onOpenMaterials, x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
+function SheetContextMenu({ sideTask, onToggleSideTask, onOpenMaterials, onOpenTaskReview, x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
   const t = useT()
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
@@ -120,6 +122,9 @@ function SheetContextMenu({ sideTask, onToggleSideTask, onOpenMaterials, x, y, o
       {onToggleSideTask && <button disabled={!canEdit} onClick={onToggleSideTask}
         className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent disabled:opacity-40">
         {sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task')}
+      </button>}
+      {onOpenTaskReview && <button onClick={onOpenTaskReview} className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent">
+        {t('タスクレビュー', 'Task Review')}
       </button>}
       {onOpenMaterials && <button onClick={onOpenMaterials} className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent">
         {t('関連資料', 'Related materials')}
@@ -1862,6 +1867,7 @@ export function TaskSheet() {
         <div className="flex flex-wrap items-center gap-2">
           <UndoRedoButtons canUndo={canUndo} canRedo={canRedo} onUndo={undo} onRedo={redo} />
           <ProjectDisplayControls />
+          <ProjectTaskVisibilityMenu />
           <span className="workspace-border mx-0.5 h-5 border-l" aria-hidden="true" />
           <div className="relative flex items-center">
             <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
@@ -2034,7 +2040,8 @@ export function TaskSheet() {
                 className={isEven ? 'bg-white' : 'bg-slate-50/60'}
                 onClick={() => setSelectedEmptyRow(null)}
                 onContextMenu={
-                  permissions.canEdit && (canEditTask(row.original) || canCreateAssignedTask(permissions.role, currentUserId, row.original, storeTasks))
+                  (['owner', 'editor', 'viewer'].includes(permissions.role) && !!row.original.name.trim()) ||
+                  (permissions.canEdit && (canEditTask(row.original) || canCreateAssignedTask(permissions.role, currentUserId, row.original, storeTasks)))
                     ? (e) => {
                         e.preventDefault()
                         setContextMenu({ x: e.clientX, y: e.clientY, rowId: row.id })
@@ -2193,6 +2200,11 @@ export function TaskSheet() {
       {contextMenu != null && (
         <SheetContextMenu
           sideTask={tasks.find(task => task.id === contextMenu.rowId)?.is_side_task === true}
+          onOpenTaskReview={currentProject && ['owner', 'editor', 'viewer'].includes(permissions.role) &&
+            tasks.some(task => task.id === contextMenu.rowId && task.name.trim()) ? () => {
+              setContextMenu(null)
+              useUiStore.getState().openTaskReview(currentProject.id, contextMenu.rowId)
+            } : undefined}
           onOpenMaterials={currentProject ? () => {
             setContextMenu(null)
             useUiStore.getState().setDriveMaterialsTarget({ projectId: currentProject.id, taskId: contextMenu.rowId })
