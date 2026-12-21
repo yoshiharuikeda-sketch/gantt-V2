@@ -6,10 +6,12 @@ import { useT } from '@/components/i18n/LocaleController'
 
 interface ContextMenuProps {
   insertRows?: boolean
+  allowSeparators?: boolean
   sideTask?: boolean
   onToggleSideTask?: () => void
   onOpenMaterials?: () => void
   onOpenTaskReview?: () => void
+  onAddChild?: () => void
   cellFormatting?: React.ReactNode
   onClose: () => void
   onOpenAppearance?: () => void
@@ -34,10 +36,12 @@ interface ContextMenuProps {
 
 export function ContextMenu({
   insertRows = true,
+  allowSeparators = true,
   sideTask,
   onToggleSideTask,
   onOpenMaterials,
   onOpenTaskReview,
+  onAddChild,
   cellFormatting,
   onClose,
   onOpenAppearance,
@@ -110,9 +114,10 @@ export function ContextMenu({
     label: sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task'),
     onClick: onToggleSideTask, disabled: !canEdit, dividerAfter: true,
   })
-  if (onOpenTaskReview) menuItems.push({ label: t('タスクレビュー', 'Task Review'), onClick: onOpenTaskReview, disabled: false, dividerAfter: true })
+  if (onOpenTaskReview) menuItems.push({ label: t('フォローアップ', 'Follow-up'), onClick: onOpenTaskReview, disabled: false, dividerAfter: true })
   if (onOpenMaterials) menuItems.push({ label: t('関連資料', 'Related materials'), onClick: onOpenMaterials, disabled: false, dividerAfter: true })
-  if (showRowInsertion) {
+  if (onAddChild) menuItems.push({ label: t('サブタスクを追加', 'Add subtask'), onClick: onAddChild, disabled: false, dividerAfter: true })
+  if (showRowInsertion || !allowSeparators) {
     menuItems.push(
       { label: t('行を上に挿入', 'Insert row above'), shortcut: `${modKey}+Shift+Enter`, onClick: onInsertAbove, disabled: !canEdit },
       { label: t('行を下に挿入', 'Insert row below'), shortcut: `${modKey}+Enter`, onClick: onInsertBelow, disabled: !canEdit, dividerAfter: true },

@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { initialReviewEntry, previousReviewEntries, readReviewEntries, validReviewDate, type ReviewEntry } from '../src/lib/utils/taskReviews.ts'
+import { initialReviewEntry, isNearTermReviewTask, matchesReviewHealth, previousReviewEntries, readReviewEntries, updateReviewSelectionDraft, validReviewDate, type ReviewEntry } from '../src/lib/utils/taskReviews.ts'
 
 const taskId = '12345678-1234-1234-1234-123456789abc'
 const first = '12345678-1234-1234-1234-123456789abd'
 const second = '12345678-1234-1234-1234-123456789abe'
 const entry: ReviewEntry = {
-  name: '図面作成', status: 'in_progress', progress: 70, checked: true,
+  name: '図面作成', status: 'in_progress', health: 'attention', progress: 70, checked: true,
   memo: 'レビュー待ち', action: 'レビュー実施', assignees: [first, second],
   due: '2026-12-25', carry: true,
 }
@@ -29,6 +29,7 @@ test('unfinished tasks inherit owners and use shared task dates instead of legac
     assert.deepEqual(next.assignees, [first, second])
     assert.equal(next.due, '')
     assert.equal(next.checked, false)
+    assert.equal(next.health, 'attention')
     assert.equal(next.memo, '')
     assert.equal(next.carry, true)
   }
@@ -36,9 +37,11 @@ test('unfinished tasks inherit owners and use shared task dates instead of legac
   assert.deepEqual(completed.assignees, [])
   assert.equal(completed.due, '')
   assert.equal(completed.carry, false)
+  assert.equal(completed.health, 'unassessed')
   const reopened = initialReviewEntry(entry, { ...previous, status: 'completed' })
   assert.deepEqual(reopened.assignees, [])
   assert.equal(reopened.due, '')
+  assert.equal(reopened.health, 'unassessed')
 })
 
 test('latest prior per-task record wins, including explicitly cleared values and skipped meetings', () => {
@@ -51,4 +54,41 @@ test('latest prior per-task record wins, including explicitly cleared values and
   const latest = previousReviewEntries([future, later, older, skipped], '2026-12-21')
   assert.deepEqual(initialReviewEntry(entry, latest[taskId]).assignees, [])
   assert.equal(initialReviewEntry(entry, latest[taskId]).due, '')
+})
+
+test('a delayed save cannot replace the newly selected task or a different review', () => {
+  const otherTask = { reviewId: first, id: second, draft: { ...entry, name: '別タスク' } }
+  const otherReview = { reviewId: second, id: taskId, draft: { ...entry, memo: '別会議' } }
+  const saved = { ...entry, memo: '保存済み' }
+  assert.strictEqual(updateReviewSelectionDraft(otherTask, first, taskId, saved), otherTask)
+  assert.strictEqual(updateReviewSelectionDraft(otherReview, first, taskId, saved), otherReview)
+  assert.deepEqual(updateReviewSelectionDraft({ reviewId: first, id: taskId, draft: entry }, first, taskId, saved).draft, saved)
+})
+
+test('review health accepts existing records and validates new assessments', () => {
+  const { health: omittedHealth, ...legacyEntry } = entry
+  assert.equal(omittedHealth, 'attention')
+  assert.equal(readReviewEntries({ [taskId]: legacyEntry })[taskId].health, 'unassessed')
+  assert.equal(readReviewEntries({ [taskId]: { ...entry, health: 'critical' } })[taskId].health, 'critical')
+  assert.throws(() => readReviewEntries({ [taskId]: { ...entry, health: 'invalid' } }))
+  assert.equal(matchesReviewHealth('attention', 'issues'), true)
+  assert.equal(matchesReviewHealth('critical', 'issues'), true)
+  assert.equal(matchesReviewHealth('healthy', 'issues'), false)
+  assert.equal(matchesReviewHealth('unassessed', 'all'), true)
+  assert.equal(matchesReviewHealth('healthy', 'healthy'), true)
+})
+
+test('near-term review filter includes ongoing and overdue or upcoming not-started tasks', () => {
+  const today = '2026-12-21'
+  assert.equal(isNearTermReviewTask('in_progress', null, today), true)
+  assert.equal(isNearTermReviewTask('in_progress', '2027-02-01', today), true)
+  assert.equal(isNearTermReviewTask('not_started', '2026-01-01', today), true)
+  assert.equal(isNearTermReviewTask('not_started', today, today), true)
+  assert.equal(isNearTermReviewTask('not_started', '2027-01-21', today), true)
+  assert.equal(isNearTermReviewTask('not_started', '2027-01-22', today), false)
+  assert.equal(isNearTermReviewTask('not_started', null, today), false)
+  assert.equal(isNearTermReviewTask('completed', today, today), false)
+  assert.equal(isNearTermReviewTask('blocked', today, today), false)
+  assert.equal(isNearTermReviewTask('not_started', '2027-02-28', '2027-01-31'), true)
+  assert.equal(isNearTermReviewTask('not_started', '2027-03-01', '2027-01-31'), false)
 })

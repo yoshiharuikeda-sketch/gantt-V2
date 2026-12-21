@@ -4,7 +4,8 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { Eye } from 'lucide-react'
 import { CheckboxBox } from '@/components/ui/checkbox'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/components/ui/popover'
-import { useT } from '@/components/i18n/LocaleController'
+import { REVIEW_HEALTH_LABELS, REVIEW_HEALTH_ORDER, type ReviewHealthFilter } from '@/lib/utils/taskReviews'
+import { useLocale, useT } from '@/components/i18n/LocaleController'
 import { useProjectViewState } from '@/hooks/useProjectViewState'
 import {
   formatAltShiftShortcut,
@@ -53,13 +54,15 @@ function VisibilityCheckboxRow({
   )
 }
 
-export function TaskVisibilityMenu({ hideCompleted, showSideTasks, onlyAssigned, onHideCompleted, onShowSideTasks, onOnlyAssigned, hideReviewed = false, onHideReviewed }: {
+export function TaskVisibilityMenu({ hideCompleted, showSideTasks, onlyAssigned, onHideCompleted, onShowSideTasks, onOnlyAssigned, healthFilter = 'all', onHealthFilter, onlyNearTerm = false, onOnlyNearTerm }: {
   hideCompleted: boolean; showSideTasks: boolean; onlyAssigned: boolean
   onHideCompleted: (value: boolean) => void; onShowSideTasks: (value: boolean) => void; onOnlyAssigned: (value: boolean) => void
-  hideReviewed?: boolean; onHideReviewed?: (value: boolean) => void
+  healthFilter?: ReviewHealthFilter; onHealthFilter?: (value: ReviewHealthFilter) => void
+  onlyNearTerm?: boolean; onOnlyNearTerm?: (value: boolean) => void
 }) {
   const t = useT()
-  const active = hideCompleted || showSideTasks || onlyAssigned || hideReviewed
+  const locale = useLocale()
+  const active = hideCompleted || showSideTasks || onlyAssigned || healthFilter !== 'all' || onlyNearTerm
   const isMac = useSyncExternalStore(subscribeNoop, getIsMacSnapshot, getIsMacServerSnapshot)
   const completedShortcut = formatAltShiftShortcut('C', isMac)
   const sideShortcut = formatAltShiftShortcut('S', isMac)
@@ -111,11 +114,21 @@ export function TaskVisibilityMenu({ hideCompleted, showSideTasks, onlyAssigned,
         shortcut={assignedShortcut}
         title={assignedShortcut}
       />
-      {onHideReviewed && <VisibilityCheckboxRow
-        checked={!hideReviewed}
-        onChange={checked => onHideReviewed(!checked)}
-        label={t('確認済みタスクを表示', 'Show reviewed tasks')}
+      {onOnlyNearTerm && <VisibilityCheckboxRow
+        checked={onlyNearTerm}
+        onChange={onOnlyNearTerm}
+        label={t('直近の対応タスク', 'Near-term tasks')}
+        title={t('進行中のタスクと、開始予定日が1ヶ月以内または過ぎている未着手タスクを表示します。', 'Show in-progress tasks and not-started tasks scheduled to start within one month or overdue to start.')}
       />}
+      {onHealthFilter && <label className="mt-1 grid gap-1 border-t border-border px-2 py-2 text-xs font-medium">
+        {t('ヘルス', 'Health')}
+        <select className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm" value={healthFilter}
+          onChange={event => onHealthFilter(event.target.value as ReviewHealthFilter)}>
+          <option value="all">{t('すべて', 'All')}</option>
+          <option value="issues">{t('要注意・要対応', 'At risk or action needed')}</option>
+          {REVIEW_HEALTH_ORDER.map(value => <option key={value} value={value}>{REVIEW_HEALTH_LABELS[value][locale]}</option>)}
+        </select>
+      </label>}
     </PopoverContent>
   </Popover>
 }

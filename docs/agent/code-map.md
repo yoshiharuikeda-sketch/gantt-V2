@@ -31,14 +31,13 @@ rg -n 'commitEditWithValues|handleGridKeyDown' src/components/gantt/GanttLeftPan
 
 ## `src/components/sheet/TaskSheet.tsx`
 
+シートは `GanttLeftPanel` の `scope="sheet"` を使用する。編集・選択・IME・クリップボード・行操作・列幅・コンテキストメニューは上記の共通パネルを参照。シートではタイムライン・バー・区切り行操作を表示しない。表示列と列幅、折りたたみはシート用の設定を持つ。
+
 | 機能 | 検索する定義・識別子 |
 |---|---|
-| セル描画・入力 | `EditableTextCell`, `EditableDateCell`, `EditableProgressCell`, `EditableStatusCell`, `makeEditKeyHandler` |
-| 値・スタイル | `formatDate`, `rawValue`, `cellClass` |
-| 選択・移動・編集 | `selectionRange`, `canEditTask`, `selectCell`, `selectEmptyCell`, `editCell`, `cancelCell`, `navigateCell` |
-| 保存・消去・削除 | `commitCell`, `clearCell`, `deleteTaskById` |
-| 新規行・貼付 | `EmptyRow`, `handleNewTask`, `handlePasteIntoEmpty` |
-| キーボード・クリップボード | `handleTableKeyDown`, `writeClipboard`, `SheetContextMenu`。複数セル／行の操作分岐はキーハンドラ内 |
-| 列・ソート・WBS・描画 | `columns`, `useReactTable`, `getSortedRowModel`, `wbsNumberMap`と末尾JSX |
+| キーワード・列フィルター | `sheetFilter`, `filterOptions`, `renderColumnActions`, `SheetColumnFilterPopover` |
+| 並べ替え | `sortingColumns`, `activeSorting`, `sortedTasks`（並べ替え中は階層操作と折りたたみを一時停止） |
+| 階層変更 | `hierarchyPlans`, `changeHierarchy` |
+| シートメニューと表示 | `GanttLeftPanel` の `scope`, `preserveRowOrder`, `renderColumnActions` |
 
 両UIの共通依存：`hooks/useUndoRedo.ts`（プロジェクト共通履歴の購読）、`lib/taskMutationClient.ts`・`utils/taskEditSession.ts`（即時受理・直列保存・再試行）、`utils/editHistory.ts`（操作の集約）、`hooks/useProjectViewState.ts`（表示履歴）、`lib/utils/{taskResponsibility,taskHierarchy,taskTree}.ts`、task / projectストア、タスクAPI。表はさらに `hooks/usePermissions.ts`, `hooks/useVendorFilter.ts` を利用。

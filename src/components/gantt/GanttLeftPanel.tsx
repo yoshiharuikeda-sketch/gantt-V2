@@ -26,12 +26,14 @@ import { GanttColumnMenu } from './GanttColumnMenu'
 
 import React, { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo } from 'react'
 import { createPortal, flushSync } from 'react-dom'
-import { ChevronRight } from 'lucide-react'
+import { ArrowLeftRight, ChevronRight } from 'lucide-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { TaskResponsibleName } from '@/components/task/TaskResponsibleName'
 import { useTaskStore } from '@/store/taskStore'
 import { useProjectStore } from '@/store/projectStore'
 import { useUiStore } from '@/store/uiStore'
-import { canEditAssignedTask } from '@/lib/utils/taskResponsibility'
+import { canCreateAssignedTask, canEditAssignedTask } from '@/lib/utils/taskResponsibility'
+import { confirmParentDates } from '@/lib/confirmParentDates'
 import { PhaseAssigneeCell } from './PhaseAssigneeCell'
 import { TaskDetailModal } from '@/components/task/TaskDetailModal'
 import type { UndoCommand } from '@/hooks/useUndoRedo'
@@ -40,6 +42,7 @@ import { collapsedRows } from '@/lib/utils/collapsedTasks'
 import { interleaveGanttSeparators, type GanttSeparator } from '@/lib/utils/ganttSeparators'
 import { GanttSeparatorRow } from './GanttSeparatorRow'
 import { buildTaskPanelWbs } from '@/lib/utils/taskRowWbs'
+import { taskPanelRowBackground } from '@/lib/utils/taskPanelRowAppearance'
 import type { TaskWithBaseline, BuiltinGanttColKey, GanttColKey, UserPermissions, MemberWithProfile } from '@/types'
 import type { Task } from '@/types'
 import { normalizeDateInput, getRawValue, getDisplayValue, getDefaultRawValue } from './left-panel/cellValues'
@@ -89,12 +92,16 @@ const DEFAULT_COL_WIDTHS: Record<BuiltinGanttColKey, number> = {
 
 const DEFAULT_CUSTOM_COL_WIDTH = 120
 
+function minimumColumnWidth(scope: 'gantt' | 'sheet', col: GanttColKey) {
+  return scope === 'sheet' && (col === 'progress' || col === 'delay_days') ? 128 : 40
+}
+
 const LOCAL_STORAGE_COL_WIDTHS_KEY = 'gantt-column-widths'
 
-function loadColWidths(): Record<string, number> {
+function loadColWidths(storageKey: string): Record<string, number> {
   if (typeof window === 'undefined') return { ...DEFAULT_COL_WIDTHS }
   try {
-    const stored = localStorage.getItem(LOCAL_STORAGE_COL_WIDTHS_KEY)
+    const stored = localStorage.getItem(storageKey)
     if (!stored) return { ...DEFAULT_COL_WIDTHS }
     const parsed = JSON.parse(stored) as Record<string, unknown>
     const result: Record<string, number> = { ...DEFAULT_COL_WIDTHS }
@@ -124,6 +131,11 @@ type CellId = { taskId: string; col: GanttColKey }
 type ActiveCell = CellId & { fromKey: boolean }
 
 interface GanttLeftPanelProps {
+  scope?: 'gantt' | 'sheet'
+  preserveRowOrder?: boolean
+  collapseReadOnly?: boolean
+  renderColumnActions?: (col: GanttColKey) => React.ReactNode
+  emptyMessage?: React.ReactNode
   cellTextStyles?: CellTextStyles
   onChangeCellTextStyles?: (cells: FormattedCell[], patch: CellTextStyle | null) => void
   dateStyle?: TaskPanelDateStyle
@@ -277,13 +289,8 @@ function TaskRow({
   const locale = useLocale()
   const t = useT()
   const isPhase = task.children.length > 0
-  const normalRowBg = rowIndex % 2 === 0 ? 'bg-white' : 'bg-slate-50'
-  const sideRowBg = rowIndex % 2 === 0 ? 'workspace-side-row' : 'workspace-side-row-alt'
-  const baseRowBg = isSelected
-    ? 'bg-indigo-100'
-    : task.is_side_task
-      ? sideRowBg
-      : isPhase ? `${collapsed ? normalRowBg : 'bg-indigo-50'} font-semibold` : normalRowBg
+  const baseRowBg = taskPanelRowBackground({ index: rowIndex, selected: isSelected, sideTask: task.is_side_task, group: isPhase, collapsed })
+  const groupFont = isPhase && !isSelected && !task.is_side_task ? 'font-semibold' : ''
 
   // Clipboard highlight class for clipboard rows
   const clipboardClass = isInRowClipboard
@@ -294,7 +301,7 @@ function TaskRow({
 
   return (
     <div
-      className={`flex items-center border-b border-slate-200 transition-colors ${baseRowBg} hover:bg-blue-50 ${clipboardClass}`}
+      className={`flex items-center border-b border-slate-200 transition-colors ${baseRowBg} ${groupFont} hover:bg-blue-50 ${clipboardClass}`}
       data-side-task={task.is_side_task || undefined}
       style={{ height: rowHeight }}
       onClick={(e) => onRowSelect(task.id, e)}
@@ -733,7 +740,7 @@ function EmptyRow({
 type RowEntry =
   | { kind: 'task'; task: TaskWithBaseline; visualIndex: number; wbsNumber: string }
 
-export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', calendarStyle = DEFAULT_CALENDAR_STYLE, getDefaultInsertStartDate, collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, timelinePanel, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
+export function GanttLeftPanel({ scope = 'gantt', preserveRowOrder = false, collapseReadOnly, renderColumnActions, emptyMessage, cellTextStyles, onChangeCellTextStyles, dateStyle = 'yy/MM/dd', calendarStyle = DEFAULT_CALENDAR_STYLE, getDefaultInsertStartDate, collapsedPhaseIds, onTogglePhaseCollapse, appearanceReadOnly, separators, onAddSeparator, onChangeSeparator, onDeleteSeparator, columnMenuDisabled, tasks, rowHeight, columns, customColumns = [], permissions, pushCommand, onEditingChange, onChangeHierarchy, onSelectedRowsChange, containerWidth, onContentWidthLimitChange, members, outerScrollRef, onRowCountChange, timelinePanel, headerHeight = 56, onOpenAppearance }: GanttLeftPanelProps) {
   const locale = useLocale()
   const t = useT()
   const currentUserId = useProjectStore((s) => s.currentUserId)
@@ -746,18 +753,20 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const phases = useTaskStore((s) => s.phases)
   const reorderTasks = useTaskStore((s) => s.reorderTasks)
 
+  const storageKey = scope === 'sheet' ? 'sheet-column-widths' : LOCAL_STORAGE_COL_WIDTHS_KEY
+  const collapseDisabled = collapseReadOnly ?? appearanceReadOnly
   // Column widths — loaded from localStorage so they survive page reloads
-  const [colWidths, setColWidths, recordColWidths, initializeColWidths] = useProjectViewState<Record<string, number>>('column-widths', { ...DEFAULT_COL_WIDTHS })
-  const [nameWidth, setNameWidth, recordNameWidth, initializeNameWidth] = useProjectViewState<number | null>('name-column-width', null)
+  const [colWidths, setColWidths, recordColWidths, initializeColWidths] = useProjectViewState<Record<string, number>>(scope === 'sheet' ? 'sheet-column-widths' : 'column-widths', { ...DEFAULT_COL_WIDTHS })
+  const [nameWidth, setNameWidth, recordNameWidth, initializeNameWidth] = useProjectViewState<number | null>(scope === 'sheet' ? 'sheet-name-column-width' : 'name-column-width', null)
   const [colWidthsLoaded, setColWidthsLoaded] = useState(false)
   useEffect(() => {
-    initializeColWidths(loadColWidths())
+    initializeColWidths(loadColWidths(storageKey))
     try {
-      const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_COL_WIDTHS_KEY) || '{}') as { name?: number }
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '{}') as { name?: number }
       initializeNameWidth(typeof saved.name === 'number' && Number.isFinite(saved.name) && saved.name >= 40 ? saved.name : null)
     } catch { initializeNameWidth(null) }
     setColWidthsLoaded(true)
-  }, [initializeColWidths, initializeNameWidth])
+  }, [initializeColWidths, initializeNameWidth, storageKey])
 
   const [activeCell, setActiveCell] = useState<ActiveCell | null>(null)
   const [selectedCell, setSelectedCell] = useState<CellId | null>(null)
@@ -815,7 +824,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const [editingEmptyRowIndex, setEditingEmptyRowIndex] = useState<number | null>(null)
   const [emptyRowValue, setEmptyRowValue] = useState('')
   // Extra empty rows added by the "+ 10行追加" button
-  const [extraEmptyRows, setExtraEmptyRows] = useProjectViewState('gantt-empty-rows', 0)
+  const [extraEmptyRows, setExtraEmptyRows] = useProjectViewState(scope === 'sheet' ? 'sheet-empty-rows' : 'gantt-empty-rows', 0)
   // Text always wraps (no toggle)
   const wrapText = true
   // Selected empty row cell (single-click selection; paste origin)
@@ -898,18 +907,19 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
   const numberingTasks = useVisibleTasks(true)
   const rows: RowEntry[] = useMemo(() => {
     const wbs = buildTaskPanelWbs(numberingTasks)
-    return collapsedRows(tasks, collapsedPhaseIds).map(({ task }, visualIndex) => ({
+    const ordered = preserveRowOrder ? tasks : collapsedRows(tasks, collapsedPhaseIds).map(row => row.task)
+    return ordered.map((task, visualIndex) => ({
       kind: 'task' as const, task, visualIndex, wbsNumber: wbs.get(task.id) ?? '',
     }))
-  }, [tasks, collapsedPhaseIds, numberingTasks])
+  }, [tasks, collapsedPhaseIds, numberingTasks, preserveRowOrder])
   const visibleRows = rows
   const renderedRows = useMemo(() => interleaveGanttSeparators(visibleRows, separators), [visibleRows, separators])
   const emptyCount = permissions?.role === 'owner' || permissions?.role === 'editor'
-    ? Math.max(MIN_GANTT_ROWS - visibleRows.length, 0) + extraEmptyRows : 0
+    ? Math.max((scope === 'sheet' ? 20 : MIN_GANTT_ROWS) - visibleRows.length, 0) + extraEmptyRows : 0
   useEffect(() => { onRowCountChange?.(renderedRows.length + emptyCount) }, [onRowCountChange, renderedRows.length, emptyCount])
 
   const handleToggleCollapse = (id: string) => {
-    if (activeCell || appearanceReadOnly) return
+    if (activeCell || collapseDisabled) return
     setSelectedCell(null)
     setSelectedRowId(id)
     setSelectedRowIds(new Set([id]))
@@ -922,7 +932,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     ? storeTasks.find((t) => t.id === detailTaskId) ?? null
     : null
 
-  const showWbs = useUiStore(s => s.showGanttWbs)
+  const showWbs = useUiStore(s => scope === 'sheet' ? s.showSheetWbs : s.showGanttWbs)
   const columnDrag = useRef<{ col: GanttColKey; startX: number; moved: boolean; target: GanttColKey | null } | null>(null)
   const suppressColumnClick = useRef(false)
   const [columnGhost, setColumnGhost] = useState<{ col: GanttColKey; x: number; y: number; line: { x: number; y: number; height: number } | null } | null>(null)
@@ -949,7 +959,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       const next = columns.filter(key => key !== drag.col)
       const destination = columns.indexOf(drag.target)
       next.splice(destination, 0, drag.col)
-      useUiStore.getState().setGanttColumns(next)
+      if (scope === 'sheet') useUiStore.getState().setSheetColumns(next)
+      else useUiStore.getState().setGanttColumns(next)
     }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', finish)
@@ -957,7 +968,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', finish)
     }
-  }, [columns, columnMenuDisabled])
+  }, [columns, columnMenuDisabled, scope])
   const { width: wbsWidth, probe: wbsProbe, probeText: wbsProbeText } = useWbsColumnWidth(rows.map(row => row.wbsNumber))
   const ROW_NUM_WIDTH = showWbs ? wbsWidth : 0
   const MIN_NAME_WIDTH = 180
@@ -975,6 +986,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     }
     for (const col of columns) {
       if (!(col in widths)) widths[col] = DEFAULT_CUSTOM_COL_WIDTH
+      widths[col] = Math.max(widths[col], minimumColumnWidth(scope, col))
     }
     const otherWidth = columns
       .filter((c) => c !== 'name')
@@ -982,7 +994,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     const available = containerWidth - ROW_NUM_WIDTH - otherWidth
     const dynamicNameWidth = Math.max(available, MIN_NAME_WIDTH)
     return { ...widths, name: nameWidth ?? dynamicNameWidth }
-  }, [containerWidth, columns, colWidths, ROW_NUM_WIDTH, nameWidth])
+  }, [containerWidth, columns, colWidths, ROW_NUM_WIDTH, nameWidth, scope])
 
   const nameIndex = columns.indexOf('name')
   const nameInset = ROW_NUM_WIDTH + TASK_NAME_INSET + columns.slice(0, Math.max(0, nameIndex))
@@ -1001,8 +1013,8 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       if (key !== 'name') persisted[key] = colWidths[key]
     }
     if (nameWidth !== null) persisted.name = nameWidth
-    localStorage.setItem(LOCAL_STORAGE_COL_WIDTHS_KEY, JSON.stringify(persisted))
-  }, [colWidths, colWidthsLoaded, nameWidth])
+    localStorage.setItem(storageKey, JSON.stringify(persisted))
+  }, [colWidths, colWidthsLoaded, nameWidth, storageKey])
 
   // Column resize drag state
   const colResizingRef = useRef<{ col: GanttColKey; startX: number; startWidth: number; before: Record<string, number>; beforeName: number | null; moved: boolean } | null>(null)
@@ -1021,7 +1033,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       const delta = toLayoutPixels(e.clientX - startX)
       if (!colResizingRef.current.moved && Math.abs(delta) < 3) return
       colResizingRef.current.moved = true
-      const newWidth = Math.max(40, startWidth + delta)
+      const newWidth = Math.max(minimumColumnWidth(scope, col), startWidth + delta)
       if (col === 'name') setNameWidth(newWidth, false)
       else setColWidths((prev) => ({ ...prev, [col]: newWidth }), false)
     }
@@ -1036,7 +1048,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [colWidths, recordColWidths, setColWidths, nameWidth, setNameWidth, recordNameWidth])
+  }, [colWidths, recordColWidths, setColWidths, nameWidth, setNameWidth, recordNameWidth, scope])
 
   const canEditTask = useCallback((task: TaskWithBaseline): boolean => {
     if (!permissions) return false
@@ -1664,6 +1676,22 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         .map((r) => r.task.id),
     [rows]
   )
+  const sheetRowKey = scope === 'sheet' ? displayedTaskIds.join(',') : ''
+  const [previousSheetRowKey, setPreviousSheetRowKey] = useState(sheetRowKey)
+  if (sheetRowKey !== previousSheetRowKey) {
+    setPreviousSheetRowKey(sheetRowKey)
+    const shown = new Set(displayedTaskIds)
+    if ((selectedCell && !shown.has(selectedCell.taskId)) ||
+      (selectedRowId && !shown.has(selectedRowId)) ||
+      [...selectedRowIds].some(id => !shown.has(id)) ||
+      (selectionAnchor && selectionHead)) {
+      setSelectedCell(null)
+      setSelectedRowId(null)
+      setSelectedRowIds(new Set())
+      setSelectionAnchor(null)
+      setSelectionHead(null)
+    }
+  }
   // Keep ref in sync so handleCellKeyDown always reads the latest displayed order
   displayedTaskIdsRef.current = displayedTaskIds
 
@@ -2025,6 +2053,24 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
     const removed = new Set(ids)
     useTaskStore.setState(state => ({ tasks: state.tasks.filter(task => !removed.has(task.id)) }))
   }, [])
+
+  const addChildTask = useCallback(async (parentId: string) => {
+    const state = useProjectStore.getState()
+    const latest = useTaskStore.getState().tasks
+    const parent = latest.find(task => task.id === parentId)
+    if (!parent || !state.currentUserRole || !canCreateAssignedTask(state.currentUserRole, state.currentUserId, parent, latest)) return
+    if (!await confirmParentDates(latest, [parentId])) return
+    try {
+      if (collapsedPhaseIds.has(parentId) && !collapseDisabled) onTogglePhaseCollapse(parentId)
+      const rows = await pasteTasksOptimistically([{
+        project_id: parent.project_id, phase_id: parent.phase_id, parent_task_id: parent.id,
+        name: t('新しいサブタスク', 'New subtask'), display_order: latest.length,
+      }], { apply: upsertTasks, save: savePastedTasks, rollback: rollbackPastedTasks })
+      if (rows[0]) setFocusInsertedTaskId(rows[0].id)
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : t('追加に失敗しました。', 'Failed to add.'))
+    }
+  }, [collapsedPhaseIds, collapseDisabled, onTogglePhaseCollapse, upsertTasks, savePastedTasks, rollbackPastedTasks, t])
 
   const pasteRows = useCallback(async (targetTaskId: string, position: 'above' | 'below') => {
     if (!rowClipboard || !currentProject) return
@@ -3430,7 +3476,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
       <div className={`flex flex-col h-full overflow-hidden ${showWbs ? '' : '[&_[data-wbs-column]]:hidden'}`} style={{ width: totalWidth, '--wbs-width': `${wbsWidth}px` } as React.CSSProperties}>
         <span ref={wbsProbe} aria-hidden="true" className="pointer-events-none invisible absolute whitespace-nowrap text-xs tabular-nums">{wbsProbeText}</span>
         {/* Header */}
-        <GanttColumnMenu disabled={columnMenuDisabled}>
+        <GanttColumnMenu scope={scope} disabled={columnMenuDisabled}>
         <div
           className="flex items-center border-b border-slate-200 bg-slate-50 flex-shrink-0 sticky top-0 z-10"
           style={{ height: headerHeight }}
@@ -3445,6 +3491,14 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           </div>
           {columns.map((col) => {
             const isEditable = !NON_EDITABLE_COLS.has(col)
+            const linkedProgress = col === 'progress' || col === 'delay_days'
+            const linkIndicator = linkedProgress && <Tooltip>
+              <TooltipTrigger render={<span tabIndex={0} className="inline-flex shrink-0 items-center text-indigo-600 dark:text-indigo-300"
+                aria-label={t('進捗率と遅延日数の自動計算', 'Automatic calculation of progress and delay')} />}>
+                <ArrowLeftRight aria-hidden="true" className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{t('開始日・終了日が設定されている場合、進捗率または遅延日数のどちらかを入力すると、もう一方が自動計算されます。', 'When start and end dates are set, editing progress or delay automatically calculates the other value.')}</TooltipContent>
+            </Tooltip>
             return (
               <div
                 key={col}
@@ -3474,7 +3528,12 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                   gridRef.current?.focus()
                 }}
               >
-                <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : col === 'duration' ? t('数値のみ：日数固定（例 5、1w＝7日）／数値+wd：稼働日数固定（例 5wd）', 'Number only: fixed calendar days (e.g. 5, 1w=7d). Number+wd: fixed working days (e.g. 5wd).') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
+                <span className="flex min-w-0 max-w-full items-center gap-1">
+                  {col === 'delay_days' && linkIndicator}
+                  <span className="truncate" title={col === 'delay_days' ? t('＋：遅延／−：前倒し、0：予定どおり、空欄：未報告', '+ late / − early, 0 on schedule, blank unreported') : col === 'duration' ? t('数値のみ：日数固定（例 5、1w＝7日）／数値+wd：稼働日数固定（例 5wd）', 'Number only: fixed calendar days (e.g. 5, 1w=7d). Number+wd: fixed working days (e.g. 5wd).') : undefined}>{getColumnLabel(col, locale, customColumns)}</span>
+                  {col === 'progress' && linkIndicator}
+                </span>
+                {renderColumnActions && <div className="ml-auto flex shrink-0 items-center gap-0.5">{renderColumnActions(col)}</div>}
                 {/* Drag handle for column resize */}
                 <div
                   role="separator" aria-orientation="vertical" aria-label={t(`${getColumnLabel(col, 'ja', customColumns)}の列幅を調整`, `Resize ${getColumnLabel(col, 'en', customColumns)} column`)}
@@ -3489,7 +3548,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                     const header = event.currentTarget.parentElement
                     if (!header) return
                     const cells = Array.from(gridRef.current?.querySelectorAll<HTMLElement>(`[data-gantt-col="${col}"]`) ?? [])
-                    const width = columnContentWidth([header, ...cells])
+                    const width = Math.max(minimumColumnWidth(scope, col), columnContentWidth([header, ...cells]))
                     if (col === 'name') setNameWidth(width)
                     else setColWidths(previous => ({ ...previous, [col]: width }))
                   }}
@@ -3509,7 +3568,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
             if (outerScrollRef) (outerScrollRef as React.MutableRefObject<HTMLDivElement | null>).current = el
           }}
           className="flex-1 overflow-y-auto overflow-x-hidden outline-none"
-          style={{ scrollbarWidth: 'none' }}
+          style={{ scrollbarWidth: scope === 'sheet' ? 'auto' : 'none' }}
           tabIndex={0}
           onKeyDown={handleGridKeyDown}
           onCopy={(e) => {
@@ -3546,6 +3605,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           }}
         >
           {timelinePanel?.(nameInset)}
+          {visibleRows.length === 0 && emptyMessage && <div className="border-b border-border p-3 text-center text-sm text-muted-foreground">{emptyMessage}</div>}
           {renderedRows.map((entry, visualIndex) => {
             if (entry.kind === 'separator') return <GanttSeparatorRow key={`separator-${entry.separator.id}`} separator={entry.separator}
               height={rowHeight} readOnly={appearanceReadOnly} onChange={onChangeSeparator} onDelete={() => onDeleteSeparator(entry.separator.id)} />
@@ -3564,7 +3624,7 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
                 calendarStyle={calendarStyle}
                 key={task.id}
                 collapsed={collapsedPhaseIds.has(task.id)}
-                collapseDisabled={appearanceReadOnly}
+                collapseDisabled={collapseDisabled}
                 onToggleCollapse={handleToggleCollapse}
                 task={task}
                 rowHeight={rowHeight}
@@ -3694,8 +3754,14 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
         <ContextMenu
           key={`${contextMenu.x}:${contextMenu.y}:${contextMenu.insertRows}`}
           insertRows={contextMenu.insertRows}
+          allowSeparators={scope === 'gantt'}
           onClose={closeContextMenu}
           sideTask={tasks.find(task => task.id === contextMenu.taskId)?.is_side_task === true}
+          onAddChild={scope === 'sheet' && permissions && tasks.some(task => task.id === contextMenu.taskId &&
+            canCreateAssignedTask(permissions.role, currentUserId, task, storeTasks)) ? () => {
+              closeContextMenu()
+              void addChildTask(contextMenu.taskId)
+            } : undefined}
           onOpenTaskReview={currentProject && ['owner', 'editor', 'viewer'].includes(permissions?.role ?? '') &&
             tasks.some(task => task.id === contextMenu.taskId && task.name.trim()) ? () => {
               closeContextMenu()
@@ -3723,16 +3789,16 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
               onChangeCellTextStyles(contextMenu.rect.rowIds.filter(taskId => !storeTasks.find(task => task.id === taskId)?.is_side_task).flatMap(taskId => contextMenu.rect.cols.map(col => ({ taskId, col }))), patch)
               closeContextMenu()
             }} /> : undefined}
-          onOpenAppearance={!appearanceReadOnly && onOpenAppearance
+          onOpenAppearance={scope === 'gantt' && !appearanceReadOnly && onOpenAppearance
             ? () => {
               const anchor = { left: contextMenu.x, top: contextMenu.y, right: contextMenu.x, bottom: contextMenu.y }
               closeContextMenu()
               onOpenAppearance(appearanceTargetIds, anchor)
             } : undefined}
           appearanceTargetCount={appearanceTargetIds.length}
-          onInsertSeparatorAbove={!appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'before')
+          onInsertSeparatorAbove={scope === 'gantt' && !appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'before')
             ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'before') } : undefined}
-          onInsertSeparatorBelow={!appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'after')
+          onInsertSeparatorBelow={scope === 'gantt' && !appearanceReadOnly && !separators.some(separator => separator.taskId === contextMenu.taskId && separator.position === 'after')
             ? () => { closeContextMenu(); onAddSeparator(contextMenu.taskId, 'after') } : undefined}
           x={contextMenu.x}
           y={contextMenu.y}

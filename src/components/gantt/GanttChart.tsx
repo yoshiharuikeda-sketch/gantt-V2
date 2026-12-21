@@ -275,13 +275,8 @@ export function GanttChart() {
 
   const zoomAnchor = useRef<{ day: number; viewportRatio: number } | null>(null)
   const centeredTimeline = useRef<string | null>(null)
+  const initialFitPending = useRef(true)
   const [periodDays, setPeriodDays] = useProjectViewState<10 | 36 | GanttDateRange | null>('period-days', null)
-  useEffect(() => {
-    try {
-      const stored = localStorage.getItem('gantt-day-width')
-      if (stored !== null) setDayWidth(Number(stored), false)
-    } catch { /* Use the current zoom when storage is unavailable. */ }
-  }, [setDayWidth])
   const [periodBounds, setPeriodBounds] = useProjectViewState<{ start: string; end: string } | null>('period-bounds', null)
   const allowedSources = useVisibleTasks(true)
   const sideTaskIds = useMemo(() => new Set(tasksWithBaseline.filter(task => task.is_side_task).map(task => task.id)), [tasksWithBaseline])
@@ -363,6 +358,7 @@ export function GanttChart() {
       ? ZOOM_WIDTHS.find(width => width > dayWidth)
       : [...ZOOM_WIDTHS].reverse().find(width => width < dayWidth)
     if (nextWidth === undefined) return
+    initialFitPending.current = false
     setPeriodDays(null)
     const viewport = scrollRef.current
     if (viewport) zoomAnchor.current = { day: axis.dayAtX(viewport.scrollLeft + viewport.clientWidth / 2), viewportRatio: 1 / 2 }
@@ -376,24 +372,46 @@ export function GanttChart() {
       centeredTimeline.current = timelineKey
     }
   }, [axis, timelineKey, totalWidth])
-  const fitTimeline = () => {
+  const fitTimeline = useCallback((remember: boolean) => {
     const viewport = scrollRef.current
-    if (!viewport || viewport.clientWidth <= 0 || totalDays <= 0) return
-    setPeriodDays(null)
+    if (!viewport || viewport.clientWidth <= 0) return false
     // Include the timeline's date margins and allow sub-2px days for long projects.
     const baseDays = differenceInDays(baseRange.end, baseRange.start) + 1
+    if (baseDays <= 0) return false
     const fit = fitAxisWindow(createTimelineAxis(baseRange.start, baseDays, 1, foldedRanges), 0, baseDays, viewport.clientWidth)
-    const nextWidth = fit.dayWidth
-    setFoldWidth(fit.foldWidth)
-    zoomAnchor.current = { day: 0, viewportRatio: 0 }
+    const widthChanged = useUiStore.getState().dayWidth !== fit.dayWidth
+    const foldChanged = foldWidth !== fit.foldWidth
+    if (widthChanged || foldChanged || periodBounds) zoomAnchor.current = { day: 0, viewportRatio: 0 }
+    else centeredTimeline.current = timelineKey
     viewport.scrollLeft = 0
-    if (nextWidth === dayWidth && !periodBounds && fit.foldWidth === foldWidth) zoomAnchor.current = null
-    setPeriodBounds(null)
-    setDayWidth(nextWidth)
-  }
+    if (periodDays !== null) setPeriodDays(null, remember)
+    if (periodBounds !== null) setPeriodBounds(null, remember)
+    if (foldChanged) setFoldWidth(fit.foldWidth, remember)
+    if (widthChanged) setDayWidth(fit.dayWidth, remember)
+    return true
+  }, [baseRange, foldedRanges, foldWidth, periodBounds, timelineKey, periodDays, setPeriodDays, setPeriodBounds, setFoldWidth, setDayWidth])
+
+  useEffect(() => {
+    const viewport = scrollRef.current
+    if (!initialFitPending.current || !viewport || !leftWidthLoaded || !appearanceKey) return
+    const apply = () => {
+      if (!initialFitPending.current) return
+      if (useProjectStore.getState().currentProject?.id !== appearanceKey) return
+      if (!fitTimeline(false)) return
+      // The first fit can use cached settings; repeat once the shared timeline and folded periods have loaded.
+      const status = useBarAppearanceStore.getState().status[appearanceKey]
+      if (status && !status.loading) initialFitPending.current = false
+    }
+    const frame = requestAnimationFrame(apply)
+    const observer = new ResizeObserver(apply)
+    observer.observe(viewport)
+    return () => { cancelAnimationFrame(frame); observer.disconnect() }
+  }, [fitTimeline, leftWidthLoaded, appearanceKey, appearanceStatus?.loading])
+
   const fitPeriod = (days: 10 | 36) => {
     const viewport = scrollRef.current
     if (!viewport || viewport.clientWidth <= 0) return
+    initialFitPending.current = false
     const next = ganttPeriodViewport(days, viewport.clientWidth, new Date(), timelineStart, timelineEnd)
     setPeriodDays(days)
     const expanded = createTimelineAxis(next.start, differenceInDays(next.end, next.start) + 1, next.dayWidth, foldedRanges)
@@ -406,6 +424,7 @@ export function GanttChart() {
   const fitCustomPeriod = (range: GanttDateRange) => {
     const viewport = scrollRef.current
     if (!viewport || viewport.clientWidth <= 0) return
+    initialFitPending.current = false
     const next = ganttRangeViewport(parseISO(range.start), parseISO(range.end), viewport.clientWidth, baseRange.start, baseRange.end)
     const expanded = createTimelineAxis(next.start, differenceInDays(next.end, next.start) + 1, next.dayWidth, foldedRanges)
     const fit = fitAxisWindow(expanded, next.startDay, next.startDay + next.days, viewport.clientWidth)
@@ -417,7 +436,7 @@ export function GanttChart() {
   }
   useEffect(() => {
     const viewport = scrollRef.current
-    if (!viewport) return
+    if (!viewport || initialFitPending.current || !periodDays) return
     const observer = new ResizeObserver(() => {
       const days = periodDays
       if (!days || viewport.clientWidth <= 0) return
@@ -436,6 +455,7 @@ export function GanttChart() {
 
   const saveFoldedRanges = (next: FoldedDateRange[]) => {
     if (!appearanceKey || !canEditAppearance) return
+    initialFitPending.current = false
     const viewport = scrollRef.current
     if (viewport) zoomAnchor.current = { day: axis.dayAtX(viewport.scrollLeft), viewportRatio: 0 }
     setPeriodDays(null)
@@ -521,7 +541,7 @@ export function GanttChart() {
 
   // Position today when a timeline is first loaded.
   useEffect(() => {
-    if (!scrollRef.current) return
+    if (!scrollRef.current || initialFitPending.current) return
     if (centeredTimeline.current === timelineKey) return
     centeredTimeline.current = timelineKey
     const todayX = axis.xAtDay(axis.offset(new Date()))
@@ -698,7 +718,7 @@ export function GanttChart() {
         <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
           <div data-period-controls role="group" aria-label={t('表示期間', 'Visible period')} className="flex items-stretch overflow-hidden rounded-md border border-border bg-background [&>button]:min-w-10 [&>button]:rounded-none [&>button]:border-0 [&>button+button]:border-l [&>button+button]:border-border">
           <Button variant="ghost" size="xs" title={t('工程全体の期間を画面幅に合わせる', 'Fit full schedule to viewport width')} aria-label={t('工程全体を表示', 'Fit entire schedule')}
-            disabled={draggingTaskId !== null} onClick={fitTimeline}>
+            disabled={draggingTaskId !== null} onClick={() => { initialFitPending.current = false; fitTimeline(true) }}>
             {t('全体', 'All')}
           </Button>
           <Button variant="ghost" size="xs" aria-label={t('月間表示', 'Month view')} title={t('今日の3日前から36日間を表示', 'Show 36 days starting 3 days before today')}

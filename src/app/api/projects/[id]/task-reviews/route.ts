@@ -46,7 +46,7 @@ export async function GET(_request: Request, context: Context) {
     db.from('task_reviews').select('*').eq('project_id', id).order('review_date', { ascending: false }),
     db.from('vendor_review_comments').select('id,review_id,task_id,author_name,company_name,comment,created_at,updated_at').eq('project_id', id).order('created_at', { ascending: false }),
   ])
-  if (reviews.error || (comments.error && !['42P01', 'PGRST205'].includes(comments.error.code))) return fail('タスクレビューを取得できません。DB移行をご確認ください。', 503)
+  if (reviews.error || (comments.error && !['42P01', 'PGRST205'].includes(comments.error.code))) return fail('フォローアップを取得できません。DB移行をご確認ください。', 503)
   return NextResponse.json({ data: reviews.data, vendorComments: comments.data ?? [] }, { headers: { 'Cache-Control': 'no-store' } })
 }
 

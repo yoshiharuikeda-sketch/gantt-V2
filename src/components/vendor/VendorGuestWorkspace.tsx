@@ -121,7 +121,7 @@ export function VendorGuestWorkspace({ token }: { token: string }) {
       {data.draft_error && <p role="alert" className="w-full text-red-700">{data.draft_error}</p>}
     </div>
     <div className="flex flex-wrap gap-2" role="group" aria-label={t('表示ビュー', 'View')}>
-      {(['gantt', 'sheet', 'review'] as const).map(mode => <Button key={mode} size="sm" variant={view === mode ? 'default' : 'outline'} disabled={busy || unfinishedInput} aria-pressed={view === mode} onClick={() => setView(mode)}>{mode === 'gantt' ? t('ガント', 'Gantt') : mode === 'sheet' ? t('シート', 'Sheet') : t('タスクレビュー', 'Task Review')}</Button>)}
+      {(['gantt', 'sheet', 'review'] as const).map(mode => <Button key={mode} size="sm" variant={view === mode ? 'default' : 'outline'} disabled={busy || unfinishedInput} aria-pressed={view === mode} onClick={() => setView(mode)}>{mode === 'gantt' ? t('ガント', 'Gantt') : mode === 'sheet' ? t('シート', 'Sheet') : t('フォローアップ', 'Follow-up')}</Button>)}
     </div>
     <p className="text-sm text-muted-foreground">{t('前の更新', 'Previous update')}：{previousUpdate ? <time dateTime={previousUpdate}>{new Date(previousUpdate).toLocaleDateString(locale === 'en' ? 'en-US' : 'ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' })}</time> : '—'}</p>
     <p className="text-sm text-muted-foreground">{t('担当工程の配下はいつでも下書き編集できます。受付中に変更を確定してください。担当工程自体と追加閲覧の工程は変更できません。', 'Draft changes to assigned subtasks at any time. Confirm them during an open request. Assigned parents and view-only tasks are protected.')}</p>
