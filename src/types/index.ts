@@ -61,7 +61,7 @@ export type UserPermissions = {
 
 // ─── UI 型 ────────────────────────────────────────────────────────────────────
 
-export type ViewMode = 'gantt' | 'sheet'
+export type ViewMode = 'gantt' | 'sheet' | 'review'
 export type ZoomLevel = 'day' | 'week' | 'month'
 export type BuiltinGanttColKey = 'name' | 'phase_id' | 'status' | 'start_date' | 'end_date' | 'duration' | 'assignee' | 'progress' | 'delay_days' | 'vendor' | 'updated_at'
 export type CustomGanttColKey = `custom_${string}`

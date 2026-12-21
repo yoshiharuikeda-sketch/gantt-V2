@@ -19,6 +19,7 @@ import type {
 import { useRealtimeProject } from '@/hooks/useRealtimeProject'
 import GanttChart from '@/components/gantt/GanttChart'
 import { ReportView } from '@/components/snapshot/ReportView'
+import { TaskReviewView } from '@/components/project/TaskReviewView'
 import { TaskSheet } from '@/components/sheet/TaskSheet'
 import { ChevronRight, Layers2, Paperclip, Settings } from 'lucide-react'
 import { VendorPreviousUpdate } from '@/components/vendor/VendorPreviousUpdate'
@@ -210,7 +211,9 @@ export function ProjectView({
       <div className="min-h-0 flex-1 overflow-hidden">
         {reportMode && canReport ? (
           <ReportView key={project.id} projectId={project.id} tasks={liveTasks} snapshots={savedReports} initialBaselineId={initialBaselineId} />
-        ) : viewMode === 'gantt' ? (
+        ) : viewMode === 'review' && canReadProjectMaterials ? (
+          <TaskReviewView key={project.id} projectId={project.id} tasks={materialTasks} members={members} canEdit={canReport} />
+        ) : viewMode === 'gantt' || viewMode === 'review' ? (
           <GanttChart key={project.id} />
         ) : (
           <TaskSheet key={project.id} />

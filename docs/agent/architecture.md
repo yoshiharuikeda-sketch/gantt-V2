@@ -6,6 +6,7 @@
 |---|---|
 | 画面・初期取得 | `src/app/(dashboard)/projects/[id]/page.tsx` → `lib/repositories/{project,task,snapshot}Repository.ts` → `components/project/ProjectView.tsx` |
 | プロジェクトUI | `ProjectView` → `gantt/GanttChart.tsx` / `sheet/TaskSheet.tsx` / `snapshot/ReportView.tsx`。初期データ・ユーザー・権限をストアへ設定 |
+| タスクレビュー | `ProjectDisplayControls` → `TaskReviewView` → `/api/projects/[id]/task-reviews` → `task_reviews`。会議日別の記録・確認済み・複数対応担当（ユーザーID配列）・持ち越しをversion付きで共有保存。owner/editor編集・viewer閲覧、確定後は読み取り専用。進捗更新は既存タスク編集キューを使用。 |
 | Google Drive関連資料 | `ProjectView`／タスクの右クリック → `DriveMaterialsPanel` → `/api/projects/[id]/drive-materials` → `project_drive_materials`。資料本体はDrive、プロジェクト／タスク別の参照情報のみSupabaseに保存。[Phase 3](../drive-materials.md) |
 | 工程表の切り替え | `Sidebar`は選択先へdocument navigationで再読み込み。dashboard layoutで所属プロジェクト一覧を取得して初期表示へ渡す。`projectsLoaded`で未取得と取得済み空配列を区別。ガント／シートはproject IDで再マウント |
 | ガント | `GanttChart` → `GanttLeftPanel` / `GanttHeader` / `GanttBar` / `CollapsedPhaseBar`、`gantt/hooks/useGanttDrag.ts`。階層保存は `lib/taskHierarchyClient.ts` |

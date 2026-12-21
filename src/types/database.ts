@@ -247,9 +247,24 @@ export type TaskHistory = {
 
 // ─── Typed Supabase Database shape ───────────────────────────────────────────
 
+export type TaskReview = {
+  id: string
+  project_id: string
+  review_date: string
+  entries: Json
+  closed: boolean
+  version: number
+}
+
 export type Database = {
   public: {
     Tables: {
+      task_reviews: {
+        Row: TaskReview
+        Insert: Pick<TaskReview, "project_id" | "review_date">
+        Update: Partial<Pick<TaskReview, "entries" | "closed" | "version">>
+        Relationships: []
+      }
       project_drive_materials: {
         Row: ProjectDriveMaterial
         Insert: DriveMaterialInput & { project_id: string; task_id: string | null }
