@@ -8,6 +8,7 @@ interface ContextMenuProps {
   insertRows?: boolean
   sideTask?: boolean
   onToggleSideTask?: () => void
+  onOpenMaterials?: () => void
   cellFormatting?: React.ReactNode
   onClose: () => void
   onOpenAppearance?: () => void
@@ -34,6 +35,7 @@ export function ContextMenu({
   insertRows = true,
   sideTask,
   onToggleSideTask,
+  onOpenMaterials,
   cellFormatting,
   onClose,
   onOpenAppearance,
@@ -106,6 +108,7 @@ export function ContextMenu({
     label: sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task'),
     onClick: onToggleSideTask, disabled: !canEdit, dividerAfter: true,
   })
+  if (onOpenMaterials) menuItems.push({ label: t('関連資料', 'Related materials'), onClick: onOpenMaterials, disabled: false, dividerAfter: true })
   if (showRowInsertion) {
     menuItems.push(
       { label: t('行を上に挿入', 'Insert row above'), shortcut: `${modKey}+Shift+Enter`, onClick: onInsertAbove, disabled: !canEdit },

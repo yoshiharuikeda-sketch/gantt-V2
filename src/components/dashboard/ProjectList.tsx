@@ -3,7 +3,7 @@
 import Script from 'next/script'
 import { Link2, Download, CloudUpload } from 'lucide-react'
 import { driveEnabled, installDriveApp, saveToDrive } from '@/lib/drive'
-import { shortcutContent, shortcutMime } from '@/lib/utils/projectShortcut'
+import { shortcutContent, shortcutFilename, shortcutMime } from '@/lib/utils/projectShortcut'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import Link from 'next/link'
 import {
@@ -137,7 +137,7 @@ function ProjectQuickMenu({
           <Link2 />{t('リンクをコピー', 'Copy link')}
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => onShortcut('download')}>
-          <Download />{t('.gantt ファイルを保存', 'Save .gantt file')}
+          <Download />{t('.ppmp ファイルを保存', 'Save .ppmp file')}
         </DropdownMenuItem>
         {driveEnabled && <DropdownMenuItem disabled={!driveReady} onClick={() => onShortcut('drive')}>
           <CloudUpload />{t('Google Driveに追加', 'Add to Google Drive')}
@@ -229,7 +229,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
   async function handleShortcut(project: Project, action: ShortcutAction) {
     setError('')
     setNotice('')
-    const name = project.name.replace(/[\\/:*?"<>|]/g, '_') + '.gantt'
+    const name = shortcutFilename(project.name.replace(/[\\/:*?"<>|]/g, '_'))
     try {
       if (action === 'copy') {
         await navigator.clipboard.writeText(window.location.origin + '/projects/' + project.id)
@@ -256,7 +256,7 @@ export function ProjectList({ projects, initialOrganization, currentUserId }: Pr
     setSavedDriveId(null)
     setDriveSave(null)
     try {
-      setSavedDriveId(await saveToDrive(driveSave.projectId, /\.gantt$/i.test(filename) ? filename : filename + '.gantt'))
+      setSavedDriveId(await saveToDrive(driveSave.projectId, filename))
     } catch (cause) {
       setError(t('Google Driveに追加できませんでした。', 'Could not add to Google Drive.') + (cause instanceof Error ? ` (${cause.message})` : ''))
     } finally {

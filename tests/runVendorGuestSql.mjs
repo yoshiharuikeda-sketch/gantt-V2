@@ -21,8 +21,10 @@ try {
     alter default privileges in schema public grant select,insert,update,delete on tables to authenticated;
   `)
   for (const file of (await fs.readdir(path.join(root, 'supabase/migrations'))).filter(name => /^\d{3,14}_.+\.sql$/.test(name)).sort()) {
-    if (directoryOnly && file.startsWith('028_')) continue
-    if (file.startsWith('028_') || (directoryOnly && file.startsWith('029_'))) {
+    // 028 and the December migration are alternative versions of the same membership setup.
+    if (file.startsWith('028_')) continue
+    if (directoryOnly && (file.startsWith('20261215131000_') || file.startsWith('20261215132500_'))) continue
+    if (file.startsWith('029_')) {
       await db.exec(`insert into auth.users(id,email)
         select ('00000000-0000-0000-0000-'||lpad(i::text,12,'0'))::uuid,'fixture'||i||'@example.invalid' from generate_series(1,2) i`)
       await db.exec(await fs.readFile(path.join(root, 'tests/vendorGuestAccess.sql'), 'utf8'))
@@ -30,7 +32,11 @@ try {
       await db.exec(`insert into public.member_directory(owner_id,name,email,kind) select id,email,email,'internal' from auth.users;
         select set_config('app.bootstrap_admin_id','00000000-0000-0000-0000-000000000001',false);`)
     }
-    const sql = (await fs.readFile(path.join(root, 'supabase/migrations', file), 'utf8')).replace('create extension if not exists "uuid-ossp";', '')
+    let sql = (await fs.readFile(path.join(root, 'supabase/migrations', file), 'utf8')).replace('create extension if not exists "uuid-ossp";', '')
+    if (file.startsWith('20261215131000_')) {
+      // This database contains only synthetic Auth users.
+      sql = sql.replace(/select set_config\('app\.bootstrap_admin_id', '[0-9a-f-]+', true\);/, "select set_config('app.bootstrap_admin_id', '00000000-0000-0000-0000-000000000001', true);")
+    }
     try { await db.exec(sql) } catch (error) { throw new Error(`Migration ${file}: ${error.message}`, { cause: error }) }
   }
   await db.exec(await fs.readFile(path.join(root, 'tests/vendorGuestAccess.sql'), 'utf8'))
@@ -40,7 +46,8 @@ try {
   await db.exec(await fs.readFile(path.join(root, 'tests/taskDelayDays.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/sideTasks.sql'), 'utf8'))
   await db.exec(await fs.readFile(path.join(root, 'tests/progressReporting.sql'), 'utf8'))
-  console.log('PASS: migrations, legacy directory/guest regression and app membership/project appearance SQL in disposable PGlite')
+  await db.exec(await fs.readFile(path.join(root, 'tests/projectDriveMaterials.sql'), 'utf8'))
+  console.log('PASS: migrations and SQL regression (directory, guest, membership, appearance, tasks, Drive materials) in disposable PGlite')
 } catch (error) {
   console.error(JSON.stringify({ error: error.message, code: error.code, where: error.where }))
   process.exitCode = 1

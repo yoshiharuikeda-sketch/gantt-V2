@@ -32,7 +32,7 @@ export async function POST(req: NextRequest) {
     if (process.env.RESEND_API_KEY && from && body.email) {
       try {
         const sent = await new Resend(process.env.RESEND_API_KEY).emails.send({ from, to: body.email,
-          subject: 'GanttV2 アプリへのご招待', text: `アプリに招待されました。招待先のメールアドレスで登録・ログインして参加してください。\n${url}\n\n有効期限は7日間です。プロジェクトへの参加は別途設定します。` })
+          subject: 'PPMP アプリへのご招待', text: `アプリに招待されました。招待先のメールアドレスで登録・ログインして参加してください。\n${url}\n\n有効期限は7日間です。プロジェクトへの参加は別途設定します。` })
         mailed = !sent.error
       } catch { mailed = false }
     }

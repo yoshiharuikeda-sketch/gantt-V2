@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { LocaleSelector, useT } from '@/components/i18n/LocaleController'
+import { PpmpLogo } from '@/components/brand/PpmpLogo'
 
 export default function ResetPasswordPage() {
   const t = useT()
@@ -74,7 +75,7 @@ export default function ResetPasswordPage() {
   return (
     <div className="min-h-[calc(var(--app-vh)*100)] bg-slate-100 flex flex-col items-center justify-center px-4">
       <div className="mb-8 flex w-full max-w-sm items-center justify-between">
-        <span className="text-2xl font-bold text-slate-800 tracking-tight">GanttV2</span>
+        <PpmpLogo variant="light" markClassName="size-9" className="text-xl" />
         <LocaleSelector compact />
       </div>
 

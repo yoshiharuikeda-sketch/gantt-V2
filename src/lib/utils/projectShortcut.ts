@@ -1,6 +1,16 @@
 export const shortcutMime = 'application/vnd.gantt-v2.shortcut+json'
+export const shortcutExtension = '.ppmp'
+export const shortcutAccept = '.ppmp,.gantt'
 export const maxShortcutBytes = 4096
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+
+export function isShortcutFilename(name: unknown): name is string {
+  return typeof name === 'string' && /\.(?:ppmp|gantt)$/i.test(name)
+}
+
+export function shortcutFilename(name: string): string {
+  return name.replace(/\.(?:ppmp|gantt)$/i, '') + shortcutExtension
+}
 
 export function shortcutContent(projectId: string) {
   if (!uuid.test(projectId)) throw new Error('Invalid project ID')

@@ -1,4 +1,6 @@
-import { maxShortcutBytes, shortcutContent, shortcutMime, shortcutPath } from './utils/projectShortcut'
+import { isShortcutFilename, maxShortcutBytes, shortcutContent, shortcutFilename, shortcutMime, shortcutPath } from './utils/projectShortcut'
+import { isDriveFileId, isDriveResourceKey, readDriveMaterial, readDriveMaterials, maxDriveMaterialsPerSelection } from './utils/driveMaterials'
+import type { DriveMaterialInput } from '../types/database'
 
 const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID
 const key = process.env.NEXT_PUBLIC_GOOGLE_PICKER_KEY
@@ -19,6 +21,36 @@ export function driveToken(scope = 'https://www.googleapis.com/auth/drive.file')
 
 export async function installDriveApp() {
   await driveToken('https://www.googleapis.com/auth/drive.install')
+}
+
+export async function pickDriveMaterials(): Promise<DriveMaterialInput[] | null> {
+  const token = await driveToken()
+  const selected = await new Promise<google.picker.DocumentObject[] | null>((resolve, reject) => {
+    const view = (shared: boolean) => new google.picker.DocsView(google.picker.ViewId.DOCS)
+      .setIncludeFolders(true).setSelectFolderEnabled(true).setEnableDrives(shared)
+    new google.picker.PickerBuilder()
+      .setAppId(appId!).setDeveloperKey(key!).setOAuthToken(token).setOrigin(window.location.origin)
+      .addView(view(false)).addView(view(true)).enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
+      .setCallback(result => {
+        if (result.action === google.picker.Action.PICKED) resolve(result.docs ?? [])
+        if (result.action === google.picker.Action.CANCEL) resolve(null)
+        if (result.action === google.picker.Action.ERROR) reject(new Error('Picker: error'))
+      }).build().setVisible(true)
+  })
+  if (selected === null) return null
+  if (!selected.length || selected.length > maxDriveMaterialsPerSelection) throw new Error(`Picker: select 1–${maxDriveMaterialsPerSelection} items`)
+  const materials = await Promise.all(selected.map(async item => {
+    if (!isDriveFileId(item.id) || (item.resourceKey && !isDriveResourceKey(item.resourceKey))) throw new Error('Picker: invalid_file')
+    const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(item.id) + '?supportsAllDrives=true&fields=id,name,mimeType,resourceKey,trashed'
+    const headers: Record<string, string> = { Authorization: 'Bearer ' + token }
+    if (item.resourceKey) headers['X-Goog-Drive-Resource-Keys'] = `${item.id}/${item.resourceKey}`
+    const response = await fetch(url, { headers })
+    if (!response.ok) throw new Error(`Drive metadata: HTTP ${response.status}`)
+    const file = await response.json()
+    if (file.trashed || file.id !== item.id) throw new Error('Drive: invalid_file')
+    return readDriveMaterial({ file_id: file.id, name: file.name, mime_type: file.mimeType, resource_key: file.resourceKey || item.resourceKey || null })
+  }))
+  return readDriveMaterials(materials)
 }
 
 function pickFolder(token: string) {
@@ -45,7 +77,7 @@ export async function saveToDrive(projectId: string, name: string) {
   const folder = await pickFolder(token)
   if (!folder) return null
   const boundary = crypto.randomUUID()
-  const metadata = { name, parents: [folder], mimeType: shortcutMime }
+  const metadata = { name: shortcutFilename(name), parents: [folder], mimeType: shortcutMime }
   const body = [
     '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
     '--' + boundary, 'Content-Type: ' + shortcutMime, '', shortcutContent(projectId),
@@ -69,7 +101,7 @@ export async function openFromDrive(id: string) {
   const response = await fetch(url + '?supportsAllDrives=true&fields=name,size,trashed', { headers })
   if (!response.ok) throw new Error(`Drive metadata: HTTP ${response.status}`)
   const meta = await response.json()
-  if (meta.trashed || !/\.gantt$/i.test(meta.name) || !(Number(meta.size) <= maxShortcutBytes)) {
+  if (meta.trashed || !isShortcutFilename(meta.name) || !(Number(meta.size) <= maxShortcutBytes)) {
     throw new Error('Invalid file')
   }
   const file = await fetch(url + '?alt=media&supportsAllDrives=true', {

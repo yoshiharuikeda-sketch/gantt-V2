@@ -67,6 +67,20 @@ export type ProjectVendorCompany = {
   created_at: string
 }
 
+export type DriveMaterialInput = {
+  file_id: string
+  name: string
+  mime_type: string
+  resource_key: string | null
+}
+
+export type ProjectDriveMaterial = DriveMaterialInput & {
+  id: string
+  project_id: string
+  task_id: string | null
+  created_at: string
+}
+
 export type Phase = {
   id: string
   project_id: string
@@ -236,6 +250,12 @@ export type TaskHistory = {
 export type Database = {
   public: {
     Tables: {
+      project_drive_materials: {
+        Row: ProjectDriveMaterial
+        Insert: DriveMaterialInput & { project_id: string; task_id: string | null }
+        Update: never
+        Relationships: []
+      }
       project_appearance: {
         Row: { project_id: string; preferences: Json; version: number }
         Insert: { project_id: string; preferences: Json; version: number }

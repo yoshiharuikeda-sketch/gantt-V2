@@ -36,7 +36,7 @@ function DriveOpen() {
         <button className="rounded bg-indigo-600 px-4 py-2 text-white disabled:opacity-50" disabled={!ready || busy} onClick={open}>
           {t('Googleアカウントを確認して開く', 'Confirm Google account and open')}
         </button>
-      </> : <p>{driveEnabled ? t('.ganttファイルを1件選択してください。', 'Select one .gantt file.') : t('Drive連携は未設定です。', 'Drive is not configured.')}</p>}
+      </> : <p>{driveEnabled ? t('.ppmpファイルを1件選択してください。', 'Select one .ppmp file.') : t('Drive連携は未設定です。', 'Drive is not configured.')}</p>}
       {failed && <p role="alert">{t('ファイルを開けません。Googleアカウントとアクセス権を確認してください。', 'Cannot open file. Check your Google account and permissions.')}</p>}
       <Link href="/" className="block underline">{t('プロジェクト一覧へ', 'Back to projects')}</Link>
     </div>

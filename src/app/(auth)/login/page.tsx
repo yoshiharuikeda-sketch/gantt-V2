@@ -7,8 +7,9 @@ import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { ArrowRight, ChartNoAxesGantt, Layers3, CalendarRange } from 'lucide-react'
+import { ArrowRight, Layers3, CalendarRange } from 'lucide-react'
 import { useLocale, useT } from '@/components/i18n/LocaleController'
+import { PpmpMark } from '@/components/brand/PpmpLogo'
 
 function LoginForm() {
   const locale = useLocale()
@@ -74,33 +75,48 @@ function LoginForm() {
 
   return (
     <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-slate-200/80 bg-white shadow-[0_24px_80px_-32px_rgba(15,23,42,0.25)] lg:grid-cols-[1.05fr_1fr]">
-      <section className="relative hidden flex-col justify-between overflow-hidden bg-[#172338] p-10 text-white lg:flex" aria-label={t('GanttV2について', 'About GanttV2')}>
-        <div className="pointer-events-none absolute -right-28 -top-32 size-96 rounded-full bg-indigo-400/10 blur-3xl" aria-hidden="true" />
+      <section className="relative hidden flex-col justify-between overflow-hidden bg-[#202b3c] p-10 text-white lg:flex" aria-label={t('PPMPについて', 'About PPMP')}>
+        <div className="pointer-events-none absolute -right-28 -top-32 size-96 rounded-full bg-[#666ddd]/15 blur-3xl" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-24 -left-24 size-72 rounded-full bg-[#008c95]/12 blur-3xl" aria-hidden="true" />
         <div className="relative">
-          <div className="mb-8 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-300">
-            <ChartNoAxesGantt className="size-3.5 text-indigo-300" aria-hidden="true" />{t('プロジェクトの工程管理', 'Project Schedule Management')}
+          <div className="mb-8 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs text-slate-200">
+            <PpmpMark variant="dark" className="size-4" />
+            <span>Pragmatic Project Management Platform</span>
           </div>
-          <h2 className="text-[2rem] font-semibold leading-[1.6] tracking-tight">
-            {locale === 'en' ? <>See the whole schedule.<br />Know your next move.</> : <>工程を見渡す。<br />次の一手が見えてくる。</>}
+          <h2 className="text-[1.85rem] font-semibold leading-[1.45] tracking-tight">
+            {locale === 'en' ? <>Integrate follow-ups<br />and overall schedule.</> : <>全体工程とフォローアップを、<br />ひとつの工程表で。</>}
           </h2>
-          <p className="mt-4 max-w-xs text-sm leading-7 text-slate-300">
-            {locale === 'en' ? <>Tasks, progress, and team alignment.<br />Move projects forward on one timeline.</> : <>タスクも、進捗も、チームの動きも。<br />ひとつの工程表で、プロジェクトを前へ。</>}
+          <p className="mt-4 max-w-sm text-sm leading-7 text-slate-300">
+            {locale === 'en' ? <>Keep the master schedule clean, reveal follow-up side tasks when needed, and align every vendor on one timeline.</> : <>見せるべき全体工程はシンプルに保ちつつ、細かなサイドタスクを一元管理。必要なときだけ表示を切り替えて、迷わず前へ進めます。</>}
           </p>
         </div>
         <div aria-hidden="true" className="relative my-8 rounded-2xl border border-white/10 bg-white/[0.04] p-5 shadow-xl">
-          <div className="mb-5 flex items-center justify-between"><span className="text-xs font-medium text-slate-200">PROJECT TIMELINE</span><span className="flex gap-1.5"><span className="size-1.5 rounded-full bg-indigo-300" /><span className="size-1.5 rounded-full bg-white/20" /><span className="size-1.5 rounded-full bg-white/20" /></span></div>
-          <div className="grid grid-cols-[52px_1fr] gap-4">
-            <div className="flex flex-col justify-around text-[10px] text-slate-400"><span>PLAN</span><span>DESIGN</span><span>BUILD</span><span>REVIEW</span></div>
+          <div className="mb-5 flex items-center justify-between">
+            <span className="text-[11px] font-medium tracking-[0.12em] text-slate-200">PPMP TIMELINE</span>
+            <span className="flex gap-1.5"><span className="size-1.5 rounded-full bg-[#7c82ff]" /><span className="size-1.5 rounded-full bg-[#2fb3bc]" /><span className="size-1.5 rounded-full bg-white/25" /></span>
+          </div>
+          <div className="grid grid-cols-[68px_1fr] gap-4">
+            <div className="flex flex-col justify-around text-[10px] tracking-wide text-slate-400">
+              <span>PLAN</span>
+              <span>DESIGN</span>
+              <span className="italic text-[#66bbc0]">FOLLOW-UP</span>
+              <span>BUILD</span>
+            </div>
             <div className="relative space-y-4 border-l border-white/10 bg-[linear-gradient(to_right,transparent_calc(100%_-_1px),rgba(255,255,255,0.07)_1px)] bg-[size:25%_100%] py-1">
-              <div className="h-3.5 w-[42%] rounded bg-indigo-300/80" />
-              <div className="ml-[22%] h-3.5 w-[48%] rounded bg-blue-300/80" />
-              <div className="ml-[44%] h-3.5 w-[44%] rounded bg-teal-300/80" />
-              <div className="ml-[80%] h-3.5 w-[14%] rounded bg-amber-200/80" />
-              <div className="absolute inset-y-0 left-[58%] w-px bg-indigo-200/70"><span className="absolute -top-1 -left-0.5 size-1.5 rounded-full bg-indigo-200" /></div>
+              <div className="h-3.5 w-[44%] rounded bg-white/90" />
+              <div className="ml-[20%] h-3.5 w-[46%] rounded bg-[#7c82ff]/90" />
+              <div className="ml-[36%] h-2.5 w-[38%] rounded bg-[#2fb3bc]/90" />
+              <div className="ml-[52%] h-3.5 w-[42%] rounded bg-slate-200/80" />
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+                <polyline points="38,0 38,24 52,50 48,76 62,100" fill="none" stroke="rgba(255,255,255,0.78)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </div>
           </div>
         </div>
-        <div className="relative flex gap-6 text-xs text-slate-300"><span className="flex items-center gap-2"><Layers3 className="size-4 text-indigo-300" aria-hidden="true" />{t('タスクを整理', 'Organize tasks')}</span><span className="flex items-center gap-2"><CalendarRange className="size-4 text-indigo-300" aria-hidden="true" />{t('進捗を共有', 'Share progress')}</span></div>
+        <div className="relative flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-300">
+          <span className="flex items-center gap-2"><Layers3 className="size-4 text-[#7c82ff]" aria-hidden="true" />{t('サイドタスク表示切替', 'Side-task layering')}</span>
+          <span className="flex items-center gap-2"><CalendarRange className="size-4 text-[#2fb3bc]" aria-hidden="true" />{t('進捗稲妻線・共有', 'Progress line & sharing')}</span>
+        </div>
       </section>
       <section className="flex flex-col justify-center px-6 py-9 sm:px-12 sm:py-12 lg:px-12">
       <div className="mb-8">

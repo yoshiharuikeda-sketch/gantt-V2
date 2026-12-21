@@ -5,7 +5,8 @@ import { HeaderActionsMenu } from '@/components/layout/HeaderActionsMenu'
 import { useT } from '@/components/i18n/LocaleController'
 import { usePathname } from 'next/navigation'
 import Link from 'next/link'
-import { ChartNoAxesGantt, ChevronRight } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
+import { PpmpMark } from '@/components/brand/PpmpLogo'
 import { useSignOut } from '@/hooks/useSignOut'
 import { NotificationBell } from '@/components/ui/NotificationBell'
 import { ProfileDialog, type ProfileFormData } from '@/components/profile/ProfileForm'
@@ -32,8 +33,8 @@ export function Header({
     <header
       className="app-header workspace-surface workspace-border flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1 sm:px-5"
     >
-      <Link href="/" className="flex items-center gap-2 text-base font-semibold text-slate-800 hover:text-indigo-600 rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600" aria-label={t('GanttV2 — ダッシュボードへ戻る', 'GanttV2 — Back to dashboard')}>
-        <ChartNoAxesGantt className="workspace-brand size-5" aria-hidden="true" />GanttV2
+      <Link href="/" className="flex items-center gap-2 text-base font-bold tracking-wide text-slate-800 hover:text-indigo-600 dark:text-[#e7edf7] dark:hover:text-[#a5a9ff] rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-indigo-600" aria-label={t('PPMP — ダッシュボードへ戻る', 'PPMP — Back to dashboard')}>
+        <PpmpMark className="size-6" />PPMP
       </Link>
 
       <nav aria-label={t('パンくず', 'Breadcrumb')} className="workspace-muted hidden min-w-0 flex-1 items-center gap-2 text-xs sm:flex">

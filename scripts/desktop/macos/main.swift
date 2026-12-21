@@ -24,10 +24,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool { false }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        // A document-open event can arrive just after launch; keep the handler available.
-    }
 }
 
 if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--resolve" {
@@ -39,9 +35,11 @@ if CommandLine.arguments.count == 4 && CommandLine.arguments[1] == "--resolve" {
         exit(1)
     }
 } else {
-    let app = NSApplication.shared
-    let delegate = AppDelegate()
-    app.delegate = delegate
-    app.setActivationPolicy(.accessory)
-    app.run()
+    MainActor.assumeIsolated {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
 }

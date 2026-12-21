@@ -214,3 +214,9 @@
 - 現行工程では `project_appearance.preferences.timelines` にID付きの配列を保存し、画面は先頭の1件を編集する。工程連動項目はタスクIDから日付を解決し、独立項目は日付を保持する。表示・固定・高さ・折りたたみは利用者別、工程表別のブラウザ設定。
 - 根拠は `GanttChart.tsx`、`overviewTimeline.ts`、`barAppearance.ts`、`renderSchedulePdf.ts` と `20261216110000_snapshot_timelines.sql`。保存版は作成時の配列と保存タスクを使用する。移行前の保存版に現在の配置を補完しない。
 - 一時PostgreSQLで挿入時の複製と元設定更新後の独立性を検証。実DBへの移行適用、実ユーザー間の同期は未確認。
+
+## 2026-12-20　Google Drive関連資料（Phase 3）
+
+- `DriveMaterialsPanel`、`/api/projects/[id]/drive-materials`、`20261220031500_drive_materials.sql`でプロジェクト／通常・サイドタスク別のDrive参照を実装。ファイル本文はDriveに置き、RLSで対象の閲覧範囲を制御する。登録・解除はowner/editorのみ。
+- 使い捨てPGliteで参照の登録・解除、重複禁止、ロール別アクセス、別案件拒否、タスク／案件削除時の連動削除を検証。実Pickerからのファイル選択・メタデータ取得・資料リンクからの実ファイル表示、およびガント・シートのサイドタスク右クリックをローカルで確認。画面内の登録検証は一時的なメモリ上のテストデータを使用した。
+- 共有DBへの移行・本番配備は未実施。Windows実機のPhase 2検証も保留。[操作・検証の詳細](../drive-materials.md)を参照。

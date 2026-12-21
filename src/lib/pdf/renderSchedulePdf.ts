@@ -149,7 +149,7 @@ export async function renderSchedulePdf({ project, versionName, tasks, settings,
   const hasTitle = !!settings.title?.trim()
   doc.setTitle(`${hasTitle ? `${title} - ` : ''}${project.name} - ${versionName}`)
   doc.setSubject(`${settings.startDate} - ${settings.endDate}`)
-  doc.setCreator('GanttV2')
+  doc.setCreator('PPMP')
   const resolvedElapsed = settings.elapsedTime ?? appearance.elapsedTime
   const activeElapsed = isElapsedTimeActive(resolvedElapsed) ? resolvedElapsed : undefined
   const calendarStyle = appearance.calendarStyle ?? DEFAULT_CALENDAR_STYLE

@@ -14,6 +14,8 @@ interface UiStore {
   sheetColumns: GanttColKey[]
   sheetKnownCustomKeys: CustomGanttColKey[]
   showSheetWbs: boolean
+  driveMaterialsTarget: { projectId: string; taskId: string | null } | null
+  setDriveMaterialsTarget: (target: UiStore['driveMaterialsTarget']) => void
   setShowGanttWbs: (show: boolean, remember?: boolean) => void
   setShowSheetWbs: (show: boolean, remember?: boolean) => void
   setViewMode: (mode: ViewMode) => void
@@ -74,6 +76,8 @@ export const useUiStore = create<UiStore>((set) => ({
   sheetColumns: [...DEFAULT_VISIBLE_COLUMNS],
   sheetKnownCustomKeys: [],
   showSheetWbs: true,
+  driveMaterialsTarget: null,
+  setDriveMaterialsTarget: (driveMaterialsTarget) => set({ driveMaterialsTarget }),
   setShowGanttWbs: (showGanttWbs, remember) => changeView({ showGanttWbs }, remember),
   setShowSheetWbs: (showSheetWbs, remember) => changeView({ showSheetWbs }, remember),
 

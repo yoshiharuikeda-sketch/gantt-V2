@@ -6,7 +6,7 @@ enum ShortcutError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidFile: return "有効な .gantt ファイルを選択してください。"
+        case .invalidFile: return "有効な .ppmp ファイルを選択してください。"
         case .invalidOrigin: return "Gantt V2 の接続先が正しく設定されていません。"
         }
     }
@@ -27,7 +27,7 @@ func validatedOrigin(_ value: String) throws -> URL {
 }
 
 func projectURL(file: URL, origin: URL) throws -> URL {
-    guard file.isFileURL, file.pathExtension.lowercased() == "gantt",
+    guard file.isFileURL, ["ppmp", "gantt"].contains(file.pathExtension.lowercased()),
           (try file.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true else {
         throw ShortcutError.invalidFile
     }

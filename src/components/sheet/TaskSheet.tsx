@@ -79,6 +79,7 @@ interface SheetContextMenuProps {
   onAddChild?: () => void
   sideTask?: boolean
   onToggleSideTask?: () => void
+  onOpenMaterials?: () => void
   canEdit: boolean
   x: number
   y: number
@@ -88,7 +89,7 @@ interface SheetContextMenuProps {
   onClose: () => void
 }
 
-function SheetContextMenu({ sideTask, onToggleSideTask, x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
+function SheetContextMenu({ sideTask, onToggleSideTask, onOpenMaterials, x, y, onAddChild, canEdit, onDeleteTask, onCopyRow, onCutRow, onClose }: SheetContextMenuProps) {
   const t = useT()
   // Clamp to viewport so the menu doesn't overflow off-screen
   const [pos, setPos] = useState({ left: x, top: y })
@@ -119,6 +120,9 @@ function SheetContextMenu({ sideTask, onToggleSideTask, x, y, onAddChild, canEdi
       {onToggleSideTask && <button disabled={!canEdit} onClick={onToggleSideTask}
         className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent disabled:opacity-40">
         {sideTask ? t('通常タスクにする', 'Make regular task') : t('サイドタスクにする', 'Make side task')}
+      </button>}
+      {onOpenMaterials && <button onClick={onOpenMaterials} className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent">
+        {t('関連資料', 'Related materials')}
       </button>}
       {onAddChild && <button onClick={onAddChild}
         className="w-full px-3 py-1.5 text-xs text-left text-popover-foreground hover:bg-accent hover:text-accent-foreground">
@@ -2189,6 +2193,10 @@ export function TaskSheet() {
       {contextMenu != null && (
         <SheetContextMenu
           sideTask={tasks.find(task => task.id === contextMenu.rowId)?.is_side_task === true}
+          onOpenMaterials={currentProject ? () => {
+            setContextMenu(null)
+            useUiStore.getState().setDriveMaterialsTarget({ projectId: currentProject.id, taskId: contextMenu.rowId })
+          } : undefined}
           onToggleSideTask={() => {
             const task = tasks.find(task => task.id === contextMenu.rowId)
             setContextMenu(null)

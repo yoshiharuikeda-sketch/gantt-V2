@@ -20,7 +20,7 @@ import { useRealtimeProject } from '@/hooks/useRealtimeProject'
 import GanttChart from '@/components/gantt/GanttChart'
 import { ReportView } from '@/components/snapshot/ReportView'
 import { TaskSheet } from '@/components/sheet/TaskSheet'
-import { ChevronRight, Layers2, Settings } from 'lucide-react'
+import { ChevronRight, Layers2, Paperclip, Settings } from 'lucide-react'
 import { VendorPreviousUpdate } from '@/components/vendor/VendorPreviousUpdate'
 import { VendorUpdateControl } from '@/components/update-request/VendorUpdateControl'
 import Link from 'next/link'
@@ -32,6 +32,8 @@ import { intlLocale } from '@/lib/i18n/locale'
 import { initializeTaskEdits } from '@/lib/taskMutationClient'
 import { EditSaveStatus } from '@/components/project/EditSaveStatus'
 import { ProjectMenuActions } from '@/components/layout/HeaderActionsMenu'
+import { Button } from '@/components/ui/button'
+import { DriveMaterialsPanel } from '@/components/project/DriveMaterialsPanel'
 
 interface ProjectViewProps {
   project: ProjectWithMembers
@@ -64,6 +66,8 @@ export function ProjectView({
   const viewMode = useUiStore((s) => s.viewMode)
   const permissions = useProjectStore((s) => s.permissions)
   const storeProjectId = useProjectStore((s) => s.currentProject?.id)
+  const materialsTarget = useUiStore(s => s.driveMaterialsTarget)
+  const setMaterialsTarget = useUiStore(s => s.setDriveMaterialsTarget)
   const reportMode = !!initialBaselineId
   const savedReports = useSnapshotStore(s => s.snapshots)
   const effectiveSnapshots = storeProjectId === project.id ? savedReports : snapshots
@@ -72,6 +76,10 @@ export function ProjectView({
     null,
   )
   const canReport = members.some(member => member.user_id === currentUser.id && ['owner', 'editor'].includes(member.role))
+  const materialRole = members.find(member => member.user_id === currentUser.id)?.role ?? 'viewer'
+  const materialsOpen = !reportMode && materialsTarget?.projectId === project.id
+  const materialTasks = storeProjectId === project.id ? liveTasks.filter(task => task.project_id === project.id) : tasks
+  const canReadProjectMaterials = ['owner', 'editor', 'viewer'].includes(materialRole)
   const locale = useLocale()
   const t = useT()
   const latestBaselineTime = latestBaseline
@@ -140,6 +148,10 @@ export function ProjectView({
           <h2 className="truncate text-lg font-semibold text-slate-900">{project.name}</h2>
         </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!reportMode && <Button variant="outline" size="sm" aria-expanded={materialsOpen} disabled={!canReadProjectMaterials && !materialTasks.length}
+            onClick={() => setMaterialsTarget(materialsOpen ? null : { projectId: project.id, taskId: canReadProjectMaterials ? null : materialTasks[0]?.id ?? null })}>
+            <Paperclip className="size-4" />{t('関連資料', 'Related materials')}
+          </Button>}
           <ProjectMenuActions>
           {permissions?.canAccessSettings && (
             <Link
@@ -189,6 +201,10 @@ export function ProjectView({
           </div>}
           </div>
       </div>
+      {materialsOpen && <DriveMaterialsPanel
+        key={`${currentUser.id}:${project.id}:${materialsTarget.taskId ?? 'project'}`}
+        projectId={project.id} userId={currentUser.id} role={materialRole} tasks={materialTasks} taskId={materialsTarget.taskId}
+        onChangeTask={taskId => setMaterialsTarget({ projectId: project.id, taskId })} onClose={() => setMaterialsTarget(null)} />}
       <div id={`vendor-update-banner-${project.id}`} className="shrink-0 empty:hidden" />
       <EditSaveStatus projectId={project.id} />
       <div className="min-h-0 flex-1 overflow-hidden">

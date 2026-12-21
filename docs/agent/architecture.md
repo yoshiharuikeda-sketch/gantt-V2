@@ -6,6 +6,7 @@
 |---|---|
 | 画面・初期取得 | `src/app/(dashboard)/projects/[id]/page.tsx` → `lib/repositories/{project,task,snapshot}Repository.ts` → `components/project/ProjectView.tsx` |
 | プロジェクトUI | `ProjectView` → `gantt/GanttChart.tsx` / `sheet/TaskSheet.tsx` / `snapshot/ReportView.tsx`。初期データ・ユーザー・権限をストアへ設定 |
+| Google Drive関連資料 | `ProjectView`／タスクの右クリック → `DriveMaterialsPanel` → `/api/projects/[id]/drive-materials` → `project_drive_materials`。資料本体はDrive、プロジェクト／タスク別の参照情報のみSupabaseに保存。[Phase 3](../drive-materials.md) |
 | 工程表の切り替え | `Sidebar`は選択先へdocument navigationで再読み込み。dashboard layoutで所属プロジェクト一覧を取得して初期表示へ渡す。`projectsLoaded`で未取得と取得済み空配列を区別。ガント／シートはproject IDで再マウント |
 | ガント | `GanttChart` → `GanttLeftPanel` / `GanttHeader` / `GanttBar` / `CollapsedPhaseBar`、`gantt/hooks/useGanttDrag.ts`。階層保存は `lib/taskHierarchyClient.ts` |
 | ガント区切り行 | `ganttSeparators.ts`が表示タスクの前後に区切り行を挿入し、左右で共通の並びを使用。`GanttSeparatorRow`から線表示切替・削除。通常タスク・WBS・階層計算には含めない |

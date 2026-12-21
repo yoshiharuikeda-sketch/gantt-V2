@@ -3696,6 +3696,10 @@ export function GanttLeftPanel({ cellTextStyles, onChangeCellTextStyles, dateSty
           insertRows={contextMenu.insertRows}
           onClose={closeContextMenu}
           sideTask={tasks.find(task => task.id === contextMenu.taskId)?.is_side_task === true}
+          onOpenMaterials={currentProject ? () => {
+            closeContextMenu()
+            useUiStore.getState().setDriveMaterialsTarget({ projectId: currentProject.id, taskId: contextMenu.taskId })
+          } : undefined}
           onToggleSideTask={() => {
             const task = useTaskStore.getState().tasks.find(task => task.id === contextMenu.taskId)
             closeContextMenu()

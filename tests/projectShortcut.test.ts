@@ -1,10 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { shortcutPath, shortcutContent, registrationReturn, driveFileId } from '../src/lib/utils/projectShortcut.ts'
+import { shortcutPath, shortcutContent, registrationReturn, driveFileId, isShortcutFilename, shortcutFilename } from '../src/lib/utils/projectShortcut.ts'
 
 const id = '12345678-1234-1234-1234-123456789abc'
 const path = '/projects/' + id
 const state = JSON.stringify({ action: 'open', ids: ['file_1-2'] })
+
+test('new shortcuts use .ppmp and old .gantt shortcuts remain readable', () => {
+  for (const name of ['工程表', '工程表.gantt', '工程表.PPMP']) assert.equal(shortcutFilename(name), '工程表.ppmp')
+  for (const name of ['工程表.ppmp', '工程表.PPMP', '工程表.gantt', '工程表.GANTT']) assert.equal(isShortcutFilename(name), true)
+  for (const name of ['工程表.pdf', '工程表.ppmp.exe', null]) assert.equal(isShortcutFilename(name), false)
+})
 
 test('shortcuts resolve locally even with an untrusted URL', () => {
   assert.equal(shortcutPath(shortcutContent(id)), path)

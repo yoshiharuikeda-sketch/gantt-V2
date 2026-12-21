@@ -19,8 +19,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "GanttV2",
-  description: "プロジェクト管理ガントチャートアプリ",
+  title: "PPMP",
+  description: "Pragmatic Project Management Platform — Integrate follow-ups and overall schedule",
 };
 
 export default function RootLayout({
